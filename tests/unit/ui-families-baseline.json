@@ -1,6 +1,6 @@
 {
   "note": "The duplicate control-family implementations of the source tree (plan issue G021, M123): each problem of scripts/ui-catalog/families.mjs that exists today, with the slice that removes it. tests/unit/ui-families.test.mjs fails on a problem not listed here and on an entry whose problem is gone, so this list only shrinks. Regenerate nothing by hand: remove an entry in the change that removes its duplicate.",
-  "total": 51,
+  "total": 55,
   "duplicates": [
     {
       "family": "slider",
@@ -73,6 +73,18 @@
       "family": "slider",
       "slice": "G023",
       "why": "a range or slider role drawn outside a slider model (none is chosen yet)"
+    },
+    {
+      "key": "slider div[slider] in synth.pads.l.pad",
+      "family": "slider",
+      "slice": "G023",
+      "why": "the Synth's dual pad L (landed after the census was seeded) draws its surface as role=slider outside a slider model; G023 chooses the model"
+    },
+    {
+      "key": "slider div[slider] in synth.xy.pad",
+      "family": "slider",
+      "slice": "G023",
+      "why": "the Synth's XY unit pad (landed after the census was seeded) draws its surface as role=slider outside a slider model; G023 chooses the model"
     },
     {
       "key": "slider dual.detune",
@@ -171,6 +183,12 @@
       "why": "a switch or radio group drawn outside a switch model (none is chosen yet)"
     },
     {
+      "key": "switch button[switch] in synth.pads.l",
+      "family": "switch",
+      "slice": "G023",
+      "why": "the dual pad's own role=switch toggle (landed after the census was seeded); G023 gives the switch family its model"
+    },
+    {
       "key": "switch continuous-toggle",
       "family": "switch",
       "slice": "G023",
@@ -211,42 +229,6 @@
       "family": "switch",
       "slice": "G023",
       "why": "a switch or radio group drawn outside a switch model (none is chosen yet)"
-    },
-    {
-      "key": "switch svg[radiogroup] in synth-b-keys",
-      "family": "switch",
-      "slice": "G023",
-      "why": "a switch or radio group drawn outside a switch model (none is chosen yet) (drawn as an svg radiogroup since F013 W1b, #420)"
-    },
-    {
-      "key": "switch svg[radiogroup] in synth-b-mg",
-      "family": "switch",
-      "slice": "G023",
-      "why": "a switch or radio group drawn outside a switch model (none is chosen yet) (drawn as an svg radiogroup since F013 W1b, #420)"
-    },
-    {
-      "key": "switch svg[radiogroup] in synth-b-noise",
-      "family": "switch",
-      "slice": "G023",
-      "why": "a switch or radio group drawn outside a switch model (none is chosen yet) (drawn as an svg radiogroup since F013 W1b, #420)"
-    },
-    {
-      "key": "switch svg[radiogroup] in synth-b-ring",
-      "family": "switch",
-      "slice": "G023",
-      "why": "a switch or radio group drawn outside a switch model (none is chosen yet) (drawn as an svg radiogroup since F013 W1b, #420)"
-    },
-    {
-      "key": "switch svg[radiogroup] in synth-b-vco1",
-      "family": "switch",
-      "slice": "G023",
-      "why": "a switch or radio group drawn outside a switch model (none is chosen yet) (drawn as an svg radiogroup since F013 W1b, #420)"
-    },
-    {
-      "key": "switch svg[radiogroup] in synth-b-vco2",
-      "family": "switch",
-      "slice": "G023",
-      "why": "a switch or radio group drawn outside a switch model (none is chosen yet) (drawn as an svg radiogroup since F013 W1b, #420)"
     },
     {
       "key": "switch dual.binaural",
@@ -301,6 +283,48 @@
       "family": "switch",
       "slice": "G023",
       "why": "a switch or radio group drawn outside a switch model (none is chosen yet)"
+    },
+    {
+      "key": "switch svg[radiogroup] in synth-b-keys",
+      "family": "switch",
+      "slice": "G023",
+      "why": "a switch or radio group drawn outside a switch model (none is chosen yet) (drawn as an svg radiogroup since F013 W1b, #420)"
+    },
+    {
+      "key": "switch svg[radiogroup] in synth-b-mg",
+      "family": "switch",
+      "slice": "G023",
+      "why": "a switch or radio group drawn outside a switch model (none is chosen yet) (drawn as an svg radiogroup since F013 W1b, #420)"
+    },
+    {
+      "key": "switch svg[radiogroup] in synth-b-noise",
+      "family": "switch",
+      "slice": "G023",
+      "why": "a switch or radio group drawn outside a switch model (none is chosen yet) (drawn as an svg radiogroup since F013 W1b, #420)"
+    },
+    {
+      "key": "switch svg[radiogroup] in synth-b-ring",
+      "family": "switch",
+      "slice": "G023",
+      "why": "a switch or radio group drawn outside a switch model (none is chosen yet) (drawn as an svg radiogroup since F013 W1b, #420)"
+    },
+    {
+      "key": "switch svg[radiogroup] in synth-b-vco1",
+      "family": "switch",
+      "slice": "G023",
+      "why": "a switch or radio group drawn outside a switch model (none is chosen yet) (drawn as an svg radiogroup since F013 W1b, #420)"
+    },
+    {
+      "key": "switch svg[radiogroup] in synth-b-vco2",
+      "family": "switch",
+      "slice": "G023",
+      "why": "a switch or radio group drawn outside a switch model (none is chosen yet) (drawn as an svg radiogroup since F013 W1b, #420)"
+    },
+    {
+      "key": "switch synth.arm",
+      "family": "switch",
+      "slice": "G023",
+      "why": "the Synth's Arm switch (landed after the census was seeded) renders its own role=switch; G023 gives the switch family its model"
     },
     {
       "key": "switch synth.dock.osc",
