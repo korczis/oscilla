@@ -1,0 +1,23 @@
+id: Q119
+milestone: M011
+serves:
+  - "release-provenance#gate-runs-every-suite"
+title: "Owner decision: OSCILLA CI runs on self-hosted runners on lundra, same-repo pull requests only"
+slug: "owner-decision-oscilla-ci-on-lundra"
+priority: p0
+profile: routine
+owner: "repository owner"
+objective: "Record the owner's answer of 2026-12-12 that moves every OSCILLA CI job off the shared hosted pool onto self-hosted runners on lundra (mesh hub 25c9758f), measured that day at 13 running jobs account-wide, 12 of them prismatic-majordomus, with 83 majordomus and 37 OSCILLA jobs queued."
+why: "Q118 left the hosted pool shared: OSCILLA waits behind majordomus whatever its own pull requests do. Lundra (Linux Mint 22.3 on Ubuntu 24.04, 8 cores, 15 GB) ran no OSCILLA work."
+current_state: "Decided by the owner on 2026-12-12 at about 16:10Z in Claude Code session d5c540cb-8337-40ff-b1c5-1dbb5588077f (/orchestrate) through AskUserQuestion. Verbatim: Question: \"Lundra (Linux, 8 cores, 15 GB, 48 GB free, mesh hub) runs no OSCILLA work. Right now the account runs 13 jobs: 12 are prismatic-majordomus, 1 is OSCILLA; 83 majordomus jobs vs 37 OSCILLA jobs are queued. Shall I register a self-hosted GitHub runner for korczis/oscilla on lundra and route OSCILLA CI jobs to it (same-repo PRs only; fork PRs stay on hosted runners), so OSCILLA stops waiting behind majordomus?\" Options: \"Yes, all OSCILLA jobs (Recommended)\", \"Yes, light jobs only\", \"No\". Answer: \"Yes, all OSCILLA jobs (Recommended)\"."
+scope:
+  - ".ai/repo/project/issues/Q119.yaml"
+depends_on: ["Q118"]
+acceptance_criteria:
+  - "The question, its options and the owner's answer are quoted verbatim in this record with the session id and time."
+  - "GET repos/korczis/oscilla/actions/runners lists online runners labelled oscilla on lundra, and a pull request's CI jobs run on them."
+validation:
+  - "manual"
+evidence_required:
+  - "owner_decision"
+created_at: 2026-12-12
