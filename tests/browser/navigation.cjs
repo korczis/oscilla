@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// suite-pace: shared (navigation, history and focus; audio read only as a held level, no clock)
 // OSCILLA unsaved-work guard and workspace navigation history (ledger W2, W4; ADR 0045) on the
 // built dist/index.html in chromium, firefox and webkit, from file:// and from a
 // GitHub-Pages-like sub-path (http://127.0.0.1:<port>/oscilla/), every check on both.
@@ -44,7 +45,7 @@
 //   seq-unsaved-guard  (C019, finding persist-7) a fresh page and a lab-only edit (Filter,
 //                     Envelope, the instrument waveform the sequence follows) arm nothing; a
 //                     block added through the Add menu arms the guard with "sequencer: Unsaved
-//                     sequence", shows "unsaved sequence" in the panel, and a reload asks and
+//                     sequence", shows "neuložená sekvence" in the panel, and a reload asks and
 //                     keeps the block; Export config disarms it, a reload asks nothing, and the
 //                     exported file imported back restores the sequence with the guard quiet; a
 //                     Tempo change through its select arms it again, and choosing the saved tempo
@@ -72,7 +73,8 @@
 //                     timeline keys and the note on keyboard paths) and the global ones; no key
 //                     is listed twice in one view and a kbd holds keys only
 //   control-names     (H004) each control reaches what its name says: the logo, described as
-//                     "Open the Playground", opens it from Measure; the skip link names the workspace shown
+//                     "Otevřít Playground" (U120), opens it from Measure; the skip link names
+//                     the workspace shown
 //                     in the Playground, Measure and Studio and moves focus to the main region
 //                     that holds it; the header "?", named "Keyboard shortcuts", opens the dialog
 //                     of that title; the Export menu has no Import item, and More's "Import
@@ -83,9 +85,13 @@
 //                     `#m=playground&kbd=1` arms the Playground (Arm keys pressed, the keys
 //                     shown) and the key leaves the address with the first workspace change;
 //                     `#m=studio&kbd=1` arms the Studio, and a link set in the page arms the
-//                     Playground beside it; `#m=measure&kbd=1` arms nothing and shows no keys;
+//                     Playground beside it; `#m=measure&kbd=1` arms Measure, whose keyboard is
+//                     shown (K247: the one keyboard in every workspace);
 //                     every other workspace keeps the state it opens with (read from a plain
 //                     page: armed everywhere since Q105), so a link changes only its own
+//   escape-menu-keeps-sound  Escape with More open closes it and gives focus back to its
+//                     button while a latched tone sounds on (the page's Escape, stopAll, never
+//                     sees the press); a second Escape, no menu open, stops the tone
 //   no-console-errors
 'use strict';
 const { serveDist } = require('./lib/serve.cjs');
@@ -127,6 +133,14 @@ const LAUNCH = {
 const SHORT = { duration: 1, repeats: 1, noiseCheckS: 0.5, preRollS: 0.25, postRollS: 0.5,
   gapS: 0.2 };
 const RUN_MS = 45000;
+// U133 leave-policy: a TEST CONTEXT run long enough to be left while it runs (two repeats of 4 s).
+const LONG_RUN = { ...SHORT, duration: 4, repeats: 2 };
+// A held note reads above SOUNDING_DB (dBFS) at the output analyser's strongest bin; a stopped
+// one below SILENT_DB.
+const SOUNDING_DB = -70;
+const SILENT_DB = -80;
+// A held note's peak is steady when two consecutive reads differ by less than this (dB).
+const STEADY_DB = 0.5;
 // A valid recipe link (url-state-measure.js wire keys): 50 Hz-12 kHz.
 const RECIPE = Buffer.from(JSON.stringify({ v: 1, f1: 50, f2: 12000 })).toString('base64url');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -291,6 +305,459 @@ function defineChecks() {
   const checks = [];
   const def = (name, fn) => checks.push({ name, fn });
 
+  // C053, revised by U133 under the owner's Q114 of 2026-11-24 (answer 'Sound survives
+  // (Recommended)': "Whatever plays keeps playing across places; the strip always shows it and
+  // stops it. Measurement still stops when leaving Měření, to protect run integrity."): leaving a
+  // workspace applies the playback bus's leave policy (core/output-bus.js LEAVE_POLICY). The
+  // instrument and the sequence sound on, a held key sounds on, an armed Synth with a key held on
+  // the real keyboard path sounds on in the Analyzer (the engine's analyser still reads the peak
+  // it read in the Synth, at the key's pitch class), the Synth's leave sentence says it stays on,
+  // the status bar names the held note and its Stop stops it; a running TEST CONTEXT
+  // measurement still stops when Měření is left. The status bar's live region says each row's
+  // sentence; every wait is a condition poll with a named deadline (lib/wait.cjs until()).
+  def('leave-policy', async (ctx) => {
+    const { LEAVE_POLICY } = await import(pathToFileURL(path.join(ROOT, 'src', 'js', 'core',
+      'output-bus.js')).href);
+    const { OUTPUT_OWNER_NAMES } = await import(pathToFileURL(path.join(ROOT, 'src', 'js',
+      'visualization', 'output-owner.js')).href);
+    const NOTES_NAME = OUTPUT_OWNER_NAMES.notes;
+    const sentence = (owner) => LEAVE_POLICY.find((r) => r.owner === owner).sentence;
+    const page = await H.open(ctx, ctx.baseUrl);
+    const ev = (fn, arg) => page.evaluate(fn, arg);
+    const read = () => ev(() => {
+      const O = window.OSCILLA;
+      const a = O.app;
+      const e = O.engine;
+      // The output analyser's strongest bin, interpolated (a parabola through it and its
+      // neighbours): the frequency the engine reads now and its level in dBFS; `at` is the audio
+      // clock of the read and `window` the analyser's window in seconds.
+      let peak = { db: -Infinity, hz: 0, bin: 0, at: 0, window: Infinity };
+      if (e.analyser && e.ctx) {
+        const an = e.analyser;
+        const d = new Float32Array(an.frequencyBinCount);
+        an.getFloatFrequencyData(d);
+        let k = 1;
+        for (let i = 2; i < d.length - 1; i++) if (d[i] > d[k]) k = i;
+        const [l, c, r] = [d[k - 1], d[k], d[k + 1]];
+        const den = l - 2 * c + r;
+        const p = Number.isFinite(den) && den !== 0 ? 0.5 * (l - r) / den : 0;
+        const bin = e.ctx.sampleRate / an.fftSize;
+        peak = { db: Number.isFinite(c) ? c : -Infinity, hz: (k + p) * bin, bin,
+          at: e.ctx.currentTime, window: an.fftSize / e.ctx.sampleRate };
+      }
+      const t = O.studio && O.studio.transport;
+      const sb = document.getElementById('osc-sb-play');
+      return { ws: a.workspace, playing: !!a.playing, seq: !!O.labs.sequencer.editor.playing,
+        armed: !!(a.synth && a.synth.armed), notes: e.noteCount,
+        studioHeld: t ? t.heldNotes().length : 0, tArmed: !!(t && t.armed),
+        said: (window.__said || []).join(' | '), nodes: e.activeNodeCount,
+        kbd: !!a.notesSounding, status: a.status, peak, a4: a.a4 > 0 ? a.a4 : 440,
+        base: a.kbdBase, measure: O.measure.state,
+        pattern: document.querySelector('[data-osc="status.pattern"]').textContent.trim(),
+        frequency: document.querySelector('[data-osc="status.frequency"]').textContent.trim(),
+        label: document.querySelector('[data-osc="status.label"]').textContent.trim(),
+        stopName: sb.getAttribute('aria-label'), stopShown: sb.getClientRects().length > 0 };
+    });
+    // A timed-out record says how long it waited, whether its condition holds on the read taken
+    // after the deadline (a page too busy to answer in time reads as met there; a wrong state
+    // does not), which of a named predicate's conditions did not hold, and every sentence the
+    // live region said with its time and workspace.
+    const settle = async (pred, what, ms = 6000) => {
+      const t0 = Date.now();
+      try {
+        return await until(async () => { const s = await read(); return pred(s) ? s : null; },
+          { ms, what: `leave-policy: ${what}` });
+      } catch (e) {
+        if (e.name !== 'WaitTimeout') throw e;
+        const s = await read();
+        const unmet = pred.conds ? Object.entries(pred.conds(s)).filter(([, v]) => !v)
+          .map(([k]) => k) : undefined;
+        return { timedOut: true, waitedMs: Date.now() - t0, metAtEnd: !!pred(s), unmet,
+          heard: await ev(() => window.__heard.slice(-6)), ...s };
+      }
+    };
+    // A predicate of named conditions: met when every one holds.
+    const named = (conds) => Object.assign((s) => Object.values(conds(s)).every(Boolean),
+      { conds });
+    const go = async (ws) => {
+      await ev((w) => window.OSCILLA.app.setWorkspace(w), ws);
+      await until(() => ev((w) => window.OSCILLA.app.workspace === w, ws),
+        { ms: 8000, what: `leave-policy: the ${ws} workspace opens` });
+    };
+    // Through the navigation, as the user moves (lib/shell.cjs: the sidebar, a drawer or group).
+    const nav = async (ws) => {
+      await shell.navTo(page, ws);
+      await until(() => ev((w) => window.OSCILLA.app.workspace === w, ws),
+        { ms: 8000, what: `leave-policy: the navigation opens ${ws}` });
+    };
+    // stopAll, then wait until the stop's fade has ended and its own announcement was made, so
+    // it cannot land over the next leave's sentence
+    const quiet = async (what) => {
+      await ev(() => window.dispatchEvent(new Event('pagehide')));
+      await settle((s) => !s.playing && !s.seq && !s.armed && s.notes === 0 && s.nodes === 0
+        && s.studioHeld === 0 && s.status !== 'PLAYING' && s.status !== 'RELEASING',
+      `quiet after ${what}`);
+    };
+    // Every sentence the status bar's live region says, in order: a later status announcement
+    // (the stopped voice's "Playback STOPPED") may follow the leave sentence at once.
+    await ev(() => {
+      window.__said = [];
+      window.__heard = []; // [ms since load, workspace, sentence], kept across forget()
+      window.OSCILLA.app.$watch('announceText', (v) => {
+        if (!v) return;
+        window.__said.push(v);
+        window.__heard.push([Math.round(performance.now()), window.OSCILLA.app.workspace, v]);
+      });
+    });
+    // The live region is cleared too, so a leave that says the same sentence again is heard.
+    const forget = () => ev(() => {
+      window.__said.length = 0;
+      window.OSCILLA.app.announceText = '';
+    });
+    const res = {};
+    await go('playground');
+    await ev(() => { window.OSCILLA.app.setContinuous(true); window.OSCILLA.app.toggleLatch(); });
+    await settle((s) => s.playing, 'the tone plays');
+    await forget();
+    await go('studio');
+    res.instrumentKeeps = await settle((s) => s.playing && s.said.includes(sentence('instrument')),
+      'leaving the Playground, the tone sounds on and the status bar says so');
+    await quiet('the tone');
+    await go('sequencer');
+    await page.click('#osc-seq-play');
+    await settle((s) => s.seq, 'the sequence plays');
+    await forget();
+    await go('studio');
+    res.sequenceKeeps = await settle((s) => s.seq && s.said.includes(sentence('sequencer')),
+      'leaving the Sequencer for the Studio, the sequence sounds on and the status bar says so');
+    await quiet('the sequence');
+    await go('playground');
+    await page.locator('[data-osc="keyboard.readout"]').click(); // a gesture, on no control
+    await page.keyboard.down('KeyA');
+    // K247: the key plays the one instrument (the Studio transport), lit on the keys; the
+    // engine's own note count stays 0.
+    res.keyHeld = await settle((s) => s.kbd && s.studioHeld > 0, 'a held key sounds and is lit');
+    await forget();
+    await go('studio'); // the keys' dock folds there: the fold releases nothing (U133)
+    res.keysKeep = await settle((s) => s.kbd && s.studioHeld > 0
+      && s.said.includes(sentence('notes')),
+    'leaving the Playground with a key held, it sounds on and the status bar says so');
+    await page.keyboard.up('KeyA');
+    res.keyUpEnds = await settle((s) => !s.kbd && s.studioHeld === 0,
+      'the key\'s own keyup ends it in the Studio');
+    await quiet('the keys');
+    // The Synth, armed by its own Arm switch, a key held on the computer keyboard, then the
+    // Analyzer through the navigation.
+    await nav('synth');
+    await page.click('[data-osc="synth.arm"]');
+    await settle((s) => s.armed, 'the Synth is armed');
+    await page.locator('[data-osc="page.header"]').click(); // a gesture, on no control
+    await page.keyboard.down('KeyA');
+    // The reference is the note's steady peak, not its onset: the fundamental and its octave
+    // are within 1 dB, and the first read above SOUNDING_DB can land in the attack, where the
+    // octave leads (CI webkit/file on #666: 261.6 Hz at -63.1 dB in the Synth, then 130.8 Hz
+    // at -46.3 dB in the Analyzer for the whole wait). Steady: two consecutive reads at the
+    // same peak (within one bin) and level (within STEADY_DB), one whole analyser window apart
+    // on the audio clock, so the second read analyses audio the first did not.
+    let prev = null;
+    const inSynth = await settle((s) => {
+      if (!(s.kbd && s.studioHeld > 0 && s.peak.db > SOUNDING_DB)) {
+        prev = null;
+        return false;
+      }
+      if (!prev) {
+        prev = s.peak;
+        return false;
+      }
+      if (s.peak.at - prev.at < s.peak.window) return false;
+      const steady = Math.abs(s.peak.db - prev.db) < STEADY_DB
+        && Math.abs(s.peak.hz - prev.hz) <= s.peak.bin;
+      prev = s.peak;
+      return steady;
+    }, 'the key held on the armed Synth sounds through the output analyser, at a steady peak');
+    res.synthSounds = inSynth;
+    // The pitch class of the key the keyboard plays (its base note, kbdBase): the analyser's peak
+    // is that note in some octave of the Synth's range, within one analyser bin.
+    const noteHz = inSynth.a4 * 2 ** ((inSynth.base - 69) / 12);
+    const octave = Math.round(Math.log2(inSynth.peak.hz / noteHz));
+    res.synthPitch = { ok: Math.abs(inSynth.peak.hz - noteHz * 2 ** octave) <= inSynth.peak.bin,
+      noteHz, peakHz: inSynth.peak.hz, bin: inSynth.peak.bin, octave };
+    await forget();
+    await nav('analyzer');
+    res.synthKeeps = await settle(named((s) => ({ analyzer: s.ws === 'analyzer',
+      armed: s.armed, held: s.kbd && s.studioHeld > 0, sounds: s.peak.db > SOUNDING_DB,
+      samePeak: Math.abs(s.peak.hz - inSynth.peak.hz) <= s.peak.bin,
+      saysSynth: s.said.includes(sentence('synth')), saysNotes: s.said.includes(sentence('notes')),
+    })), 'in the Analyzer the armed Synth\'s held note sounds on: the analyser reads its peak and '
+      + 'the status bar says why');
+    res.synthKeeps.inSynthPeak = inSynth.peak;
+    // The status bar names what sounds as the scope's description does (C024: the notes, the
+    // held note's name), says the Synth is still on (its leave sentence) and its key reads Stop.
+    res.barNamesIt = await settle((s) => s.pattern.toLowerCase() === NOTES_NAME.toLowerCase()
+      && s.frequency === 'C4' && s.label === 'HRAJE' && s.stopShown
+      && s.stopName === 'Zastavit přehrávání',
+    'the status bar names the held note and its key reads Stop');
+    await page.click('#osc-sb-play');
+    res.barStops = await settle((s) => !s.armed && !s.kbd && s.studioHeld === 0 && !s.tArmed
+      && s.peak.db < SILENT_DB && !s.playing,
+    'the status bar\'s Stop stops the Synth and its note, and starts nothing');
+    await page.keyboard.up('KeyA');
+    res.keyUpAfterStop = await settle((s) => !s.kbd && s.studioHeld === 0 && !s.playing
+      && s.peak.db < SILENT_DB, 'the late keyup leaves nothing sounding');
+    await quiet('the Synth');
+    // A running measurement in MEASURE's TEST CONTEXT (the digital loopback, no microphone)
+    // stops when Měření is left, as before U133 (run integrity, ADR 0063).
+    await nav('measure');
+    await seam.loopback(page, { values: LONG_RUN });
+    await page.click('#osc-measure-primary'); // Check setup
+    await settle((s) => ['READY', 'INVALID', 'ERROR'].includes(s.measure),
+      'the TEST CONTEXT setup check ends', RUN_MS);
+    await page.click('#osc-measure-primary'); // Start measurement
+    res.measureRuns = await settle((s) => ['ARMED', 'MEASURING'].includes(s.measure),
+      'the measurement runs', RUN_MS);
+    await forget();
+    await nav('filter');
+    res.measureStops = await settle((s) => s.ws === 'filter' && s.measure === 'ABORTED'
+      && s.said.includes(sentence('measurement')),
+    'leaving Měření stops the running measurement and the status bar says so');
+    await page.close();
+    return { ...H.verdict(Object.fromEntries(Object.entries(res).map(([k, v]) => [k,
+      k === 'synthPitch' ? v.ok : !v.timedOut]))), ...res };
+  });
+
+  // Escape with a header menu open is the menu's: it closes More and gives focus back to its
+  // button, and the latched tone sounds on (the page's Escape, the bus's stopAll, never sees the
+  // press); a second Escape, with no menu open, stops the tone. Real clicks and real keys; every
+  // wait is a condition poll with a named deadline (lib/wait.cjs until()).
+  def('escape-menu-keeps-sound', async (ctx) => {
+    const page = await H.open(ctx, `${ctx.baseUrl}#m=playground`);
+    const read = () => page.evaluate(() => {
+      const O = window.OSCILLA;
+      const a = O.app;
+      const panel = document.querySelector('[data-osc-menu-panel="overflow"]');
+      const btn = document.querySelector('[data-osc-menu-button="overflow"]');
+      return { playing: !!a.playing, sources: O.engine.activeSourceCount, status: a.status,
+        open: !!a.menus.overflow, shown: !!panel && panel.getClientRects().length > 0,
+        inMenu: !!panel && panel.contains(document.activeElement),
+        onButton: document.activeElement === btn };
+    });
+    const settle = async (pred, what) => {
+      try {
+        return await until(async () => { const s = await read(); return pred(s) ? s : null; },
+          { ms: 8000, what: `escape-menu-keeps-sound: ${what}` });
+      } catch (e) {
+        if (e.name !== 'WaitTimeout') throw e;
+        return { timedOut: true, ...(await read()) };
+      }
+    };
+    await page.evaluate(() => {
+      const a = window.OSCILLA.app;
+      a.setContinuous(true);
+      if (!a.latched) a.toggleLatch();
+    });
+    const sounding = await settle((s) => s.playing && s.sources > 0, 'the latched tone plays');
+    await page.click('[data-osc="header.overflow"]');
+    // The click is also the gesture that resumes a context the browser held suspended: the
+    // status reads PLAYING before the key is pressed.
+    const opened = await settle((s) => s.open && s.shown && s.inMenu && s.status === 'PLAYING',
+      'More opens with focus on its first item while the tone plays');
+    await page.keyboard.press('Escape');
+    // The key's handlers ran in its own dispatch: what the page reads now is their outcome. A
+    // stop sets the status to RELEASING at once while the fade still sounds (and `playing` is
+    // still true), so the status is what tells a kept tone from a stopped one.
+    const closed = await settle((s) => !s.open && !s.shown && s.onButton,
+      'Escape closes More and focuses its button');
+    await page.keyboard.press('Escape');
+    const stopped = await settle((s) => !s.playing && s.sources === 0,
+      'a second Escape stops the tone');
+    await page.close();
+    return { ...H.verdict({
+      sounding: !sounding.timedOut,
+      opened: !opened.timedOut,
+      closedToButton: !closed.timedOut,
+      keepsSound: !closed.timedOut && closed.playing && closed.sources > 0
+        && closed.status === 'PLAYING',
+      secondStops: !stopped.timedOut,
+    }), sounding, opened, closed, stopped };
+  });
+
+  // C030: a visible Play on every workspace that should sound. At the desktop width (the suite's
+  // default viewport) Analyzer, Filter Lab, Compare and Presets lay out no Hold or Trigger, so
+  // the status bar's Play is theirs: announced as "Přehrát…", named by the idle scope's drawn
+  // caption (Analyzer) and its description, a real click on it sounds the instrument (the
+  // engine's active source count rises above 0) and a second click stops it (back to 0). The
+  // Playground keeps its own Hold and Trigger, no second Play above the phone width, and the V1
+  // words. Every wait is a condition poll with a named deadline (lib/wait.cjs until()).
+  def('c030-visible-play', async (ctx) => {
+    const page = await H.open(ctx, ctx.baseUrl);
+    const ev = (fn, arg) => page.evaluate(fn, arg);
+    const read = () => ev(() => {
+      const O = window.OSCILLA;
+      const b = document.getElementById('osc-sb-play');
+      const r = b.getBoundingClientRect();
+      const scope = O.host && O.host.views ? O.host.views.scope : null;
+      return { ws: O.app.workspace, sources: O.engine.activeSourceCount,
+        nodes: O.engine.activeNodeCount, pressed: b.getAttribute('aria-pressed'),
+        idleHint: O.viz.state.idleHint, name: b.getAttribute('aria-label'),
+        // what the idle scope draws in full, and the scope canvas's description
+        caption: scope ? scope.caption : null,
+        desc: document.querySelector('[data-osc-chart="waveform"]').getAttribute('aria-label'),
+        phone: window.innerWidth < 768,
+        shown: getComputedStyle(b).display !== 'none' && r.width > 0 && r.height > 0
+          && r.bottom <= window.innerHeight && r.right <= window.innerWidth };
+    });
+    const settle = async (pred, what) => {
+      try {
+        return await until(async () => { const s = await read(); return pred(s) ? s : null; },
+          { ms: 6000, what: `c030-visible-play: ${what}` });
+      } catch (e) {
+        if (e.name !== 'WaitTimeout') throw e;
+        return { timedOut: true, ...(await read()) };
+      }
+    };
+    const go = async (ws) => {
+      await ev((w) => window.OSCILLA.app.setWorkspace(w), ws);
+      await until(() => ev((w) => window.OSCILLA.app.workspace === w, ws),
+        { ms: 8000, what: `c030-visible-play: the ${ws} workspace opens` });
+    };
+    const res = {};
+    const NAMED = /Přehrát ve stavovém řádku/;
+    await ev(() => window.OSCILLA.app.setTab('analysis', 'waveform'));
+    await go('playground');
+    // The Playground lays out Hold and Trigger: above the phone width no second Play (on a
+    // phone the status Play is the bar's transport key everywhere, by design), and its idle
+    // scope keeps its own fallback (no workspace hint) and names Podržet a hrát (U114), drawn and
+    // described
+    const home = await settle((s) => s.ws === 'playground' && s.shown === s.phone
+      && s.idleHint == null && /Podržet a hrát/.test(s.caption || '')
+      && /ukáže tlačítko Podržet a hrát/.test(s.desc),
+    'the Playground shows one Play and its scope names Podržet a hrát');
+    res.playgroundOnePlay = home;
+    for (const ws of ['analyzer', 'filter', 'compare', 'presets']) {
+      await go(ws);
+      // the status Play is on screen, announced by the word the prompts use, and the idle scope
+      // (drawn in Analyzer, described in each) names it (core/play-hints.js)
+      const seen = await settle((s) => s.shown && /^Přehrát/.test(s.name || '')
+        && NAMED.test(s.desc) && (ws !== 'analyzer' || NAMED.test(s.caption || '')),
+      `${ws}: the status Play is on screen and the idle scope names it`);
+      if (seen.timedOut) { res[ws] = seen; continue; }
+      await page.click('#osc-sb-play');
+      const on = await settle((s) => s.sources > 0, `${ws}: its Play sounds the instrument`);
+      // the second click is the Stop only while it still sounds (a trigger ends on its own)
+      const stopped = on.pressed === 'true'
+        ? (await page.click('#osc-sb-play'), true) : false;
+      const off = await settle((s) => s.sources === 0 && s.nodes === 0,
+        `${ws}: Stop returns the engine to silence`);
+      res[ws] = { ...off, timedOut: !!(on.timedOut || off.timedOut), rose: on.sources, stopped };
+    }
+    await page.close();
+    return { ...H.verdict(Object.fromEntries(Object.entries(res).map(([k, v]) => [k,
+      !v.timedOut]))), ...res };
+  });
+
+  // C030 (oscilla-43's ruling): the status readout shows every field at 1536 px and on a phone.
+  // A field the bar has no room for (the 1536 px bar with the status Play, a phone that drops
+  // the secondary fields) is still in the readout's title, which carries the whole readout; a
+  // field cut by the bar's edge and missing from the title fails. Workspaces with and without
+  // the status Play, at both sizes, each read after a named-deadline poll for the workspace.
+  // U114 (oscilla-43, 2026-11-15): no field is cut by the readout's own clip either. A field is
+  // inside the readout whole or out of its visible box whole (wrapped away, in the title); v3.38.1
+  // showed "Zesí" at 1536 px because the check above measured only the bar's edge.
+  // The states walked (oscilla-c3's condition): ready, the instrument playing, the longest
+  // instrument fields (two waveforms in stereo), a sweep, and the Studio playing at its Master.
+  const READOUT_STATES = [
+    ['ready', 'playground', null],
+    ['playing', 'playground', 'playing'],
+    ['dual-long', 'playground', 'dual'],
+    ['sweep', 'playground', 'sweep'],
+    ['studio-master', 'studio', 'studio'],
+  ];
+  def('status-readout-fields', async (ctx) => {
+    const page = await H.open(ctx, ctx.baseUrl);
+    const ev = (fn, arg) => page.evaluate(fn, arg);
+    const res = {};
+    // gain: the level in effect is visible whole at 1280 px and wider, in every state (c3, 1)
+    const measure = (width) => ev((wide) => {
+      const ro = document.querySelector('[data-osc="status.readout"]');
+      const box = document.querySelector('.osc-sb-state').getBoundingClientRect();
+      const title = ro.getAttribute('title') || '';
+      const fields = ['frequency', 'waveform', 'pattern', 'duration', 'gain']
+        .map((f) => ro.querySelector(`[data-osc="status.${f}"]`));
+      const lost = fields.filter((e) => {
+        const r = e.getBoundingClientRect();
+        const whole = getComputedStyle(e).display !== 'none' && r.width > 0
+          && r.left >= box.left - 0.5 && r.right <= box.right + 0.5;
+        return !whole && !title.includes(e.textContent.trim());
+      }).map((e) => e.dataset.osc);
+      // cut: drawn partly inside the readout's clip box and partly outside it
+      const rb = ro.getBoundingClientRect();
+      const cut = fields.filter((e) => {
+        const r = e.getBoundingClientRect();
+        // display none, or visually hidden (sr-only, the phone's labelled level): not drawn
+        if (getComputedStyle(e).display === 'none' || !(r.width > 1)) return false;
+        const meets = r.right > rb.left + 0.5 && r.left < rb.right - 0.5
+          && r.bottom > rb.top + 0.5 && r.top < rb.bottom - 0.5;
+        const inside = r.left >= rb.left - 0.5 && r.right <= rb.right + 0.5
+          && r.top >= rb.top - 0.5 && r.bottom <= rb.bottom + 0.5;
+        return meets && !inside;
+      }).map((e) => `${e.dataset.osc} "${e.textContent.trim()}"`);
+      const g = fields[4].getBoundingClientRect();
+      const gainShown = getComputedStyle(fields[4]).display !== 'none' && g.width > 0
+        && g.left >= rb.left - 0.5 && g.right <= rb.right + 0.5 && g.bottom <= rb.bottom + 0.5;
+      return { lost, cut, title, gainShown, fields: fields.length,
+        timedOut: lost.length > 0 || cut.length > 0 || !title || (wide && !gainShown) };
+    }, width >= 1280);
+    const enter = (state) => ev((st) => {
+      const a = window.OSCILLA.app;
+      if (st === 'playing') { a.setContinuous(true); if (!a.latched) a.toggleLatch(); }
+      if (st === 'dual') {
+        a.setDualSource(true);
+        a.setStereo(true);
+        a.dual.a.wave = 'sawtooth';
+        a.dual.b.wave = 'triangle';
+      }
+      if (st === 'sweep') a.source = 'sweep';
+      if (st === 'studio') window.OSCILLA.studio.transport.start();
+    }, state);
+    const reached = (state) => ev((st) => {
+      const a = window.OSCILLA.app;
+      if (st === 'playing') return a.playing;
+      if (st === 'dual') return a.source === 'dual' && a.dual.stereo;
+      if (st === 'sweep') return a.source === 'sweep';
+      if (st === 'studio') return a.studioPlaying;
+      return true;
+    }, state);
+    const leave = () => ev(() => {
+      const a = window.OSCILLA.app;
+      if (a.studioPlaying) window.OSCILLA.studio.transport.stop();
+      if (a.latched) a.toggleLatch();
+      a.setDualSource(false);
+      if (a.source === 'sweep') a.source = 'single';
+    });
+    for (const [w, h] of [[1280, 800], [1536, 1024], [1920, 1080], [390, 844]]) {
+      await page.setViewportSize({ width: w, height: h });
+      for (const ws of ['playground', 'analyzer', 'presets', 'measure', 'studio']) {
+        await ev((x) => window.OSCILLA.app.setWorkspace(x), ws);
+        await until(() => ev(([x, width]) => window.OSCILLA.app.workspace === x
+          && window.innerWidth === width, [ws, w]),
+        { ms: 8000, what: `status-readout-fields: ${ws} at ${w}` });
+        res[`${ws}@${w}`] = await measure(w);
+      }
+      for (const [name, ws, state] of READOUT_STATES) {
+        if (!state) continue;
+        await ev((x) => window.OSCILLA.app.setWorkspace(x), ws);
+        await enter(state);
+        await until(() => reached(state), { ms: 8000,
+          what: `status-readout-fields: ${name} at ${w}` });
+        res[`${name}@${w}`] = await measure(w);
+        await leave();
+      }
+    }
+    await page.close();
+    return { ...H.verdict(Object.fromEntries(Object.entries(res).map(([k, v]) => [k,
+      !v.timedOut]))), ...res };
+  });
+
   def('guard-studio', async (ctx) => {
     const page = await H.open(ctx, ctx.baseUrl);
     const clean = await H.state(page);
@@ -372,12 +839,12 @@ function defineChecks() {
     return { ...H.verdict({
       idleClean: idle.listeners === 0 && !idle.armed && !idleIndicator,
       completeArmed: done.listeners === 1 && done.armed && done.lost.length === 1
-        && /^measure: A completed measurement that is not saved$/.test(done.lost[0]),
-      indicator: indicator && /Not saved yet/.test(hint),
+        && /^measure: Dokončené měření, které není uložené$/.test(done.lost[0]),
+      indicator: indicator && /Zatím neuloženo/.test(hint),
       unsavedAsks: unsavedReload.dialog === 'beforeunload' && unsavedReload.stayed,
       savedDisarmed: saved.listeners === 0 && !saved.armed && !savedIndicator,
       calibrationArmed: calibrated === true && withCal.listeners === 1
-        && withCal.lost.some((x) => /^measure: The level calibration/.test(x)),
+        && withCal.lost.some((x) => /^measure: Kalibrace úrovně/.test(x)),
       clearedDisarmed: cleared.listeners === 0 && !cleared.armed,
     }), idle, done, hint, unsavedReload, saved, withCal: withCal.lost, cleared: cleared.lost };
   });
@@ -443,7 +910,7 @@ function defineChecks() {
       await page.close();
     }
     const bad = rows.filter((r) => r.workspace !== r.ws || r.dataMode !== r.ws
-      || (r.ws === 'experiments' && !r.loaded) || (r.ws === 'about' && !/About/.test(r.title)));
+      || (r.ws === 'experiments' && !r.loaded) || (r.ws === 'about' && !/O aplikaci/.test(r.title)));
     return { ok: bad.length === 0, bad };
   });
 
@@ -728,11 +1195,11 @@ function defineChecks() {
     const has = (s, re) => s.lost.some((x) => re.test(x));
     return { ...H.verdict({
       savedClean: !saved.armed && saved.listeners === 0,
-      typedArmed: typed.armed && typed.listeners === 1 && has(typed, /^measure: A name or notes/)
-        && badge === 'unsaved name or notes',
+      typedArmed: typed.armed && typed.listeners === 1 && has(typed, /^measure: Název nebo poznámky/)
+        && badge === 'neuložený název nebo poznámky',
       updatedClean: !updated.armed && updated.listeners === 0,
-      failedStaysArmed: failedUpdate.armed && has(failedUpdate, /^measure: A name or notes/)
-        && failedUpdate.alerts.includes('Experiment name and notes not updated'),
+      failedStaysArmed: failedUpdate.armed && has(failedUpdate, /^measure: Název nebo poznámky/)
+        && failedUpdate.alerts.includes('Název a poznámky experimentu nebyly aktualizovány'),
       droppedClean: !dropped.armed,
       renameArmed: renaming.armed && has(renaming, /^experiments: A rename being typed$/),
       renameCancelled: !cancelled.armed && cancelled.listeners === 0,
@@ -851,7 +1318,12 @@ function defineChecks() {
     const quietReload = await reload(page, 'seq-unsaved-guard (exported)');
     await page.mouse.click(3, 1000);
     const fresh = await seqState(page);
-    // The exported file restores the sequence; an imported sequence is saved work.
+    // The exported file restores the sequence; an imported sequence is saved work. The draft
+    // is forgotten first (Začít znovu), so the import, not the reload, restores it.
+    await page.click('[data-osc="draft.reset"]');
+    await until(() => page.evaluate((n) => window.OSCILLA.labs.sequencer.editor.model.blocks
+      .length === n, clean.blocks), { ms: MS,
+    what: 'seq-unsaved-guard: Začít znovu resets the sequence' });
     await H.navTo(page, 'sequencer');
     await page.setInputFiles('#osc-import-file', file);
     const imported = await until(async () => {
@@ -879,13 +1351,14 @@ function defineChecks() {
       cleanQuiet: quiet(clean),
       labOnlyQuiet: quiet(labOnly),
       addArms: !!added && added.blocks === clean.blocks + 1
-        && added.indicatorText === 'unsaved sequence',
+        && added.indicatorText === 'neuložená sekvence',
       reloadAsks: askReload.dialog === 'beforeunload' && askReload.stayed
         && afterAsk.blocks === addedNow.blocks && armedSeq(afterAsk),
       exportDisarms: !!exported && Array.isArray(doc.sequencer && doc.sequencer.blocks)
         && doc.sequencer.blocks.length === addedNow.blocks,
+      // U138: the reload gives the exported sequence back from the session draft, still saved
       exportedReloads: quietReload.dialog === null && !quietReload.stayed && quiet(fresh)
-        && fresh.blocks === clean.blocks,
+        && fresh.blocks === addedNow.blocks && fresh.types === addedNow.types,
       importRestoresQuiet: !!imported && quiet(importedNow),
       tempoArms: !!tempo && tempo.tempoBpm === 90,
       savedTempoQuiet: !!back && back.tempoBpm === importedNow.tempoBpm,
@@ -1071,7 +1544,7 @@ function defineChecks() {
     await page.click('[data-osc="presets.load"]:not([disabled])');
     const loaded = await until(() => page.evaluate(() => {
       const a = window.OSCILLA.app;
-      const alert = a.alerts.find((x) => /^Loaded/.test(x.title));
+      const alert = a.alerts.find((x) => /^Načteno: /.test(x.title));
       const said = alert ? `${alert.title} ${alert.message}` : '';
       return said ? { workspace: a.workspace, said,
         coarse: matchMedia('(pointer: coarse)').matches } : null;
@@ -1086,8 +1559,8 @@ function defineChecks() {
     return { ...H.verdict({
       staysInPresets: loaded.workspace === 'presets',
       // A coarse pointer has no Space: the notice sends the tap to the Playground (A1).
-      noticeNamesSpace: loaded.coarse ? /Open the Playground to play it/.test(loaded.said)
-        : /Space/.test(loaded.said),
+      noticeNamesSpace: loaded.coarse ? /Otevřete Playground a zahrajte ho/.test(loaded.said)
+        : /mezerník/.test(loaded.said),
       spacePlaysIt: space.heard === 'instrument',
     }), loaded, controls, space };
   });
@@ -1185,7 +1658,7 @@ function defineChecks() {
         && ['quick-add', 'connect', 'find', 'undo'].every((k) => studio.rows.includes(k))
         && !studio.rows.includes('trigger') && /^Space play or stop/.test(studio.timeline || ''),
       studioViaHelp: JSON.stringify(studioHelp) === JSON.stringify(studio),
-      measure: measure.title === 'Measure' && /^Nothing/.test(measure.space || '')
+      measure: measure.title === 'Měření' && /^Nothing/.test(measure.space || '')
         && measure.rows.includes('measure-abort') && !measure.rows.includes('trigger')
         && !measure.rows.includes('quick-add'),
     }), repeated, prose, lists, play, studio, measure };
@@ -1205,8 +1678,15 @@ function defineChecks() {
     }, sel);
     // B6: the logo goes home.
     const BRAND = '[data-osc="header.brand"]'; // the Pro navbar's logo (F002)
+    // U120: the description is a hidden Czech span outside the lang="en" link (aria-describedby).
     const logo = { name: await nameOf(BRAND),
-      title: await page.getAttribute(BRAND, 'title') };
+      title: await page.getAttribute(BRAND, 'title'),
+      description: await page.evaluate((s) => {
+      const el = document.querySelector(s);
+      const d = el && document.getElementById(el.getAttribute('aria-describedby') || '');
+      return d ? { text: d.textContent.trim(), hidden: d.hidden, inside: el.contains(d),
+        lang: d.closest('[lang]')?.getAttribute('lang') ?? null } : null;
+    }, BRAND) };
     await page.click(BRAND);
     logo.reached = await reach(() => page.evaluate(() => (window.OSCILLA.app.workspace
       === 'playground' ? new URLSearchParams(window.location.hash.slice(1)).get('m') : null)),
@@ -1264,17 +1744,19 @@ function defineChecks() {
     const picker = chooser ? await chooser.element().evaluate((x) => x.id) : null;
     await page.close();
     return { ...H.verdict({
-      logoNamed: /^OSCILLA · /.test(logo.name || '') && logo.title === 'Open the Playground',
+      logoNamed: /^OSCILLA · /.test(logo.name || '') && logo.title === null
+        && logo.description?.text === 'Otevřít Playground' && logo.description.hidden
+        && !logo.description.inside && logo.description.lang === 'cs',
       logoOpensPlayground: logo.reached === 'playground',
-      skipNamed: skip.playground.name === 'Skip to main content: Playground'
-        && skip.measure.name === 'Skip to main content: Measure'
-        && skip.studio.name === 'Skip to main content: Studio',
+      skipNamed: skip.playground.name === 'Přeskočit na hlavní obsah: Playground'
+        && skip.measure.name === 'Přeskočit na hlavní obsah: Měření'
+        && skip.studio.name === 'Přeskočit na hlavní obsah: Studio',
       skipLands: ['playground', 'measure', 'studio'].every((w) => skip[w].landed === 'osc-main'),
-      helpNamed: helpName === 'Keyboard shortcuts',
+      helpNamed: helpName === 'Klávesové zkratky',
       helpOpensIt: !!help && help.id === 'osc-dlg-help' && help.title === helpName
         && help.focusInside,
       exportHasNoImport: exportItems.length > 0 && !exportItems.some((t) => /import/i.test(t)),
-      importOpensPicker: /^Import config/.test(importName || '') && picker === 'osc-import-file',
+      importOpensPicker: /^Importovat nastavení/.test(importName || '') && picker === 'osc-import-file',
     }), logo, skip, helpShown, helpName, help, exportItems, importName, picker };
   });
 
@@ -1350,12 +1832,13 @@ function defineChecks() {
     return { ...H.verdict({
       playgroundArmed: p1.workspace === 'playground' && p1.here && p1.shown
         && p1.pressed === 'true' && same(p1.armed, 'studio'),
-      leavesTheAddress: away.workspace === 'measure' && !/kbd=/.test(away.hash) && !away.shown,
+      // K247: Measure has the same keyboard (docked, folded to its handle), armed by default.
+      leavesTheAddress: away.workspace === 'measure' && !/kbd=/.test(away.hash) && away.shown,
       studioArmed: s1.workspace === 'studio' && s1.here && s1.armed.studio
         && same(s1.armed, 'playground') && s1.shown,
       linkInPage: s2.workspace === 'playground' && s2.armed.playground && s2.armed.studio,
-      measureNone: m1.workspace === 'measure' && !m1.here && same(m1.armed, 'playground')
-        && same(m1.armed, 'studio') && !m1.shown,
+      measureArmed: m1.workspace === 'measure' && m1.here && m1.armed.measure
+        && same(m1.armed, 'playground') && same(m1.armed, 'studio') && m1.shown,
     }), def, p1, away, s1, s2, m1 };
   });
 
@@ -1419,6 +1902,11 @@ async function runOne(browserName, origin, baseUrl) {
         for (const n of bad) {
           const why = res[n].failed ? `failed [${res[n].failed.join(', ')}] ` : '';
           console.log(`   x ${n}: ${why}${JSON.stringify(res[n]).slice(0, 900)}`);
+          // The line above is cut; each failed part follows in full, on its own line.
+          for (const f of res[n].failed || []) {
+            const part = res[n][f];
+            if (part !== undefined) console.log(`     ${n}.${f}: ${JSON.stringify(part)}`);
+          }
         }
       }
     }

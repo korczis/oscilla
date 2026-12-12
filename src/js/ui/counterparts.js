@@ -16,7 +16,7 @@
 // Kept by hand: the RTA counterpart. It opens MEASURE on its RTA result tab, which no route
 // selects (routeOfHash has no MEASURE tab key), so a `related` hash cannot express it; it stays
 // a row of its own, and Analyzer and Compare also relate to Measure plainly.
-// Not a counterpart either: the Sequencer's "Open this pattern in Studio" (seq.toStudio)
+// Not a counterpart either: the Sequencer's "Otevřít tuto sekvenci ve Studiu" (seq.toStudio)
 // converts the pattern into a Studio document on click, an action rather than an address.
 //
 // A counterpart is { id, workspace, measureTab, label, from, osc }: the workspace it opens, the
@@ -31,19 +31,19 @@
 // never "this filter" or "this sound": the labs run the V1 engine and the Synth is the Studio
 // document, so nothing suggests shared state (project.studio-model-is-canonical).
 
-import { relatedOf, relatedRef, WORKSPACE_LABELS } from './shell.js';
+import { relatedOf, relatedRef, workspaceAccusative } from './shell.js';
 
 /**
  * Where a related entry is also a link inside a panel: { osc, from, to, text? }. osc: the
  * link's data-osc ("counterpart.<to>" for the microphone analyzer's line, written once in the
  * panel every `from` workspace shows); from: the workspaces showing it; to: the related entry
  * it carries (relatedRef: `<id><hash>`); text: the link text where it is not the default
- * ("Open the <label>" for a workspace, "Open <template> in Studio" for a Studio template,
- * ui/cross-links.js).
+ * ("Otevřít <label>" in the accusative for a workspace, "Otevřít šablonu <title> ve Studiu" for
+ * a Studio template, ui/cross-links.js; U118: an action link is a verb, one fallback each).
  */
 export const PANEL_LINKS = Object.freeze([
   { osc: 'counterpart.experiments', from: ['analyzer', 'compare'], to: 'experiments',
-    text: 'Compare saved experiments' },
+    text: 'Porovnat uložené experimenty' },
   { osc: 'filter.toSynth', from: ['filter'], to: 'synth' },
   { osc: 'dual.toSynth', from: ['synthesis'], to: 'synth' },
   { osc: 'seq.toSynth', from: ['sequencer'], to: 'synth' },
@@ -64,11 +64,23 @@ export const PANEL_LINKS = Object.freeze([
 export const CONTENT_LINKS = Object.freeze([
   { osc: 'counterpart.measure-rta', from: ['analyzer', 'compare'], to: 'measure' },
   { osc: 'seq.toStudio', from: ['sequencer'], to: 'studio' },
+  { osc: 'seq.toDrums', from: ['sequencer'], to: 'synth&yt=drums' },
+  { osc: 'seq.toStepBass', from: ['sequencer'], to: 'studio&st=step-bass' },
   { osc: 'def.toMeasure', from: ['experiments'], to: 'measure' },
   { osc: 'exp.toMeasure', from: ['experiments'], to: 'measure' },
   { osc: 'presets.toPlayground', from: ['presets'], to: 'playground' },
   { osc: 'presets.altPlayground', from: ['presets'], to: 'playground' },
 ].map((l) => Object.freeze({ ...l, from: Object.freeze([...l.from]) })));
+
+/**
+ * The visible text (and accessible name) of a workspace panel link: its own, else the verb form
+ * "Otevřít <label>" with the label in the accusative (shell.js workspaceAccusative; a kept
+ * English name such as Synth or Studio is not declined, Q104). One fallback for every such link
+ * (U118), as studioTemplateText is for the Studio template links.
+ */
+export function panelLinkText(l) {
+  return l.text || `Otevřít ${workspaceAccusative(l.to)}`;
+}
 
 /** The panel links whose every workspace relates to their target in the registry. */
 export function livePanelLinks(links = PANEL_LINKS) {
@@ -81,35 +93,41 @@ const MEASURE_RTA = Object.freeze({
   id: 'measure-rta',
   workspace: 'measure',
   measureTab: 'rta',
-  label: 'RTA in Measure',
+  label: 'RTA v Měření',
   from: Object.freeze(['analyzer', 'compare']),
   osc: null,
 });
+const MEASURE_RTA_ENTRY = Object.freeze({ ...MEASURE_RTA, labels: Object.freeze(
+  Object.fromEntries(MEASURE_RTA.from.map((ws) => [ws, MEASURE_RTA.label]))) });
 
 /**
  * The counterparts generated from the registry: one per workspace a panel link leads to
  * (a Studio template is the Studio template table's, ui/cross-links.js), in PANEL_LINKS order.
+ * `labels` holds each source workspace's link text (G013: the Sequencer's is Czech), `label`
+ * the first.
  */
 export function counterpartsOf(links = livePanelLinks()) {
   const out = [];
   for (const l of links.filter((x) => !x.to.includes('&'))) {
     const line = l.osc === `counterpart.${l.to}`;
+    const text = panelLinkText(l);
     let c = out.find((x) => x.id === l.to);
     if (!c) {
-      c = { id: l.to, workspace: l.to, measureTab: null,
-        label: l.text || `Open the ${WORKSPACE_LABELS[l.to]}`, from: [], osc: line ? null : {} };
+      c = { id: l.to, workspace: l.to, measureTab: null, label: text, labels: {}, from: [],
+        osc: line ? null : {} };
       out.push(c);
     }
     for (const ws of l.from) {
       if (!c.from.includes(ws)) c.from.push(ws);
+      c.labels[ws] = text;
       if (c.osc) c.osc[ws] = l.osc;
     }
   }
   return out.map((c) => Object.freeze({ ...c, from: Object.freeze(c.from),
-    osc: c.osc && Object.freeze(c.osc) }));
+    labels: Object.freeze(c.labels), osc: c.osc && Object.freeze(c.osc) }));
 }
 
-export const COUNTERPARTS = Object.freeze([MEASURE_RTA, ...counterpartsOf()]);
+export const COUNTERPARTS = Object.freeze([MEASURE_RTA_ENTRY, ...counterpartsOf()]);
 
 /** The counterpart with this id, or null. */
 export function counterpartOf(id) {

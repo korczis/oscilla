@@ -25,11 +25,11 @@
     }
   },
   "caps": {
-    "src/index.html": 300000,
+    "src/index.html": 323000,
     "src/js/audio/audio-engine.js": 73000,
     "src/js/core/instrument.js": 64000,
     "src/js/experiments/validate.js": 64000,
-    "src/js/main.js": 52000,
+    "src/js/main.js": 53000,
     "src/js/measurement/capture.js": 55000,
     "src/js/measurement/engine.js": 79000,
     "src/js/measurement/quality.js": 73000,
@@ -38,6 +38,7 @@
     "src/js/studio/runtime.js": 58000,
     "src/js/studio/transport.js": 92000,
     "src/js/studio/validate.js": 49000,
+    "src/js/synth/ui.js": 45000,
     "src/js/ui/experiments.js": 53000,
     "src/js/ui/studio/inspector.js": 81000,
     "src/js/ui/studio/timeline-editor.js": 53000
@@ -210,6 +211,114 @@
       "cap": 309000,
       "pr": 457,
       "reason": "the 3.23 About station (project.about-names-current-release) takes src/index.html 134 bytes past 308 000; the release adds no other markup, and R032 (the derived-versioning train, next) moves the timeline to data"
+    },
+    {
+      "file": "src/js/studio/transport.js",
+      "cap": 94000,
+      "pr": 506,
+      "reason": "train T2 lands K068 (notes clips play on the audio clock: note player, grid wake, tap tempo) and K104 (STOP keeps the keys armed) in the one transport; together they take it 1 386 bytes past 92 000, and splitting the note player out is follow-up work, not a train change"
+    },
+    {
+      "file": "src/js/studio/transport.js",
+      "cap": 94000,
+      "pr": 507,
+      "reason": "the same raise as the entry naming pull request 506, which was a mis-numbered guess: train T2 (K068 + K104) lands as pull request 507; entries are added, never edited, so this one corrects it"
+    },
+    {
+      "file": "src/index.html",
+      "cap": 304000,
+      "pr": 537,
+      "reason": "G013 (owner order 2026-11-11, visual audit finding 7): the Sequencer and Filter Lab link piles become one Pro row and one 'Otevřít v…' menu each; new markup only, no trim of unrelated surfaces"
+    },
+    {
+      "file": "src/index.html",
+      "cap": 305000,
+      "pr": 542,
+      "reason": "Czech pass 3 (U109, Q104) translates the Playground panels and the Synth header, dock and notices string-only; oscilla-c3 accepted the raise under Q090"
+    },
+    {
+      "file": "src/index.html",
+      "cap": 305000,
+      "pr": 547,
+      "reason": "the PR of the entry above: Czech pass 3 landed in #547 (train T20); 542 was a placeholder written before the PR existed, and entries are added, never edited"
+    },
+    {
+      "file": "src/index.html",
+      "cap": 309000,
+      "pr": 549,
+      "reason": "V507 (owner orders 2026-11-14/15): the Settings dialog's MIDI section gains the device list and the MIDI monitor; new markup only, no trim of unrelated surfaces"
+    },
+    {
+      "file": "src/index.html",
+      "cap": 310000,
+      "pr": 555,
+      "reason": "V508 (owner orders 2026-11-14/15): the MIDI section shows the incoming MIDI clock's tempo (midi.clock) beside the monitor's title; new markup only, no trim of unrelated surfaces"
+    },
+    {
+      "file": "src/index.html",
+      "cap": 306000,
+      "pr": 556,
+      "reason": "U106 (oscilla-c3 Q090 2026-11-15): lang=\"cs\", lang=\"en\" on the shell's remaining English and the Czech workspace labels; measured 304601 -> 305066 B, next 1 000 above"
+    },
+    {
+      "file": "src/index.html",
+      "cap": 312000,
+      "pr": 568,
+      "reason": "V503 (owner orders 2026-11-15; ADR 0058's V503 note, A7): the MIDI section's switch 'Otázka a odpověď' with its help line; measured 309606 -> 311085 B, next 1 000 above"
+    },
+    {
+      "file": "src/index.html",
+      "cap": 314000,
+      "pr": 570,
+      "reason": "V509 (owner orders 2026-11-14/15; plan V509): the MIDI section's device map, banks and lit control per known controller; measured 311085 -> 313455 B over #568, next 1 000 above"
+    },
+    {
+      "file": "src/index.html",
+      "cap": 316000,
+      "pr": 572,
+      "reason": "V510 (owner orders 2026-11-15; plan V510): the MIDI section's output select 'Hodiny a transport na výstup' with its help line; measured 313455 -> 314593 B over #570, next 1 000 above with room for pass 6's +382 in its train"
+    },
+    {
+      "file": "src/index.html",
+      "cap": 317000,
+      "pr": 601,
+      "reason": "F002 (owner order 2026-11-17, Q110; plan F002): one Pro page frame for every surface, merged over the Czech passes 7b/7c/8 and U118/U119; measured main 315962 -> merged 316371 B, next 1 000 above"
+    },
+    {
+      "file": "src/index.html",
+      "cap": 317000,
+      "pr": 625,
+      "reason": "U120 (oscilla-c3's option B, 2026-11-18): the header brand's description 'Otevřít Playground' as a hidden span outside the lang='en' link, read through aria-describedby, for its English title; measured 315962 -> 316037 B over main f282bd7c, next 1 000 above"
+    },
+    {
+      "file": "src/index.html",
+      "cap": 322000,
+      "pr": 647,
+      "reason": "Sonda (U126): the status bar's Sonda button and the observed-lens sheet's markup take src/index.html past 317 000; its class lists are the Flowbite Pro drawer's, the logic lives in src/js/ui/lens.js"
+    },
+    {
+      "file": "src/index.html",
+      "cap": 318000,
+      "pr": 657,
+      "reason": "U138 (journey J9, owner decision Q114): the reload's recovery notice, a dismissible Pro info alert with role=status, Začít znovu and Zavřít, bound to ui/session-draft.js; measured 316537 -> 317171 B over main 35f002cd, next 1 000 above"
+    },
+    {
+      "file": "src/js/synth/ui.js",
+      "cap": 45000,
+      "pr": 657,
+      "reason": "U138 (journey J9): the session draft reads the Synth patch as its link (synthLinkHash) and applies it quietly (synthApplyLinkHash quiet), so a reload does not say 'Synth otevřen z odkazu'; measured 39974 -> 40115 B, past 40 000 for the first time, first cap at its headroom ceiling"
+    },
+    {
+      "file": "src/js/main.js",
+      "cap": 53000,
+      "pr": 657,
+      "reason": "U138 (journey J9, owner decision Q114): the composition root composes the session-draft part (ui/session-draft.js) beside Sonda's lens part; with #647 it passes 52 000 by 136 bytes"
+    },
+    {
+      "file": "src/index.html",
+      "cap": 323000,
+      "pr": 657,
+      "reason": "U138 merged with #647 (Sonda): the recovery notice and the Sonda markup together measure 322 633 B, past #647's 322 000; next 1 000 above"
     }
   ]
 }

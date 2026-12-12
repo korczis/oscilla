@@ -14,8 +14,9 @@
 //     a one-line handle (data-osc="keyboard.handle", aria-expanded) and a status line, both
 //     made here so src/index.html carries nothing; folded, every other child of the dock is
 //     hidden, the keys' held notes are released (the keyboard's fold release: its own inputs,
-//     never the pad's), the component's kbdNoteOwner and kbdDockExpanded are set (its
-//     kbdKeysShown reads them through routes.js keysShown), the band the
+//     never the pad's; not on a workspace change, where they sound on, U133), the component's
+//     kbdNoteOwner and kbdDockExpanded are set (its kbdKeysShown reads them through routes.js
+//     keysShown), the band the
 //     dock covers is measured again (--osc-dock-h) and the owner's surface is brought into view
 //     above the handle (reveal); unfolded by the user, the surface is brought above the dock
 //     where it fits there whole (routes.js dockRoom), else its top to the top of the room. A
@@ -30,9 +31,30 @@
 // re-places the surface only where the dock now covers it (dockCovers), and nothing is ever
 // placed from a surface with no box (a hidden face, a closed tab: an empty rect).
 
-import { KEY_ROUTES, dockRoom, dockState, dockYields, roomFolds, routeOf } from './routes.js';
+import { dockRoom, dockState, dockYields, KEY_ROUTES, ROOM_EVENT, roomFolds, routeOf }
+  from './routes.js';
 
 export const NOTES_EVENT = 'osc:notes';
+/** Sent on the window each time the dock's state is applied (C1-R2T51-1): its readers subscribe
+ *  with onDockChange, so the state stays this module's alone (no reader observes it). */
+export const DOCK_EVENT = 'osc:dock';
+
+/**
+ * Subscribe fn({ state, yields, foldable, band }) to every applied dock state (the Synth's section
+ * nav judges its room on it, synth/nav-room.js); band is the height the keys take docked, as
+ * measured while docked and kept while folded (0 until measured); returns the unsubscribe. A
+ * no-op without a window.
+ */
+export function onDockChange(win, fn) {
+  if (!win || typeof win.addEventListener !== 'function' || typeof fn !== 'function') {
+    return () => {};
+  }
+  const h = (e) => fn(e && e.detail);
+  win.addEventListener(DOCK_EVENT, h);
+  return () => {
+    if (typeof win.removeEventListener === 'function') win.removeEventListener(DOCK_EVENT, h);
+  };
+}
 /** The handle's key (bound in ui/keys/clients.js through the one key registry). */
 export const DOCK_KEY = 'Alt+KeyK';
 const OWNER_NAMES = Object.freeze({ 'xy-pad': 'XY pad' });
@@ -52,7 +74,8 @@ export function claimNotes(win, { id, owner = null, home = null, el = null } = {
 
 /** What the status line says of a state (said politely, once per change). */
 export function dockSentence(state, { yields, owner, why }) {
-  const who = OWNER_NAMES[owner] || owner;
+  // An unnamed owner (or none) reads as a generic one, never 'null' (visual audit, 2026-11-11).
+  const who = OWNER_NAMES[owner] || owner || 'jiný ovladač';
   if (state === 'collapsed') {
     return `Klávesnice se složí do úchytu, zatímco noty hraje ${who}: Alt+K nebo úchyt ji `
       + 'zobrazí.';
@@ -77,6 +100,7 @@ export function createDockYield({ read, apply, release = () => 0, defer = queueM
   let expanded = false; // the user's expansion, until the owner changes
   let pending = null; // the reason of a scheduled evaluation
   let surface = null; // the owner's surface element as last applied
+  let shown = null; // the workspace the state was last evaluated in
 
   const ownerOf = (ws) => {
     let found = null;
@@ -87,6 +111,12 @@ export function createDockYield({ read, apply, release = () => 0, defer = queueM
   function evaluate(why) {
     pending = null;
     const v = read();
+    // Only a fold the note owner or the user makes releases the keys' notes: one that comes
+    // with a workspace change, or with the room the next place keeps (its first layout), does
+    // not (U133, the owner's Q114 'Sound survives'): a held key sounds on in the next place, and
+    // its keyup (a pointer's captured pointerup) still ends it.
+    const moved = shown !== null && v.workspace !== shown;
+    shown = v.workspace;
     const c = ownerOf(v.workspace);
     const now = c ? c.owner : null;
     if (now !== owner) {
@@ -97,9 +127,10 @@ export function createDockYield({ read, apply, release = () => 0, defer = queueM
       room: v.room || null };
     const next = dockState(input);
     const y = dockYields(input);
-    // The keys fold where the workspace keeps room they would take (routes.js roomFolds, #444):
-    // the handle shows and toggles as where a surface yields, but no surface is placed.
-    const f = y || roomFolds(input);
+    // The keys fold where the workspace keeps room they would take (routes.js roomFolds, #444)
+    // and on a page that is not an instrument (route.folded, K247): the handle shows and toggles
+    // as where a surface yields, but no surface is placed.
+    const f = y || roomFolds(input) || !!input.route.folded;
     const el = c ? c.el : null;
     // The same state with a new surface (a re-mount while the dock yields): placed again.
     const replace = next === state && y === yields && y && !!el && el !== surface;
@@ -109,7 +140,8 @@ export function createDockYield({ read, apply, release = () => 0, defer = queueM
     yields = y;
     foldable = f;
     surface = el;
-    if (next === 'collapsed' && was !== 'collapsed') release();
+    if (next === 'collapsed' && was !== 'collapsed' && (why === 'owner' || why === 'user')
+      && !moved) release();
     apply(next, { yields: y, foldable: f, why, owner, expanded, el, replace });
     return state;
   }
@@ -214,6 +246,24 @@ export function dockCovers(el, dock, gap = 8) {
   return hasBox(r) && r.bottom > dock.getBoundingClientRect().top - gap;
 }
 
+/**
+ * Whether the top of el's box lies under a bar stuck to its scroller's top (roomTop), so it is
+ * hidden there as surely as under the dock (U121, oscilla-d9: after an unfold in WebKit the XY
+ * pad's top was left under the Synth's sticky section nav). Only a top inside the scroller's
+ * box counts: one the user scrolled above the scroller was scrolled away on purpose, and is left
+ * there (R6). One px of rounding is allowed.
+ */
+export function underStickyBar(win, el) {
+  if (!el || !el.isConnected || typeof el.getBoundingClientRect !== 'function') return false;
+  const r = el.getBoundingClientRect();
+  if (!hasBox(r)) return false;
+  const doc = el.ownerDocument;
+  const sc = scrollerOf(win, el);
+  const top = sc === doc.scrollingElement || sc === doc.documentElement ? 0
+    : sc.getBoundingClientRect().top;
+  return r.top >= top - 1 && r.top < roomTop(win, el) - 1;
+}
+
 /** The dock drawn: its handle, its status line, its folded children. */
 export function mountDockYield({ win, doc, cmp, dock, band = () => {}, release,
   buttonClass = '' }) {
@@ -229,7 +279,7 @@ export function mountDockYield({ win, doc, cmp, dock, band = () => {}, release,
   // 44 px tall (a touch target, #444 review by 21), with a light that shows a held note while
   // the keys are folded, so a played letter still answers on screen.
   handle.className = `${buttonClass} w-full gap-2 min-h-11`;
-  handle.innerHTML = `<span>Keyboard</span>${CHEVRON}`;
+  handle.innerHTML = `<span>Klávesnice</span>${CHEVRON}`;
   const heldLight = doc.createElement('span');
   heldLight.setAttribute('data-osc', 'keyboard.handle.held');
   heldLight.setAttribute('aria-hidden', 'true');
@@ -284,6 +334,7 @@ export function mountDockYield({ win, doc, cmp, dock, band = () => {}, release,
     if (cmp) {
       cmp.kbdNoteOwner = info.owner || null;
       cmp.kbdDockExpanded = !!info.expanded;
+      cmp.kbdDockDecided = true; // K224 F1: the keys may draw once the dock has decided
     }
     // As the dock stands now and once the component has drawn what the state shows (the keys
     // come back through kbdKeysShown, an Alpine effect after this call): the band the dock
@@ -302,6 +353,10 @@ export function mountDockYield({ win, doc, cmp, dock, band = () => {}, release,
     place(); // now, as the dock's own children stand
     // and again once the component has drawn (an Alpine nextTick can be held while it starts).
     if (cmp && typeof cmp.$nextTick === 'function') cmp.$nextTick(place);
+    if (typeof win.dispatchEvent === 'function' && typeof win.CustomEvent === 'function') {
+      win.dispatchEvent(new win.CustomEvent(DOCK_EVENT, { detail: { state,
+        yields: !!info.yields, foldable: !!info.foldable, band: dockedBand } }));
+    }
   }
 
   // The room the docked keys would take (routes.js roomFolds): the band measured while the dock
@@ -309,22 +364,41 @@ export function mountDockYield({ win, doc, cmp, dock, band = () => {}, release,
   // the toolbar the route keeps and whether the workspace is a stacked page. null where the
   // route keeps no room, its toolbar is not shown or the band has not been measured docked.
   let dockedBand = 0;
+  let bandWidth = 0; // the viewport width the band was measured at
   const measureBand = () => {
-    if (dock.getAttribute('data-dock-state') === 'collapsed') return;
     if (win.getComputedStyle(dock).position !== 'fixed') return;
+    const collapsed = dock.getAttribute('data-dock-state') === 'collapsed';
+    // K224 F2: folded, the band is kept until the width changes (its rows may wrap differently).
+    if (collapsed && (!dockedBand || win.innerWidth === bandWidth)) return;
+    // The band as the keys would take it docked: folded children shown (F2), and before the
+    // dock's first decision the keys' box too, which the keyboard draws only once decided (F1);
+    // shown and hidden again within this one synchronous read, so no frame paints them.
+    const shown = collapsed ? [...folded] : [];
+    for (const el of shown) el.hidden = false;
+    const canvas = cmp && cmp.kbdDockDecided !== true && typeof dock.querySelector === 'function'
+      ? dock.querySelector('[data-osc="keyboard.keys"]') : null;
+    const keysBox = canvas && canvas.parentElement && canvas.parentElement.style
+      && canvas.parentElement.style.display === 'none' ? canvas.parentElement : null;
+    if (keysBox) keysBox.style.display = '';
     const top = dock.getBoundingClientRect().top;
-    if (top > 0) dockedBand = Math.ceil(win.innerHeight - top);
+    if (keysBox) keysBox.style.display = 'none';
+    for (const el of shown) el.hidden = true;
+    if (top > 0) {
+      dockedBand = Math.ceil(win.innerHeight - top);
+      bandWidth = win.innerWidth;
+    }
   };
   const measureRoom = (workspace) => {
     const keep = routeOf(workspace).keepsRoom;
-    if (!keep) return null;
+    if (!keep || typeof doc.querySelector !== 'function') return null;
     const bar = doc.querySelector(keep.toolbar);
     const r = bar && bar.getBoundingClientRect();
     if (!hasBox(r)) return null;
     measureBand();
     if (!dockedBand) return null;
     return { viewH: win.innerHeight, band: dockedBand, toolbarBottom: r.bottom,
-      stacked: win.innerWidth < keep.stackedBelow };
+      stacked: win.innerWidth < keep.stackedBelow,
+      kept: !!(keep.keptBy && doc.querySelector(keep.keptBy)) };
   };
   const ctl = createDockYield({ release, apply,
     read: () => ({ workspace: cmp.workspace, room: measureRoom(cmp.workspace) }) });
@@ -337,10 +411,14 @@ export function mountDockYield({ win, doc, cmp, dock, band = () => {}, release,
   handle.addEventListener('click', () => ctl.toggle());
   for (const d of (LIVE.get(win) || new Map()).values()) ctl.claim(d);
   win.addEventListener(NOTES_EVENT, (e) => ctl.claim(e.detail));
+  win.addEventListener(ROOM_EVENT, () => ctl.update('room')); // a surface's keptBy changed
   // A resize or a rotation: the chrome measured again and, while the dock yields and covers the
-  // owner's surface, the surface re-placed against the dock (folded or unfolded).
+  // owner's surface or a sticky bar hides its top (U121), the surface re-placed against the dock
+  // and under the bar (folded or unfolded).
   const replace = () => {
-    if (ctl.yields && surface && dockCovers(surface, dock)) reveal(win, surface, dock);
+    if (ctl.yields && surface && (dockCovers(surface, dock) || underStickyBar(win, surface))) {
+      reveal(win, surface, dock);
+    }
   };
   win.addEventListener('resize', () => {
     band();
@@ -366,8 +444,14 @@ export function mountDockYield({ win, doc, cmp, dock, band = () => {}, release,
     // toolbar's first layout (and any later resize) then judges it again.
     const ro = new win.ResizeObserver((entries) => {
       if (!entries || entries.some((e) => e.target === dock)) replace();
-      if (roomFrame || typeof win.requestAnimationFrame !== 'function') return;
-      roomFrame = win.requestAnimationFrame(judgeRoom);
+      if (roomFrame) return;
+      // K224 K-2: where there is no animation frame, a zero timeout still leaves the callback
+      // (and only where neither exists is there nothing to defer to).
+      if (typeof win.requestAnimationFrame === 'function') {
+        roomFrame = win.requestAnimationFrame(judgeRoom);
+      } else if (typeof win.setTimeout === 'function') {
+        roomFrame = win.setTimeout(judgeRoom, 0);
+      }
     });
     ro.observe(dock);
     const bars = new Set(Object.values(KEY_ROUTES).map((r) => r.keepsRoom && r.keepsRoom.toolbar)

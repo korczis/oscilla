@@ -63,16 +63,22 @@ export const FAMILIES = Object.freeze([
   // sidebarCollapsed), ui/workbench.js (labFlags, seqPlaying), labs/mic-analyzer.js
   // (micCompare), ui/studio/timeline-editor.js (timelineSnap), midi/keyboard-ui.js (kbdArmed,
   // kbdBase, kbdVelocity, kbdMore, kbdDockExpanded: the dock unfolded by its handle, K171),
-  // synth/ui.js (synthTab), synth/dock.js (synthDock: the
+  // synth/ui.js (synthTab), synth/view/pads.js (synthPadShown: the pad a phone shows, K220),
+  // synth/dock.js (synthDock: the
   // picker's open menu and the dock's oscillator), ui/about.js (aboutLaterOpen),
-  // ui/studio/graph-summary-view.js (summaryOpen, summaryFull: the open and fully listed groups).
+  // ui/studio/graph-summary-view.js (summaryOpen, summaryFull: the open and fully listed groups),
+  // midi/ui.js (midiResponse: call and response on, V503; midiClockOut: the output
+  // that follows the transport, V510).
   family('ui', ['workspace', 'theme', 'menus', 'navExpanded', 'navQuery', 'drawerOpen',
     'sidebarCollapsed', 'labFlags', 'seqPlaying', 'micCompare', 'timelineSnap', 'kbdArmed',
-    'kbdBase', 'kbdVelocity', 'kbdMore', 'kbdDockExpanded', 'synthTab', 'synthDock',
-    'aboutLaterOpen', 'summaryOpen', 'summaryFull'],
-  'The theme (oscilla.theme), the sidebar collapse (oscilla.v2.sidebar) and the expanded '
-    + 'navigation groups (oscilla.v2.navGroups) in local storage and the workspace in the URL '
-    + 'key m; every other key lasts for the page only.',
+    'kbdBase', 'kbdVelocity', 'kbdMore', 'kbdDockExpanded', 'synthTab', 'synthPadShown',
+    'synthDock',
+    'aboutLaterOpen', 'summaryOpen', 'summaryFull', 'midiResponse',
+    'midiClockOut', 'lensOpen', 'analysisTab'],
+  'The theme (oscilla.theme), the sidebar collapse (oscilla.v2.sidebar), the expanded '
+    + 'navigation groups (oscilla.v2.navGroups) and the analysis tab (oscilla.v2.analysisTab) '
+    + 'in local storage and the workspace in the URL key m; every other key lasts for the page '
+    + 'only.',
   'ui/app.js, ui/shell.js, ui/navigation.js, ui/workbench.js and the view that owns the key'),
   // ui/patch-browser.js mountPatchBrowser: the filters (query, instrument, tag), the active
   // patch of the list and the name typed for a preset to save.
@@ -96,6 +102,15 @@ export const EXACT = Object.freeze([
   family('studio.view', [],
     'Inside the StudioModel view, neither undoable, dirtying nor hashed.',
     'store.dispatch of studio/actions.js'),
+  // W001: what the step-grid kind shows (ADR 0086): one clip of the timeline, and the notes
+  // array of a notes clip (studio/notes.js), of which the grid is a projection.
+  family('studio.clip', [],
+    'Uvnitř časové osy StudioModelu: knihovna v IndexedDB, soubory projektu a sekvence.',
+    'store.dispatch CLIP_UPDATE of studio/actions.js'),
+  family('notes', [],
+    'Uvnitř StudioModelu, v obsahu jeho klipu not: knihovna v IndexedDB, soubory projektu a '
+      + 'sekvence.',
+    'store.dispatch CLIP_UPDATE of studio/actions.js'),
 ]);
 
 const TABLE = new Map();

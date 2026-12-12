@@ -23,7 +23,7 @@ import {
 } from '../../src/js/ui/shell.js';
 import { routeOfHash } from '../../src/js/ui/navigation.js';
 import {
-  CONTENT_LINKS, COUNTERPARTS, PANEL_LINKS, counterpartsOf, livePanelLinks,
+  CONTENT_LINKS, COUNTERPARTS, PANEL_LINKS, counterpartsOf, livePanelLinks, panelLinkText,
 } from '../../src/js/ui/counterparts.js';
 import {
   LEARN_TOOLS, STUDIO_TEMPLATE_LINKS, contentRoutesOf, pageRelatedOf, relatedText,
@@ -56,7 +56,7 @@ test('every page has a one-sentence summary and one to three related pages', () 
   assert.deepEqual(IDS, WORKSPACES, 'the registry is the navigation');
   for (const w of WORKSPACE_REGISTRY) {
     assert.equal(typeof w.summary, 'string', `${w.id}: summary`);
-    assert.match(w.summary, /^[A-Z][^]*\.$/, `${w.id}: a sentence`);
+    assert.match(w.summary, /^\p{Lu}[^]*\.$/u, `${w.id}: a sentence`);
     assert.doesNotMatch(w.summary.slice(0, -1), /[.!?]\s/, `${w.id}: one sentence`);
     assert.ok(w.summary.split(/\s+/).length >= 6, `${w.id}: says what it is for`);
     const rel = relatedOf(w.id);
@@ -99,9 +99,14 @@ test('the panel links are generated from related, each written once with that hr
       const text = HTML.slice(at, HTML.indexOf('</a>', at)).trim();
       const tpl = templateOfRef(l.to);
       const want = l.text || (tpl ? studioTemplateText({ title: STUDIO_TEMPLATE_LINKS
-        .find((s) => s.osc === l.osc).title }) : `Open the ${WORKSPACE_LABELS[l.to]}`);
+        .find((s) => s.osc === l.osc).title }) : panelLinkText(l));
       assert.equal(text, want, `${l.osc}: its text`);
+      // U118: an action link is the Czech verb form; a kept name is not declined (Q104).
+      assert.match(text, /^(Otevřít|Porovnat) /, `${l.osc}: a Czech verb, not "Open …" (${text})`);
     }
+    assert.equal(panelLinkText({ to: 'synth' }), 'Otevřít Synth', 'Synth stays a name');
+    assert.equal(panelLinkText({ to: 'studio' }), 'Otevřít Studio', 'Studio stays a name');
+    assert.equal(panelLinkText({ to: 'synthesis' }), 'Otevřít Syntézu', 'a Czech label declines');
     // The tables the panels and the suites read are the generated ones.
     assert.deepEqual(COUNTERPARTS.slice(1), counterpartsOf());
     assert.equal(COUNTERPARTS[0].id, 'measure-rta', 'the one hand-kept row (a MEASURE tab)');
@@ -247,9 +252,13 @@ test('the page header renders the registry: summary, Related strip and menu, act
   assert.equal(ui.workspaceSummary(), WORKSPACE_REGISTRY.find((w) => w.id === 'filter').summary);
   // Filter Lab's panel already links to the Synth and to Filter Automation: the strip does not.
   assert.deepEqual(ui.workspaceRelated().map((r) => r.href), ['#m=analyzer']);
-  assert.deepEqual(ui.workspaceRelated().map((r) => r.text), ['Analyzer']);
+  assert.deepEqual(ui.workspaceRelated().map((r) => r.text), [WORKSPACE_LABELS.analyzer]);
+  assert.deepEqual(ui.workspaceRelated().map((r) => r.lang), [null], 'a Czech label has no lang');
   ui.workspace = 'studio';
-  assert.deepEqual(ui.workspaceRelated().map((r) => r.text), ['Synth', 'Sequencer', 'Filter Lab']);
+  assert.deepEqual(ui.workspaceRelated().map((r) => r.text),
+    ['synth', 'sequencer', 'filter'].map((id) => WORKSPACE_LABELS[id]));
+  // U106 (c3, Q090 point 2): a kept name standing alone says it is English.
+  assert.deepEqual(ui.workspaceRelated().map((r) => r.lang), ['en', null, null]);
   assert.match(header, /<nav data-osc="page\.related"[^>]*x-show="workspaceRelated\(\)\.length"/,
     'an empty strip is not shown');
 });
@@ -297,5 +306,26 @@ test('About\'s list and the shortcut dialog\'s names are the registry, not a cop
   assert.equal((ul.match(/<li\b/g) || []).length, 1, 'one templated entry, no static one');
   for (const w of WORKSPACE_REGISTRY) {
     assert.ok(!ul.includes(`>${w.label}<`), `About writes ${w.label} by hand`);
+  }
+});
+
+test('the Sequencer leads to the step sequencer with pads and the Studio step modulator',
+  async () => {
+  // The owner looked for the new sequencer and pads on the Sequencer page, which showed only the
+  // block sequencer: its panel now links to the Synth's Bicí tab and to the Step Bass template.
+  const { SYNTH_TABS } = await import('../../src/js/core/url-state-synth.js');
+  const { getTemplate } = await import('../../src/js/studio/templates/index.js');
+  const to = Object.fromEntries(CONTENT_LINKS.filter((l) => l.from.includes('sequencer'))
+    .map((l) => [l.osc, l.to]));
+  assert.equal(to['seq.toDrums'], 'synth&yt=drums');
+  assert.equal(to['seq.toStepBass'], 'studio&st=step-bass');
+  assert.ok(SYNTH_TABS.includes('drums'), 'the Bicí tab is a Synth link tab');
+  assert.equal(routeOfHash('#m=synth&yt=drums').workspace, 'synth');
+  assert.equal(routeOfHash('#m=studio&st=step-bass').workspace, 'studio');
+  assert.ok(getTemplate('step-bass'), 'the Step Bass template is shipped');
+  for (const osc of ['seq.toDrums', 'seq.toStepBass']) {
+    const tag = new RegExp(`<a\\b[^>]*data-osc="${osc.replace('.', '\\.')}"[^>]*>`).exec(HTML);
+    assert.ok(tag, `${osc} is written in src/index.html`);
+    assert.ok(tag[0].includes(`:hidden="workspace !== 'sequencer'"`), `${osc}: the Sequencer only`);
   }
 });

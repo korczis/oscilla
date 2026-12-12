@@ -127,7 +127,7 @@ function statusBar({ engine = { masterWrites: 7 } } = {}) {
   const wb = createWorkbench({ engine });
   const cmp = {};
   Object.defineProperties(cmp, Object.getOwnPropertyDescriptors(wb));
-  Object.assign(cmp, { status: 'READY', playing: false, releasing: false, seqPlaying: false,
+  Object.assign(cmp, { status: 'READY', playing: false, releasing: false, playback: { owner: null, since: 0 },
     gainLevel: 0.08, source: 'single', pattern: 'tone', dualFa: 440, dualFb: 441,
     metricFrequencyIdle: 440, instFreq: null, currentPattern: { label: 'Continuous tone' },
     pp: {}, studio: { playing: false, masterLevel: null, masterWrites: null } });
@@ -137,13 +137,13 @@ function statusBar({ engine = { masterWrites: 7 } } = {}) {
 test('dup-stale-4: while the Studio plays the status bar says PLAYING and shows its Master level',
   () => {
     const { cmp, engine } = statusBar();
-    assert.equal(cmp.statusLabel, 'READY');
-    assert.equal(cmp.statusGainText, 'Gain -21.9 dB');
+    assert.equal(cmp.statusLabel, 'PŘIPRAVENO');
+    assert.equal(cmp.statusGainText, 'Zesílení -21.9 dB');
     assert.equal(cmp.anySounding, false);
     cmp.studio.playing = true;
     cmp.studio.masterLevel = 0.05;
     cmp.studio.masterWrites = engine.masterWrites;
-    assert.equal(cmp.statusLabel, 'PLAYING');
+    assert.equal(cmp.statusLabel, 'HRAJE');
     assert.equal(cmp.anySounding, true, 'the status dot follows the Studio transport');
     assert.equal(cmp.statusGainText, 'Master -26.0 dB');
     assert.equal(cmp.statusPatternText, 'Studio');
@@ -152,14 +152,14 @@ test('dup-stale-4: while the Studio plays the status bar says PLAYING and shows 
     assert.equal(cmp.isSounding, false);
     // A level written since (the Playground's gain, resetDefaults) supersedes the Studio's.
     engine.masterWrites += 1;
-    assert.equal(cmp.statusGainText, 'Gain -21.9 dB');
+    assert.equal(cmp.statusGainText, 'Zesílení -21.9 dB');
     engine.masterWrites -= 1;
     cmp.studio.masterLevel = null;
-    assert.equal(cmp.statusGainText, 'Gain -21.9 dB', 'no Studio level held: the Playground gain');
+    assert.equal(cmp.statusGainText, 'Zesílení -21.9 dB', 'no Studio level held: the Playground gain');
     cmp.studio.playing = false;
     cmp.studio.masterLevel = 0.05;
-    assert.equal(cmp.statusGainText, 'Gain -21.9 dB', 'stopped: the Playground gain');
-    assert.equal(cmp.statusLabel, 'READY');
+    assert.equal(cmp.statusGainText, 'Zesílení -21.9 dB', 'stopped: the Playground gain');
+    assert.equal(cmp.statusLabel, 'PŘIPRAVENO');
   });
 
 test('dup-stale-4: the status bar never writes the Studio level into the Playground gain', () => {
@@ -249,7 +249,7 @@ test('F2: Reset instrument with the gain already at its default gives the output
   assert.deepEqual(engine.writes.slice(before), [gain], 'one write, of the restored gain');
   assert.equal(app.studio.masterLevel, null,
     'the reactive Studio level is cleared, so the status bar is re-read');
-  assert.equal(app.statusGainText, 'Gain -21.9 dB');
+  assert.equal(app.statusGainText, 'Zesílení -21.9 dB');
 });
 
 test('F2: Reset instrument with a changed gain leaves the write to the gainLevel $watch', () => {
@@ -284,7 +284,7 @@ test('F4: the Studio readout is re-read when the Playground gain is written', ()
   // the gain changes; the Studio's mirror is not cleared here.
   engine.masterWrites += 1;
   r.gainLevel = 0.03;
-  assert.equal(seen.at(-1), `Gain ${r.gainDbText}`,
+  assert.equal(seen.at(-1), `Zesílení ${r.gainDbText}`,
     `the readout went on showing the Studio level after the Playground gain was written: ${seen}`);
   stop(runner);
 });

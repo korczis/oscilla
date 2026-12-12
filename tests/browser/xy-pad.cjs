@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// suite-pace: solo (pad sounds judged by band levels on the realtime analyser with deadlines)
 // OSCILLA Synth XY tab (plan K097, K167) on the built dist/index.html in chromium, firefox and
 // webkit, at 1536 x 1024, 1280 x 720 (x-dock-desktop) and 390 x 844 (touch). Every sound check
 // reads the engine's analyser after the safety chain or the runtime's own pad handle, never the
@@ -44,7 +45,14 @@
 //              6-12 kHz band against C4; a touch at Y 0.9 raises it 6 dB or more; after the lift
 //              the pad's Y output reads 0 (X's too, cabled into LPF Cutoff and lifted from the
 //              last cell, review of #428 NF3), the readout says Y 0 %, and C4 from the keys has the
-//              band back within 1.5 dB of the no-touch reference (named until() deadlines)
+//              band back within 1.5 dB of the no-touch reference (named until() deadlines). E059:
+//              VCO 2 is set silent first, since VCO 1 (16') and VCO 2 (8') beat in that band (4 dB
+//              over ~30 s on one held note), and each band reading is taken settled on the audio
+//              clock (two readings 0.5 s of context time apart within 0.25 dB). Each touch
+//              waits for the pad's gate (aria-pressed) before what it plays, and a timeout returns
+//              the gate's history since the press (aria-pressed, pointer and capture events,
+//              store revisions, re-renders) with the pad handle's status, X and Y, the transport
+//              and the context (run 42672710947: X never rose on the last cell, cause unknown)
 //   x-keys     interactive: arrows move the cursor (aria-valuenow, aria-valuetext of both
 //              sliders), Enter held sounds and its release silences; a held Enter is released
 //              by Escape, by blur and by page hide; the surface is role=application described
@@ -54,8 +62,9 @@
 //   x-release-stop   (K167) a held pad is released by the Studio transport's Stop: silent
 //              (below -70 dB rel), runtime census 0, no held note, the pad's gate closed, and
 //              the next press sounds again
-//   x-release-leave  (K167) a held pad is released by leaving the Synth workspace (the
-//              workspace switch itself, no focus move): silent, census 0, gate closed
+//   x-release-leave  (K167, U133) a held pad is released by leaving the Synth workspace (the
+//              workspace switch itself, no focus move): silent, gate closed, nothing held; the
+//              Synth stays armed (Q114) and Escape then brings the runtime census to 0
 //   x-release-owner  (K167) a held pad is released when another workspace's player (the
 //              Pattern Sequencer) takes the audio owner: gate closed, no held note, the
 //              transport stopped; once that player stops, silent and census 0
@@ -87,6 +96,22 @@
 //              starts it running even under the gesture rule, so there the line must never say
 //              it); the lift silences, the line says the pad plays, a second held touch sounds
 //              and its release silences; no touch edits the document
+//   x-padrec   (K231; desktop and the phone-cold leg, the gesture rule ON there) REC on pad L
+//              under the Panel face, on the default document with its clips removed and a loop
+//              of 0-3 s: the Record switch on, the pad's timeline Play plays it, a press held on
+//              pad L's right edge for 0.8 s of audio clock, the switch off writes the take in
+//              one undo entry (lanes of the pad's own x and y, said "Záznam zapsán: ... bodů
+//              automatizace, jedna úprava."); on the desktop with QWERTY A held (VCO 2 silent)
+//              the press opens the low-pass (the 6-12 kHz band against C4, 6 dB+ over pad L at
+//              rest) and so does the next pass with no touch (the lane drives the cutoff through
+//              the pad's normal); on the phone the transport plays both lanes; one undo removes
+//              the take
+//   x-pads-cold   (K220; the phone-cold leg, the gesture rule ON) the Synth opened on its Panel
+//              tab with no user activation: the phone shows pad L first (the L/R toggle); its
+//              first touch starts the audio and holds its gate (aria-pressed), its lift closes it;
+//              a tap on the toggle's PAD R shows pad R, whose touch sounds (above -45 dB rel) and
+//              whose lift silences (below -70 dB rel); no touch edits the document; pad R there
+//              claims no notes, so the docked keyboard stays
 //   x-dock-yields    (K171; 390 x 844 and 375 x 667, the iPhone 13 and SE sizes; touch, mobile
 //              where the engine has it, the gesture rule ON; every engine) from the Synth's
 //              own entry on its Panel tab (no pad mounted: the keys own the notes, the dock
@@ -137,6 +162,10 @@ const arg = (name, fallback) => {
 };
 const ROOT = path.resolve(__dirname, '..', '..');
 const DIST = path.join(ROOT, 'dist', 'index.html');
+// The pad's first-touch lines, read from the source the dist is built from (XY_TEXT of
+// src/js/synth/view/xy-wiring.js), set before the first check runs.
+let XY_FIRST = null;
+let XY_COLD = null;
 const RUN = suite.open({ name: 'xy-pad', browsers: arg('browsers'), origins: arg('origins'),
   defaultOrigins: ['file'] });
 const playwright = RUN.playwright;
@@ -155,11 +184,12 @@ const SIZES = { desktop: { width: 1536, height: 1024 }, laptop: { width: 1280, h
   phone: { width: 390, height: 844 }, 'phone-cold': { width: 390, height: 844 },
   'phone-dock': { width: 390, height: 844 }, 'phone-dock-se': { width: 375, height: 667 } };
 const LEG_OF = { 'x-touch': 'phone', 'x-chip-gap': 'phone', 'x-cold-touch': 'phone-cold',
+  'x-pads-cold': 'phone-cold',
   'x-view-phone': 'phone' };
 const CONTEXT_OF = { 'x-view-reduced': { reducedMotion: 'reduce' } };
 // x-first runs on the desktop and the phone legs; K171 holds at the iPhone 13 and SE sizes,
 // and at 1536 x 1024 and 1280 x 720 with a mouse.
-const LEGS_OF = { 'x-first': ['desktop', 'phone'],
+const LEGS_OF = { 'x-first': ['desktop', 'phone'], 'x-padrec': ['desktop', 'phone-cold'],
   'x-dock-yields': ['phone-dock', 'phone-dock-se'], 'x-dock-desktop': ['desktop', 'laptop'],
   'x-dock-handle-hold': ['phone-dock'] };
 // The legs with the browser's gesture rule on and mobile emulation where the engine has it.
@@ -171,7 +201,7 @@ const PRESET_OF = { 'x-link': 'xy-lead', 'x-pointer': 'xy-lead', 'x-view': 'xy-l
 // The tab a check opens the Synth on (default the XY tab): x-dock-yields starts on its Panel.
 const TAB_OF = { 'x-dock-yields': 'panel' };
 // Checks that open their own page (x-cold-touch: with no user activation before its touch).
-const SELF_OPEN = new Set(['x-cold-touch']);
+const SELF_OPEN = new Set(['x-cold-touch', 'x-pads-cold', 'x-padrec']);
 // Engines a check cannot run on, with the reason (reported as a skip, never as a check).
 const SKIP_OF = {
   'x-touch': { firefox: 'two touch points need the CDP touch input',
@@ -276,7 +306,8 @@ const loud = (page, what) => sound(page, (p) => p.rmsDb > -45, what);
 /** The pad node, its edges and the runtime pitch of its handle (null when not running). */
 const padState = (page) => page.evaluate(() => {
   const st = window.OSCILLA.studio;
-  const pad = st.model.graph.nodes.find((n) => n.type === 'xy-pad');
+  // Pad R: the panel's xy module (pad L, xyl, is an xy-pad node too since K220).
+  const pad = st.model.graph.nodes.find((n) => n.type === 'xy-pad' && n.id.endsWith('-xy'));
   const h = pad && st.runtime && st.runtime.nodes.get(pad.id);
   return { id: pad ? pad.id : null, params: pad ? pad.params : null,
     edges: pad ? st.model.graph.edges.filter((e) => e.from.node === pad.id)
@@ -284,6 +315,60 @@ const padState = (page) => page.evaluate(() => {
     pitch: h && h.outputs && h.outputs.pitch ? h.outputs.pitch.offset.value : null };
 });
 const aria = (page, sel, name) => page.locator(sel).getAttribute(name);
+
+/**
+ * The pad's gate history from now on (the flake of run 42672710947, x-y-rest's X step: X never
+ * rose, cause unknown): aria-pressed changes, lost captures, pointer events, window blur, store
+ * revisions and re-renders of the Synth view, each with its ms since the watch began.
+ */
+const watchGate = (page) => page.evaluate(() => {
+  const t0 = performance.now();
+  const log = [];
+  window.__gate = log;
+  const push = (...a) => {
+    if (log.length < 40) log.push([Math.round(performance.now() - t0), ...a]);
+  };
+  const s = document.querySelector('[data-xy-surface]');
+  new MutationObserver(() => push('pressed', s.getAttribute('aria-pressed'),
+    document.contains(s))).observe(s, { attributes: true, attributeFilter: ['aria-pressed'] });
+  new MutationObserver(() => push('render')).observe(document.getElementById('osc-view-synth'),
+    { childList: true, subtree: true });
+  for (const t of ['pointerdown', 'pointerup', 'pointercancel', 'lostpointercapture']) {
+    s.addEventListener(t, () => push(t));
+  }
+  window.addEventListener('blur', () => push('window-blur'));
+  const st = window.OSCILLA.studio;
+  st.store.subscribe(() => push('store', st.store.getRevision()));
+});
+/** What a timed-out pad step saw: the history above, the pad handle, the transport, the context. */
+const gateReport = (page) => page.evaluate(() => {
+  const st = window.OSCILLA.studio;
+  const pad = st.model.graph.nodes.find((n) => n.type === 'xy-pad' && n.id.endsWith('-xy'));
+  const h = pad && st.runtime ? st.runtime.nodes.get(pad.id) : null;
+  const ctx = window.OSCILLA.engine.ctx;
+  const s = document.querySelector('[data-xy-surface]');
+  const v = (p) => (p ? Number(p.offset.value.toFixed(3)) : null);
+  return { gate: window.__gate || null, pressed: s ? s.getAttribute('aria-pressed') : 'no pad',
+    handle: h ? h.status : 'none', x: h ? v(h.outputs.x) : null, y: h ? v(h.outputs.y) : null,
+    playing: !!(st.transport && st.transport.playing),
+    held: st.transport ? st.transport.heldNotes() : null,
+    ctx: ctx ? `${ctx.state} ${ctx.sampleRate} ${ctx.currentTime.toFixed(2)}` : null };
+});
+
+/**
+ * A page evaluation that grants no user activation: in chromium a CDP evaluation with
+ * userGesture false (Playwright's own waits and evaluations grant one), elsewhere evaluate.
+ */
+async function quietOf(page, chromium) {
+  const cdp = chromium ? await page.context().newCDPSession(page) : null;
+  return async (fn, arg) => {
+    if (!cdp) return page.evaluate(fn, arg);
+    const r = await cdp.send('Runtime.evaluate', { expression: `(${fn})(${JSON.stringify(arg)
+      === undefined ? '' : JSON.stringify(arg)})`, returnByValue: true, userGesture: false });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.text);
+    return r.result.value;
+  };
+}
 
 async function openXy(context, base, { preset = null, tab = 'xy' } = {}) {
   // preset null: the tab as a first open shows it; tab 'panel': the Synth opened on its Panel
@@ -320,12 +405,22 @@ async function padPoint(page, i, fy) {
     }
     (sc && sc !== document.body ? sc : window).scrollBy(0, -80);
   });
-  const b = await page.locator('[data-xy-surface]').boundingBox();
-  const p = { x: b.x + ((i + 0.5) / STEPS) * b.width, y: b.y + (1 - fy) * b.height };
-  const hit = await page.evaluate((q) => !!document.elementFromPoint(q.x, q.y)
-    .closest('[data-xy-surface]'), p);
-  if (!hit) throw new Error(`the pad point ${i}, ${fy} is covered`);
-  return p;
+  // E070: under load (linux WebKit, main as much as the fix) the surface had no box yet when
+  // it was read once ("Cannot read properties of null"), so the point waits for a box that two
+  // reads agree on and that elementFromPoint puts on the pad.
+  let seen = null;
+  return until(async () => {
+    const b = await page.locator('[data-xy-surface]').boundingBox();
+    const p = b && { x: b.x + ((i + 0.5) / STEPS) * b.width, y: b.y + (1 - fy) * b.height };
+    const same = p && seen && Math.abs(p.x - seen.x) < 0.5 && Math.abs(p.y - seen.y) < 0.5;
+    seen = p;
+    if (!same) return null;
+    const hit = await page.evaluate((q) => {
+      const at = document.elementFromPoint(q.x, q.y);
+      return !!(at && at.closest('[data-xy-surface]'));
+    }, p);
+    return hit ? p : null;
+  }, { ms: 5000, what: `the pad point ${i}, ${fy} is laid out, settled and uncovered` });
 }
 
 /** The pad's view (S3): the ring's centre, its readouts, the trail, the LED, the Y ends, the
@@ -373,7 +468,7 @@ const hzOf = (t) => {
  */
 const cutoffAt = (page, y) => page.evaluate((yy) => {
   const st = window.OSCILLA.studio;
-  const pad = st.model.graph.nodes.find((n) => n.type === 'xy-pad');
+  const pad = st.model.graph.nodes.find((n) => n.type === 'xy-pad' && n.id.endsWith('-xy'));
   const e = st.model.graph.edges.find((x) => x.from.node === pad.id && x.from.port === 'y');
   const h = st.runtime && st.runtime.nodes.get(e.to.node);
   const eh = st.runtime && st.runtime.edges.get(e.id);
@@ -431,7 +526,8 @@ async function viewHeld(page, at, what) {
     }, { ms: SOUND_MS, what: `${what}: the Y value shown is what LPF Cutoff plays` });
   } catch (e) { /* the comparison below says what differs */ }
   const ok = want.mapping === 'log' && /^LPF Cutoff /.test(v.value) && near(shown, want.hz)
-    && v.xText.startsWith(`${v.note}, degree `) && v.yText.includes(`LPF Cutoff: `)
+    // X's aria-valuetext: the note, then its scale degree ("C4, 1. stupeň")
+    && new RegExp(`^${v.note}, \\d+\\. stupeň`).test(v.xText) && v.yText.includes(`LPF Cutoff: `)
     && near(hzOf(v.yText), want.hz);
   return { ok, v, pad: pad.pitch, want: Number(want.hz.toFixed(1)), shown,
     off: Number(Math.hypot(v.ring.x - at.x, v.ring.y - at.y).toFixed(2)) };
@@ -460,8 +556,9 @@ function defineChecks() {
     const keyDb = await keyA(page, 'after the XY lead preset: the keys still play');
     await page.evaluate(() => window.OSCILLA.studio.store.undo());
     const undone = await padState(page);
-    // One undo gives the default document back: its one Y cable into LPF Cutoff (K183).
-    if (JSON.stringify(undone.edges.map((e) => `${e.port}>${e.to.port}`)) !== '["y>frequency"]') {
+    // One undo gives the default document back: pad R cables nothing since K220 (the filter
+    // axis moved to pad L).
+    if (JSON.stringify(undone.edges.map((e) => `${e.port}>${e.to.port}`)) !== '[]') {
       return { ok: false, detail: 'one undo does not give the default cables back', undone };
     }
     await page.evaluate(() => window.OSCILLA.studio.store.redo());
@@ -491,7 +588,19 @@ function defineChecks() {
     p = await padPoint(page, 6, 0.05);
     await page.mouse.move(p.x, p.y, { steps: 4 });
     await sound(page, (q) => peakAt(q, EB4), 'the seventh step sounds Eb4');
-    const base = await sound(page, (q) => peakAt(q, EB4), 'Eb4 with Y at the bottom');
+    // E070: the reference is read once the band has settled. Right after Eb4 sounds, EG 2 is
+    // still decaying to its sustain (the derivation's operating point) and the analyser is
+    // smoothing: the band relative to Eb4 fell -25.8 -> -36.3 dB over six reads, and a base read
+    // at the top left the derived rise unreachable for the whole wait (WebKit, 1 of 8).
+    const BAND = [10000, 16000];
+    const rel = (q) => bandDb(q, BAND[0], BAND[1]) - levelAt(q, EB4);
+    const recent = [];
+    const base = await sound(page, (q) => {
+      if (!peakAt(q, EB4)) { recent.length = 0; return false; }
+      recent.push(rel(q));
+      const last = recent.slice(-3);
+      return last.length === 3 && Math.max(...last) - Math.min(...last) <= 0.5;
+    }, 'Eb4 with Y at the bottom, the band settled (three reads within 0.5 dB)');
     // What Y should do, derived from the document (K183 review F3: a preset keeps the LPF's
     // amount knobs, so EG 2 holds the cutoff up at its sustain): the cutoff of LPF Cutoff's
     // log cables, EG 2 at its sustain and Y at 0.05 or 0.95, all scaled by the one factor
@@ -504,7 +613,7 @@ function defineChecks() {
         && n.metadata.panel.module === 'lpf');
       const eg2 = m.graph.nodes.find((n) => n.metadata && n.metadata.panel
         && n.metadata.panel.module === 'eg2');
-      const pad = m.graph.nodes.find((n) => n.type === 'xy-pad');
+      const pad = m.graph.nodes.find((n) => n.type === 'xy-pad' && n.id.endsWith('-xy'));
       const into = m.graph.edges.filter((e) => e.to.node === lpf.id && e.to.port === 'frequency')
         .map((e) => ({ from: e.from.node === pad.id ? 'y' : e.from.node === eg2.id ? 'eg2'
           : 'other', ...e.props }));
@@ -522,7 +631,6 @@ function defineChecks() {
       : e.from === 'eg2' ? doc.sustain * e.depth : 0), 0) * kc;
     const fc = (y) => Math.min(cap, doc.f0) * 2 ** oct(y);
     const qDb = 20 * Math.log10(doc.q);
-    const BAND = [10000, 16000];
     let want = Infinity; // the least rise of the response over the band, 100 Hz steps
     for (let f = BAND[0]; f <= BAND[1]; f += 100) {
       want = Math.min(want, lowpassDb(f, fc(0.95), qDb, doc.sr) - lowpassDb(f, fc(0.05), qDb,
@@ -532,7 +640,6 @@ function defineChecks() {
       return { ok: false, detail: 'the derivation leaves Y no 6 dB to show in the band', want,
         doc, fc: [fc(0.05), fc(0.95)] };
     }
-    const rel = (q) => bandDb(q, BAND[0], BAND[1]) - levelAt(q, EB4);
     p = await padPoint(page, 6, 0.95);
     await page.mouse.move(p.x, p.y, { steps: 4 });
     // 2 dB under the derived least rise: the analyser's smoothing and the MG's vibrato.
@@ -557,7 +664,7 @@ function defineChecks() {
           x.getAttribute('aria-valuenow'), x.getAttribute('aria-valuetext')]) };
     });
     if (role !== 'application' || desc.group !== 'group' || desc.sliders.length !== 2
-      || !/X je nota/.test(desc.text) || !/Y řídí/.test(desc.text)) {
+      || !/X je nota/.test(desc.text) || !/Y je síla úhozu/.test(desc.text)) {
       return { ok: false, detail: 'the surface is not described by its axes', role, desc };
     }
     await surface.focus();
@@ -566,7 +673,8 @@ function defineChecks() {
     await page.keyboard.press('ArrowUp');
     const x1 = Number(await aria(page, '[data-xy-axis="x"]', 'aria-valuenow'));
     const y1 = await aria(page, '[data-xy-axis="y"]', 'aria-valuetext');
-    if (x1 !== x0 + 1 || !/% to LPF Cutoff/.test(y1)) {
+    // K220: with no Y cable (the default) Y reads as the touch's velocity.
+    if (x1 !== x0 + 1 || !/%: síla úhozu \d+$/.test(y1)) {
       return { ok: false, detail: 'the arrows did not move the cursor', x0, x1, y1 };
     }
     const held = async (what) => {
@@ -626,12 +734,26 @@ function defineChecks() {
     return { ok: true, after };
   });
 
+  // Under the owner's Q114 (U133, 'Sound survives') the Synth stays armed across places, so its
+  // runtime outlives the switch; the pad's own note is still released by leaving (U142 may let it
+  // sound on too). Escape then stops everything, as before.
   def('x-release-leave', async ({ page }) => {
     await holdEnter(page, 'leave');
     await page.evaluate(() => window.OSCILLA.app.setWorkspace('studio'));
-    const after = await releasedAll(page, 'leaving the Synth releases the held pad');
+    let c = null;
+    await until(async () => {
+      c = await census(page);
+      // The armed Synth's transport runs on (playing, its runtime alive) but sounds nothing.
+      return c.pressed === 'false' && c.held === 0;
+    }, { ms: SOUND_MS, what: 'leaving the Synth releases the held pad: gate closed, nothing held' })
+      .catch((e) => { throw new Error(`${e.message}; census ${JSON.stringify(c)}`); });
+    const q = await silent(page, 'leaving the Synth releases the held pad: silent');
+    const armed = await page.evaluate(() => !!window.OSCILLA.app.synth.armed);
     await page.keyboard.up('Enter');
-    return { ok: true, after };
+    await page.keyboard.press('Escape');
+    const after = await releasedAll(page, 'Escape after leaving stops the armed Synth');
+    return { ok: armed, detail: armed ? undefined : 'the Synth stays armed after leaving (Q114)',
+      left: { ...c, rmsDb: Number(q.rmsDb.toFixed(1)) }, after };
   });
 
   def('x-release-owner', async ({ page }) => {
@@ -803,22 +925,54 @@ function defineChecks() {
     // 0, the readout says Y 0 %, and the keys' C4 has that band back at the reference.
     const BAND = [6000, 12000];
     const rel = (q) => bandDb(q, BAND[0], BAND[1]) - levelAt(q, C4);
+    // E059: one oscillator. VCO 1 (sawtooth, 16') and VCO 2 (square, 8') share the harmonics in
+    // the band with a tiny frequency difference, so on one held note the band against C4 beat
+    // by 4 dB over about 30 s (Firefox, 2026-11-09: -73.1 dB at 1.7 s, -69.0 dB at 15 s, the
+    // cutoff and C4 constant): a reference and a reading taken seconds apart differed by the
+    // beat, not by the filter (run 42609411217). With VCO 2 silent the band held to 0.01 dB
+    // for 15 s. The check is of the filter's cutoff; the mix is not what it judges.
+    const oneVco = await page.evaluate(() => {
+      const st = window.OSCILLA.studio;
+      const mix = st.model.graph.nodes.find((n) => n.type === 'mixer');
+      return !!mix && st.store.dispatch({ type: 'NODE_PARAM_SET', nodeId: mix.id,
+        key: 'level2', value: 0 }).ok;
+    });
+    if (!oneVco) return { ok: false, detail: 'VCO 2 could not be set silent in the mixer' };
+    // K220: a new document cables nothing from pad R's Y; this check is of a Y cable into LPF
+    // Cutoff, as a document from before K220 keeps it: chosen in Y drives, as a user does.
+    await page.locator('[data-osc="synth.xy.target"]').selectOption('lpf.frequency');
+    await until(() => page.evaluate(() => window.OSCILLA.studio.model.graph.edges.some((e) =>
+      e.from.node.endsWith('-xy') && e.from.port === 'y')), { ms: 10000,
+      what: 'Y drives LPF Cutoff: the cable is in the document' });
+    const clock = () => page.evaluate(() => window.OSCILLA.engine.ctx.currentTime);
     const padOut = (port) => page.evaluate((pt) => {
       const st = window.OSCILLA.studio;
-      const pad = st.model.graph.nodes.find((n) => n.type === 'xy-pad');
+      const pad = st.model.graph.nodes.find((n) => n.type === 'xy-pad' && n.id.endsWith('-xy'));
       const h = pad && st.runtime && st.runtime.nodes.get(pad.id);
       return h && h.outputs && h.outputs[pt] ? h.outputs[pt].offset.value : null;
     }, port);
     const padY = () => padOut('y');
-    const settled = async (what) => { // the band, once two successive polls agree to 1 dB
+    // The band once it holds on the audio clock: two readings at least SETTLE_SPAN_S of context
+    // time apart within SETTLE_DB (EG 2's decay takes about 3 s of it to reach the sustain's
+    // band; two polls a frame apart agreed while it still moved).
+    const SETTLE_SPAN_S = 0.5;
+    const SETTLE_DB = 0.25;
+    const settled = async (what) => {
       let prev = null;
       let now = null;
       await until(async () => {
+        const t = await clock();
         now = rel(await read(page));
-        const same = prev !== null && Math.abs(now - prev) < 1;
-        prev = now;
+        if (prev === null) {
+          prev = { t, v: now };
+          return false;
+        }
+        if (t - prev.t < SETTLE_SPAN_S) return false;
+        const same = Math.abs(now - prev.v) < SETTLE_DB;
+        prev = { t, v: now };
         return same;
-      }, { ms: SOUND_MS, what });
+      }, { ms: SOUND_MS, what: `${what} (two readings ${SETTLE_SPAN_S} s of audio clock apart `
+        + `within ${SETTLE_DB} dB)` });
       return now;
     };
     await page.keyboard.down('KeyA');
@@ -826,7 +980,17 @@ function defineChecks() {
     const ref = await settled('the band with no touch settles');
     await page.keyboard.up('KeyA');
     await silent(page, 'A released');
-    const hold = await press(page, await padPoint(page, 5, 0.9)); // C4 at Y 0.9
+    const yPoint = await padPoint(page, 5, 0.9); // C4 at Y 0.9
+    await watchGate(page);
+    const hold = await press(page, yPoint);
+    // The gate first, then what it plays: a timeout names the link that broke, with the history.
+    try {
+      await until(() => page.evaluate(() => document.querySelector('[data-xy-surface]')
+        .getAttribute('aria-pressed') === 'true'), { ms: SOUND_MS,
+        what: 'the touch at Y 0.9 holds the pad\'s gate (aria-pressed)' });
+    } catch (e) {
+      return { ok: false, detail: e.message, report: await gateReport(page) };
+    }
     let opened = null;
     await sound(page, (q) => q.rmsDb > -45 && peakAt(q, C4) && (opened = rel(q)) - ref >= 6,
       'a touch at Y 0.9 opens LPF Cutoff: the band 6 dB or more over the reference');
@@ -852,7 +1016,7 @@ function defineChecks() {
     const cabled = await page.evaluate(() => {
       const st = window.OSCILLA.studio;
       const g = st.model.graph;
-      const pad = g.nodes.find((n) => n.type === 'xy-pad');
+      const pad = g.nodes.find((n) => n.type === 'xy-pad' && n.id.endsWith('-xy'));
       const ye = g.edges.find((e) => e.from.node === pad.id && e.from.port === 'y');
       return st.store.dispatch({ type: 'EDGE_ADD', id: 'x-rest-probe', from: { node: pad.id,
         port: 'x' }, to: { ...ye.to }, props: { ...ye.props } }).ok;
@@ -863,9 +1027,18 @@ function defineChecks() {
     const refX = await settled('the band with X cabled and no touch settles');
     await page.keyboard.up('KeyA');
     await silent(page, 'A released, X cabled');
-    const xHold = await press(page, await padPoint(page, STEPS - 1, 0.05));
-    await until(async () => (await padOut('x')) > 0.9, { ms: SOUND_MS,
-      what: 'a touch on the last cell plays X at 0.955' });
+    const xPoint = await padPoint(page, STEPS - 1, 0.05);
+    await watchGate(page);
+    const xHold = await press(page, xPoint);
+    try {
+      await until(() => page.evaluate(() => document.querySelector('[data-xy-surface]')
+        .getAttribute('aria-pressed') === 'true'), { ms: SOUND_MS,
+        what: 'the touch on the last cell holds the pad\'s gate (aria-pressed)' });
+      await until(async () => (await padOut('x')) > 0.9, { ms: SOUND_MS,
+        what: 'a touch on the last cell plays X at 0.955' });
+    } catch (e) {
+      return { ok: false, detail: e.message, report: await gateReport(page), xPoint };
+    }
     await xHold.lift();
     await silent(page, 'the lift silences, X cabled');
     await until(async () => Math.abs(await padOut('x')) < 1e-3, { ms: SOUND_MS,
@@ -888,14 +1061,7 @@ function defineChecks() {
     // userGesture false (Playwright's own waits and evaluations grant one).
     const chromium = browserName === 'chromium';
     const page = chromium ? await context.newPage() : await openXy(context, base);
-    const cdp = chromium ? await context.newCDPSession(page) : null;
-    const quiet = async (fn, arg) => {
-      if (!cdp) return page.evaluate(fn, arg);
-      const r = await cdp.send('Runtime.evaluate', { expression: `(${fn})(${JSON.stringify(arg)
-        === undefined ? '' : JSON.stringify(arg)})`, returnByValue: true, userGesture: false });
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.text);
-      return r.result.value;
-    };
+    const quiet = await quietOf(page, chromium);
     const look = () => quiet(() => {
       const e = window.OSCILLA && window.OSCILLA.engine;
       const s = document.querySelector('[data-xy-surface]');
@@ -954,17 +1120,17 @@ function defineChecks() {
     await heard((q) => q.rmsDb < -70, 'its lift silences');
     let after = null;
     await until(async () => (after = await look()).first
-      === 'Touch the pad to play. Nothing sounds until you do.', { ms: SOUND_MS,
+      === XY_FIRST, { ms: SOUND_MS,
       what: 'once audio runs the line says the pad plays' });
-    // A suspended context at the touch said "Tap once to start audio" until it ran. Chromium's
+    // A suspended context at the touch said XY_COLD until it ran. Chromium's
     // headless shell starts the context running under the gesture rule too: no suspended
     // moment to state there, and none may be stated; webkit and firefox start it suspended.
-    const coldSeen = after.lines.some(([t, st]) => t === 'Tap once to start audio.'
+    const coldSeen = after.lines.some(([t, st]) => t === XY_COLD
       && st !== 'running');
-    const wrong = after.lines.some(([t, st]) => t === 'Tap once to start audio.'
+    const wrong = after.lines.some(([t, st]) => t === XY_COLD
       && st === 'running' && !coldSeen);
     if ((!chromium && !coldSeen) || wrong) {
-      return { ok: false, detail: 'the cold first touch did not say Tap once to start audio '
+      return { ok: false, detail: `the cold first touch did not say "${XY_COLD}" `
         + 'while the context was suspended', lines: after.lines };
     }
     const again = await press(page, p, { touch: chromium });
@@ -976,6 +1142,246 @@ function defineChecks() {
     }
     return { ok: true, coldSeen, lines: after.lines.slice(0, 4),
       off: Number(off.rmsDb.toFixed(1)) };
+  });
+
+  // K220 with project.a-phone-sounds: on a cold page (no activation, the gesture rule on) the
+  // first touch on pad R under the Panel face sounds and its lift silences; a touch on pad L
+  // arms and holds its gate; neither edits the document.
+  // K231: REC on pad L (see the header). The desktop judges the sound, the phone the take.
+  def('x-padrec', async ({ context, base, browserName, sizeName }) => {
+    const phone = sizeName === 'phone-cold';
+    const cdpTouch = phone && browserName === 'chromium';
+    let page = null;
+    if (cdpTouch) { // no wait of the harness may grant an activation before the first tap
+      page = await context.newPage();
+      await page.goto(`${base}#m=synth`);
+    } else {
+      page = await openXy(context, base, { tab: 'panel' });
+    }
+    const quiet = await quietOf(page, cdpTouch);
+    const L = '[data-osc="synth.pads.l"] [data-xy-surface]';
+    const SW = '[data-pad-record] [data-notes-record]';
+    const PLAY = '[data-pad-play]';
+    await until(() => quiet((q) => !!document.querySelector(q), SW), { ms: LOAD_MS,
+      what: 'x-padrec: pad L shows its Record switch' });
+    // A settled point: the document edit below shrinks the Synth view a frame later, which
+    // clamps the scroll and moves the controls down (webkit renders that frame after the first
+    // read: a tap measured there landed on the block above the Record switch). The point is
+    // taken once two reads agree and the element is the one hit there.
+    const point = async (sel, fx, fy) => {
+      let prev = null;
+      return until(async () => {
+        const p = await quiet(([q, x, y]) => {
+          const el = document.querySelector(q);
+          el.scrollIntoView({ block: 'center' });
+          const b = el.getBoundingClientRect();
+          const at = { x: b.left + x * b.width, y: b.top + (1 - y) * b.height };
+          const hit = document.elementFromPoint(at.x, at.y);
+          return { ...at, hit: !!hit && el.contains(hit) };
+        }, [sel, fx, fy]);
+        const same = prev && p.hit && p.x === prev.x && p.y === prev.y;
+        prev = p;
+        return same ? { x: p.x, y: p.y } : null;
+      }, { ms: 10000, what: `x-padrec: ${sel} is settled where a press lands on it` });
+    };
+    // E070: the view's reflow can come later than two agreeing reads (linux WebKit, 1 of 5 on
+    // main): the press then landed on the docked keyboard's bar below the moved switch. A tap
+    // records where its own pointerdown went; one that missed the target is made again, one that
+    // reached it (or left no pointerdown to judge) never is, so nothing toggles twice.
+    const tap = (sel) => until(async () => {
+      await quiet((q) => {
+        window.__tapHit = null;
+        document.addEventListener('pointerdown', (e) => {
+          const el = document.querySelector(q);
+          window.__tapHit = !!(el && el.contains(e.target));
+        }, { capture: true, once: true });
+      }, sel);
+      await (await press(page, await point(sel, 0.5, 0.5), { touch: cdpTouch })).lift();
+      return (await quiet(() => window.__tapHit)) === false ? null : true;
+    }, { ms: 25000, what: `x-padrec: a press lands on ${sel}` });
+    // On the desktop a held key plays C4 through the presses: a click there moves no focus.
+    const click = (sel) => (phone ? tap(sel) : page.evaluate((q) => {
+      document.querySelector(q).click();
+    }, sel));
+    // The document: no template clip sounds in the band; a loop replays the take.
+    const id = await quiet(() => {
+      const st = window.OSCILLA.studio;
+      const m = st.model;
+      const n = m.graph.nodes.find((x) => x.type === 'xy-pad' && x.id.endsWith('-xyl'));
+      const mix = m.graph.nodes.find((x) => x.type === 'mixer');
+      const steps = [...m.timeline.clips.map((c) => ({ type: 'CLIP_REMOVE', clipId: c.id })),
+        { type: 'LOOP_SET', enabled: true, start: 0, end: 3 }];
+      if (mix) steps.push({ type: 'NODE_PARAM_SET', nodeId: mix.id, key: 'level2', value: 0 });
+      return n && st.store.dispatch({ type: 'BATCH', label: 'x-padrec', steps }).ok ? n.id : null;
+    });
+    if (!id) return { ok: false, detail: 'the document could not be prepared' };
+    const state = () => quiet((pad) => {
+      const st = window.OSCILLA.studio;
+      const t = st.transport;
+      const info = t ? t.debugInfo() : null;
+      return { playing: !!(t && t.playhead().playing), pass: t ? t.playhead().pass : null,
+        audio: window.OSCILLA.engine.ctx ? window.OSCILLA.engine.ctx.currentTime : null,
+        depth: st.store.debugInfo().undoDepth, status: window.OSCILLA.app.synth.status,
+        lanes: st.model.timeline.automation.filter((l) => l.target.node === pad)
+          .map((l) => [l.target.param, l.points.length]).sort(),
+        playedLanes: info ? info.lanes.filter((l) => l.target.node === pad)
+          .map((l) => l.target.param).sort() : [],
+        unplayed: info ? info.unplayed.length : null };
+    }, id);
+    await tap(SW);
+    await until(() => quiet((q) => document.querySelector(q).getAttribute('aria-checked')
+      === 'true', SW), { ms: 10000, what: 'x-padrec: the Record switch is on' });
+    await tap(PLAY);
+    await until(async () => (await state()).playing, { ms: SOUND_MS,
+      what: 'x-padrec: the pad\'s Play plays the timeline' });
+    const rel = (q) => bandDb(q, 6000, 12000) - levelAt(q, C4);
+    /** rel once two readings 0.3 s of audio clock apart agree within 0.5 dB. */
+    const steady = async (what) => {
+      let prev = null;
+      let now = null;
+      await until(async () => {
+        const [q, a] = [await read(page), (await state()).audio];
+        now = rel(q);
+        if (!prev || a - prev.a < 0.3) {
+          if (!prev) prev = { a, v: now };
+          return false;
+        }
+        const same = Math.abs(now - prev.v) < 0.5;
+        prev = { a, v: now };
+        return same;
+      }, { ms: SOUND_MS, what });
+      return now;
+    };
+    let rest = null;
+    if (!phone) {
+      await page.keyboard.down('KeyA');
+      await sound(page, (q) => q.rmsDb > -45 && peakAt(q, C4), 'x-padrec: QWERTY A sounds C4');
+      rest = await steady('x-padrec: the band with pad L at rest');
+    }
+    const s0 = await state();
+    const held = await press(page, await point(L, 0.97, 0.5), { touch: cdpTouch });
+    if (!phone) {
+      await until(async () => rel(await read(page)) - rest >= 6, { ms: SOUND_MS,
+        what: 'x-padrec: the press on pad L\'s right edge opens the low-pass' });
+    }
+    await until(async () => (await state()).audio - s0.audio >= 0.8, { ms: SOUND_MS,
+      what: 'x-padrec: the press is held for 0.8 s of audio clock' });
+    await held.lift();
+    if (!phone) {
+      await until(async () => Math.abs(rel(await read(page)) - rest) < 1.5, { ms: SOUND_MS,
+        what: 'x-padrec: the lift closes the low-pass again (within 1.5 dB of pad L at rest)' });
+    }
+    const lifted = await state();
+    const d0 = lifted.depth;
+    await click(SW);
+    // Switched off with the take pending, the one sentence also says Record is off.
+    const TAKE_SAID = new RegExp('^Záznam zapsán: \\d+ bod(y|ů)? automatizace, jedna úprava\\.'
+      + '( Nahrávání vypnuto\\.)?$');
+    // A press held still is a ramp in, the touch and a ramp out on each lane: 3 points.
+    let last = null;
+    const taken = await until(async () => {
+      const v = await state();
+      last = v;
+      return v.lanes.length === 2 && v.lanes.every(([, n]) => n >= 3)
+        && TAKE_SAID.test(v.status)
+        ? v : null;
+    }, { ms: 10000, what: 'x-padrec: the switch off writes the take and says so' })
+      .catch((e) => ({ failed: `${e.message.split('\n')[0]} ${JSON.stringify(last)}` }));
+    if (taken.failed) return { ok: false, detail: taken.failed };
+    const one = taken.depth === d0 + 1;
+    let replay = null;
+    if (!phone) {
+      // The next pass, no touch: the take's lane drives the cutoff through the pad's normal.
+      // A later pass than the take's, so what opens the band is the lane, not the touch.
+      replay = await until(async () => {
+        const q = await read(page);
+        const v = await state();
+        return v.pass > lifted.pass && rel(q) - rest >= 6
+          ? { pass: v.pass, db: Number((rel(q) - rest).toFixed(1)) } : null;
+      }, { ms: 2 * 3000 + SOUND_MS, what: 'x-padrec: a later pass replays the take (the band '
+        + 'opens with no touch)' });
+      await page.keyboard.up('KeyA');
+    } else {
+      replay = await until(async () => {
+        const v = await state();
+        return String(v.playedLanes) === 'x,y' && v.unplayed === 0 ? v.playedLanes : null;
+      }, { ms: SOUND_MS, what: 'x-padrec: the transport plays both lanes of the take' });
+    }
+    await click(PLAY); // Stop
+    await until(async () => !(await state()).playing, { ms: SOUND_MS,
+      what: 'x-padrec: Stop stops the timeline' });
+    await quiet(() => window.OSCILLA.studio.store.undo());
+    const undone = await until(async () => ((await state()).lanes.length === 0 ? true : null),
+      { ms: 10000, what: 'x-padrec: one undo removes the take' });
+    return { ok: !!(taken && one && replay && undone), lanes: taken.lanes, status: taken.status,
+      one, replay };
+  });
+
+  def('x-pads-cold', async ({ context, base, browserName }) => {
+    const chromium = browserName === 'chromium';
+    const page = chromium ? await context.newPage()
+      : await openXy(context, base, { tab: 'panel' });
+    const quiet = await quietOf(page, chromium);
+    const R = '[data-osc="synth.pads.r"] [data-xy-surface]';
+    const L = '[data-osc="synth.pads.l"] [data-xy-surface]';
+    if (chromium) await page.goto(`${base}#m=synth`);
+    await until(() => quiet(([r, l]) => !!document.querySelector(r)
+      && !!document.querySelector(l), [R, L]), { ms: LOAD_MS,
+      what: 'the PADY card is mounted (read without a user activation)' });
+    const look = () => quiet((r) => {
+      const e = window.OSCILLA && window.OSCILLA.engine;
+      return { ctx: e && e.ctx ? e.ctx.state : null,
+        active: !!(navigator.userActivation && navigator.userActivation.hasBeenActive),
+        rev: window.OSCILLA.studio.store.getRevision(),
+        pressedR: document.querySelector(r).getAttribute('aria-pressed') };
+    }, R);
+    const entry = await look();
+    if (entry.ctx === 'running' || (chromium && entry.active)) {
+      return { ok: false, detail: 'audio or an activation before a touch', entry };
+    }
+    /** A point of the pad, scrolled to the top of the view, clear of the dock. */
+    const at = (sel, fx, fy) => quiet(([q, x, y]) => {
+      const el = document.querySelector(q);
+      el.scrollIntoView({ block: 'start' });
+      window.scrollBy(0, -80);
+      const b = el.getBoundingClientRect();
+      const p = { x: b.left + x * b.width, y: b.top + (1 - y) * b.height };
+      const hit = document.elementFromPoint(p.x, p.y);
+      return { ...p, hit: !!hit && hit.closest('[data-xy-surface]') === el };
+    }, [sel, fx, fy]);
+    // A phone shows pad L first (the L/R toggle, review R2-K220-2): its touch is the first one.
+    const pl = await at(L, 0.5, 0.5);
+    if (!pl.hit) return { ok: false, detail: 'pad L\'s point is covered', pl };
+    const l = await press(page, pl, { touch: chromium });
+    await until(async () => (await look()).ctx === 'running', { ms: SOUND_MS,
+      what: 'the first touch, on pad L, starts the audio' });
+    await until(() => quiet((q) => document.querySelector(q).getAttribute('aria-pressed')
+      === 'true', L), { ms: SOUND_MS, what: 'pad L holds its gate under the touch' });
+    await l.lift();
+    await until(() => quiet((q) => document.querySelector(q).getAttribute('aria-pressed')
+      === 'false', L), { ms: SOUND_MS, what: 'pad L\'s lift closes its gate' });
+    // The toggle's PAD R, tapped, shows pad R; its touch sounds and its lift silences.
+    const tb = await quiet(() => {
+      const b = document.querySelector('[data-osc="synth.pads.toggle"] [data-pad-show="r"]');
+      b.scrollIntoView({ block: 'center' });
+      const r = b.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    const tap = await press(page, tb, { touch: chromium });
+    await tap.lift();
+    await until(() => quiet((q) => document.querySelector(q).getBoundingClientRect().height > 0,
+      R), { ms: SOUND_MS, what: 'the toggle shows pad R' });
+    const pr = await at(R, 0.3, 0.6);
+    if (!pr.hit) return { ok: false, detail: 'pad R\'s point is covered', pr };
+    const first = await press(page, pr, { touch: chromium });
+    const on = await loud(page, 'a touch on pad R sounds');
+    await first.lift();
+    const off = await silent(page, 'its lift silences');
+    const after = await look();
+    if (after.rev !== entry.rev) {
+      return { ok: false, detail: 'a touch edited the document', entry, after };
+    }
+    return { ok: true, on: Number(on.rmsDb.toFixed(1)), off: Number(off.rmsDb.toFixed(1)) };
   });
 
   // ---- K171: the docked keyboard yields to the pad that owns the notes
@@ -1378,6 +1784,8 @@ async function runLeg(browserName, sizeName, base, leg) {
 }
 
 (async () => {
+  ({ first: XY_FIRST, cold: XY_COLD } = (await import(pathToFileURL(path.join(ROOT, 'src', 'js',
+    'synth', 'view', 'xy-wiring.js')).href)).XY_TEXT);
   const known = defineChecks().map((c) => c.name);
   const unknown = ONLY ? [...ONLY].filter((n) => !known.includes(n)) : [];
   if (unknown.length) {

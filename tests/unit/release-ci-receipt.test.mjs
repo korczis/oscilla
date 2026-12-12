@@ -54,9 +54,10 @@ test('the job list is derived from ci.yml: every matrix value, the visual gate, 
   assert.deepEqual(WORKFLOW.problems, []);
   assert.equal(WORKFLOW.name, 'CI');
   for (const b of ['chromium', 'firefox', 'webkit']) {
-    assert.ok(WORKFLOW.jobs.includes(`Browser gate (${b})`), b);
-    assert.ok(WORKFLOW.jobs.includes(`V1 engine checks (${b})`), b);
+    assert.ok(WORKFLOW.jobs.includes(`Browser leg 1 (${b})`), b);
+    assert.ok(WORKFLOW.jobs.includes(`Browser leg 2 (${b})`), b);
   }
+  assert.ok(!WORKFLOW.jobs.some((n) => /Browser leg 3/.test(n)), 'two legs a browser');
   assert.ok(WORKFLOW.jobs.includes('Visual regression gate'));
   assert.ok(WORKFLOW.jobs.includes('gate'));
   assert.ok(WORKFLOW.jobs.some((j) => j.startsWith('.ai layer (majordomus doctor')));
@@ -90,9 +91,9 @@ test('a job missing, skipped, cancelled or from another run or sha refuses', () 
   const r = run();
   const drop = jobsOf(r).filter((j) => j.name !== 'Visual regression gate');
   only(facts({ jobs: drop }), /no job "Visual regression gate"/);
-  const skipped = jobsOf(r).map((j) => (j.name === 'Browser gate (webkit)'
+  const skipped = jobsOf(r).map((j) => (j.name === 'Browser leg 2 (webkit)'
     ? { ...j, conclusion: 'skipped' } : j));
-  only(facts({ jobs: skipped }), /job "Browser gate \(webkit\)" of run 900 is completed\/skipped/);
+  only(facts({ jobs: skipped }), /job "Browser leg 2 \(webkit\)" of run 900 is completed\/skipped/);
   const cancelled = jobsOf(r).map((j) => (j.name === 'gate' ? { ...j, conclusion: 'cancelled' }
     : j));
   only(facts({ jobs: cancelled }), /job "gate" of run 900 is completed\/cancelled/);
@@ -124,9 +125,9 @@ test('from the second attempt the flake ledger must succeed; any other skip stil
   const skipLedger = jobsOf(r2).map((j) => (j.name === ledger ? { ...j, conclusion: 'skipped' } : j));
   only(facts({ runs: [r2], jobs: skipLedger }), /flake ledger.*completed\/skipped/i);
   const r1 = run({ run_attempt: 1 });
-  const other = WORKFLOW.jobs.find((n) => n !== ledger && /Browser gate/.test(n));
+  const other = WORKFLOW.jobs.find((n) => n !== ledger && /Browser leg/.test(n));
   const skipOther = jobsOf(r1).map((j) => (j.name === other ? { ...j, conclusion: 'skipped' } : j));
-  only(facts({ runs: [r1], jobs: skipOther }), /Browser gate.*completed\/skipped/);
+  only(facts({ runs: [r1], jobs: skipOther }), /Browser leg.*completed\/skipped/);
 });
 
 test('mutation-proven guard: on attempt 1 a cancelled, failed or running ledger refuses (#417 R1)',
@@ -432,13 +433,13 @@ test('ADR 0083 with #417: on merge_group too only the flake ledger\'s own first 
     /merge_group: job "flake ledger.*" of run 950 is completed\/skipped/i);
   assert.match(ciReceiptProblems(queued({ queueRuns: [q1],
     queueJobs: skipLedger(q1, { run_attempt: 2 }) })).join(), /flake ledger.*completed\/skipped/i);
-  // a path-gated job (E026) skipped in the queue run is not excused: the census, say
-  const census = WORKFLOW.jobs.find((n) => /census/i.test(n));
-  assert.ok(census, 'ci.yml declares a census leg');
-  const skipCensus = qjobs(q1).map((j) => (j.name === census ? { ...j, conclusion: 'skipped' }
+  // a path-gated job (E026) skipped in the queue run is not excused: a browser leg, say
+  const leg = WORKFLOW.jobs.find((n) => /Browser leg 2/i.test(n));
+  assert.ok(leg, 'ci.yml declares a third browser leg');
+  const skipLeg = qjobs(q1).map((j) => (j.name === leg ? { ...j, conclusion: 'skipped' }
     : j));
-  assert.match(ciReceiptProblems(queued({ queueRuns: [q1], queueJobs: skipCensus })).join(),
-    /merge_group: job ".*census.*" of run 950 is completed\/skipped/i);
+  assert.match(ciReceiptProblems(queued({ queueRuns: [q1], queueJobs: skipLeg })).join(),
+    /merge_group: job "Browser leg 2.*" of run 950 is completed\/skipped/i);
 });
 
 test('ADR 0083 mutation: a pull_request run does not stand in when the queue commit\'s tree'
@@ -511,6 +512,140 @@ test('R037 superset: a job the release tree adds beyond the base verifies green 
     : j));
   assert.deepEqual(ciReceiptProblems(facts({ workflow: tree, baseWorkflow: base,
     jobs: skipLedger })), []);
+});
+
+// E060: a release that renames gate jobs (the CI legs of #509 replaced engine, suites, measure,
+// studio, browser and census) can carry its own receipt. A base job the release tree's ci.yml no
+// longer declares is accepted only when that copy provably replaces it: every npm script the
+// base job ran is run, for the same matrix value, by a job of the release tree's copy, by name
+// or through the browser legs (npm run test:leg runs every browser suite test:release names but
+// the visual gate, tests/browser/lib/shards.cjs, by the release tree's package.json). Anything
+// else the base job ran (a program, no npm script at all) cannot be replaced and still refuses.
+const BASE_LEGACY = `name: CI\njobs:\n  unit:\n    runs-on: x\n    steps:\n      - run: npm test\n${LEDGER}`
+  + '  engine:\n    name: V1 engine checks (${{ matrix.browser }})\n    runs-on: x\n'
+  + '    strategy:\n      matrix:\n        browser: [chromium, webkit]\n    steps:\n'
+  + '      - run: npm run test:engine\n'
+  + '  changes:\n    runs-on: x\n    steps:\n      - run: node .github/scripts/ci-changes.mjs\n';
+const legsOf = (browsers, script = 'test:leg') => `name: CI\njobs:\n  unit:\n    runs-on: x\n`
+  + `    steps:\n      - run: npm test\n${LEDGER}`
+  + '  leg-1:\n    name: Browser leg 1 (${{ matrix.browser }})\n    runs-on: x\n'
+  + `    strategy:\n      matrix:\n        browser: [${browsers.join(', ')}]\n    steps:\n`
+  + `      - run: npm run ${script}\n`
+  + '  changes:\n    runs-on: x\n    steps:\n      - run: node .github/scripts/ci-changes.mjs\n';
+const PKG_LEGS = { scripts: { 'test:release': 'npm run test:engine && npm run test:visual',
+  'test:engine': 'node tests/browser/engine-v1port.cjs',
+  'test:leg': 'node tests/browser/lib/shards.cjs', 'test:visual': 'node scripts/visual-gate.mjs' } };
+
+test('E060: a base job the release tree\'s legs provably replace is not required; the legs are',
+  () => {
+    const base = expectedJobs(BASE_LEGACY);
+    const tree = expectedJobs(legsOf(['chromium', 'webkit']));
+    assert.deepEqual([base.problems, tree.problems], [[], []]);
+    const jobs = jobsOf(run(), tree.jobs);
+    assert.deepEqual(ciReceiptProblems(facts({ workflow: tree, baseWorkflow: base, jobs,
+      pkg: PKG_LEGS })), [], 'V1 engine checks (chromium, webkit) are run by the legs');
+    // the legs themselves stay required: a red or missing leg refuses
+    const red = jobs.map((j) => (j.name === 'Browser leg 1 (webkit)' ? { ...j,
+      conclusion: 'failure' } : j));
+    only(facts({ workflow: tree, baseWorkflow: base, jobs: red, pkg: PKG_LEGS }),
+      /job "Browser leg 1 \(webkit\)" of run 900 is completed\/failure/);
+  });
+
+test('E060 mutations: a browser without its leg, a suite the legs do not run, a program job '
+  + 'dropped, or a leg running another script each still refuse', () => {
+  const base = expectedJobs(BASE_LEGACY);
+  const judge = (headText, pkg = PKG_LEGS, drop = null) => {
+    const tree = expectedJobs(headText);
+    const names = drop ? tree.jobs.filter((n) => n !== drop) : tree.jobs;
+    return ciReceiptProblems(facts({ workflow: tree, baseWorkflow: base,
+      jobs: jobsOf(run(), names), pkg }));
+  };
+  const noWebkit = judge(legsOf(['chromium']));
+  assert.equal(noWebkit.length, 1, noWebkit.join('\n'));
+  assert.match(noWebkit[0], /run 900 has no job "V1 engine checks \(webkit\)" .*base bbbbbbb/);
+  const notInRelease = judge(legsOf(['chromium', 'webkit']), { scripts: { ...PKG_LEGS.scripts,
+    'test:release': 'npm run test:visual' } });
+  assert.equal(notInRelease.length, 2, notInRelease.join('\n'));
+  assert.ok(notInRelease.every((p) => /has no job "V1 engine checks \((chromium|webkit)\)"/
+    .test(p)), notInRelease.join('\n'));
+  const otherScript = judge(legsOf(['chromium', 'webkit'], 'test:browser'));
+  assert.equal(otherScript.length, 2, otherScript.join('\n'));
+  // without the release tree's package.json nothing is known to be replaced
+  assert.equal(judge(legsOf(['chromium', 'webkit']), null).length, 2);
+  // a job of programs, not npm scripts, cannot be replaced: dropping changes refuses
+  const noChanges = expectedJobs(legsOf(['chromium', 'webkit']).replace(/  changes:[\s\S]*$/, ''));
+  const r = ciReceiptProblems(facts({ workflow: noChanges, baseWorkflow: base,
+    jobs: jobsOf(run(), noChanges.jobs), pkg: PKG_LEGS }));
+  assert.equal(r.length, 1, r.join('\n'));
+  assert.match(r[0], /run 900 has no job "changes" .*base bbbbbbb/);
+});
+
+// E068 (C1-E060-1): a base job of no matrix runs its browser suites in every browser they
+// default to, so a head job for one matrix value (chromium only) does not replace it; head
+// jobs for every browser, or a head job of no matrix, do. Other scripts keep the wildcard.
+const BASE_NO_MATRIX = `name: CI\njobs:\n  unit:\n    runs-on: x\n    steps:\n      - run: npm test\n`
+  + `${LEDGER}  studio:\n    name: Studio suites\n    runs-on: x\n    steps:\n`
+  + '      - run: npm run test:studio\n      - run: npm run test:lint\n';
+const headWith = (job) => `name: CI\njobs:\n  unit:\n    runs-on: x\n    steps:\n`
+  + `      - run: npm test\n${LEDGER}${job}`;
+const perBrowser = (browsers, script = 'test:studio') => '  studio-b:\n    name: Studio '
+  + `(\${{ matrix.browser }})\n    runs-on: x\n    strategy:\n      matrix:\n        browser: `
+  + `[${browsers.join(', ')}]\n    steps:\n      - run: npm run ${script}\n      - run: npm run `
+  + 'test:lint\n';
+const PKG_STUDIO = { scripts: { 'test:release': 'npm run test:studio',
+  'test:studio': 'node tests/browser/v31-studio-graph.cjs && node tests/browser/v31-studio-audio.cjs',
+  'test:leg': 'node tests/browser/lib/shards.cjs', 'test:lint': 'node scripts/lint.mjs' } };
+
+test('E068: a no-matrix base job running browser suites is not replaced by a chromium-only job',
+  () => {
+    const base = expectedJobs(BASE_NO_MATRIX);
+    assert.deepEqual(base.problems, []);
+    const judge = (headText) => {
+      const tree = expectedJobs(headText);
+      assert.deepEqual(tree.problems, []);
+      return ciReceiptProblems(facts({ workflow: tree, baseWorkflow: base,
+        jobs: jobsOf(run(), tree.jobs), pkg: PKG_STUDIO }));
+    };
+    // the mutation of the criterion: chromium only drops firefox and webkit, and refuses
+    const chromium = judge(headWith(perBrowser(['chromium'])));
+    assert.equal(chromium.length, 1, chromium.join('\n'));
+    assert.match(chromium[0], /run 900 has no job "Studio suites" .*base bbbbbbb/);
+    assert.equal(judge(headWith(perBrowser(['chromium', 'webkit']))).length, 1, 'two of three');
+    // every browser the suites default to, or one job of no matrix, replaces it
+    assert.deepEqual(judge(headWith(perBrowser(['chromium', 'firefox', 'webkit']))), []);
+    assert.deepEqual(judge(headWith('  studio-all:\n    name: Studio, all browsers\n    runs-on: '
+      + 'x\n    steps:\n      - run: npm run test:studio\n      - run: npm run test:lint\n')), []);
+    // through the browser legs as well: all three legs replace it, a chromium leg does not
+    assert.deepEqual(judge(headWith(perBrowser(['chromium', 'firefox', 'webkit'], 'test:leg')
+      .replace('      - run: npm run test:lint\n', '') + '  lint:\n    runs-on: x\n    steps:\n'
+      + '      - run: npm run test:lint\n')), []);
+    assert.equal(judge(headWith(perBrowser(['chromium'], 'test:leg'))).length, 1);
+    // a script that names no browser suite keeps the wildcard: one matrix value serves it
+    const lintOnly = expectedJobs(BASE_NO_MATRIX.replace('      - run: npm run test:studio\n', ''));
+    const tree = expectedJobs(headWith(perBrowser(['chromium'])));
+    assert.deepEqual(ciReceiptProblems(facts({ workflow: tree, baseWorkflow: lintOnly,
+      jobs: jobsOf(run(), tree.jobs), pkg: PKG_STUDIO })), []);
+  });
+
+test('E060 on the real files: the legs of this ci.yml replace every per-category browser job '
+  + 'of the ci.yml before them (#509)', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  const browsers = ['chromium', 'firefox', 'webkit'];
+  // The jobs ci.yml declared before the legs (7637039), each with the scripts it ran.
+  const legacy = [['V1 engine checks', ['test:engine']],
+    ['DSP, labs, sequencer', ['test:dsp', 'test:labs', 'test:sequencer']],
+    ['V3 measurement and UI', ['test:measure']], ['V3.1 Studio UI', ['test:studio', 'test:synth']],
+    ['Browser gate', ['test:browser']], ['Control census', ['test:census']]];
+  const job = ([name, scripts], key) => `  ${key}:\n    name: ${name} (\${{ matrix.browser }})\n`
+    + `    runs-on: x\n    strategy:\n      matrix:\n        browser: [${browsers.join(', ')}]\n`
+    + `    steps:\n${scripts.map((sc) => `      - run: npm run ${sc}\n`).join('')}`;
+  const baseText = CI_TEXT.replace(/\njobs:\n/, `\njobs:\n${legacy.map((l, i) => job(l, `old${i}`))
+    .join('')}`);
+  const base = expectedJobs(baseText);
+  assert.deepEqual(base.problems, []);
+  assert.equal(base.jobs.length, WORKFLOW.jobs.length + legacy.length * browsers.length);
+  assert.deepEqual(ciReceiptProblems(facts({ baseWorkflow: base, pkg })), [],
+    'every legacy job is replaced by the legs of the real ci.yml');
 });
 
 test('R037: an unreadable or broken base ci.yml refuses, naming the base', () => {

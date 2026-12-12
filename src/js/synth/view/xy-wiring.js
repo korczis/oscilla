@@ -6,7 +6,7 @@
 // the one patch catalog, and synth/xy.js xyInsertAction cables Y at the panel's insertion.
 //
 //   mountSynthXy(host, { store, transport, panel, owner, app, arm, say, jackName, dispatch,
-//     notes, mountPad, sampleRate }) -> { view, owner, notes, release(reason), destroy() }
+//     notes, mountPad, sampleRate, claim }) -> { view, owner, notes, release(reason), destroy() }
 //     store      the Studio store handle (getModel, dispatch): the one writer of the document
 //     transport  the Studio transport, or a function returning it (late-bound: null before
 //                audio); the pad's X and Y reach its node through transport.live, never the
@@ -24,6 +24,8 @@
 //     notes      the note input the pad plays (default app.kbdPad(release), midi/keyboard-ui.js:
 //                { noteOn, noteOff, legato, velocity, off }); without one the pad plays only its
 //                own node
+//     claim      false: the pad claims no notes from the docked keyboard (K220, pad R under the
+//                Panel face, beside the keyboard); default true (the XY tab, K171)
 //     mountPad   the pad kind's mount (ui/kinds/xy-pad.js mountXyPad; a seam for unit tests)
 //     sampleRate()  the running AudioContext's rate, null before one exists (default: none);
 //                Y's value is sized at its 0.95 x Nyquist (xyYReading), else at the provisional
@@ -38,7 +40,7 @@
 //
 // The pad is one more note input of the keys (K183, option B; K178's one Keys source): a touch
 // presses the note under X (xyDegree, the same quantisation as the pad node's pitch, one
-// function) through midi/notes.js as source 'kbd-xy', at the keys' velocity; a move into another
+// function) through midi/notes.js as source 'kbd-xy', at Y's velocity (K220); a move into another
 // scale cell is notes.legato (no new gate: the Keys node's glide); the release, and every
 // release path below, is its note-off. So the pad plays exactly what the keys play (the route of
 // midi/routes.js: the panel's Keys or the engine on Synth), with the Keys node's own priority
@@ -88,6 +90,22 @@
 // down to stay at or below 0.95 x Nyquist; the Y ends are at(0) and at(1), read again on each
 // drawn frame. The readout line sits above the pad, clear of the docked keyboard.
 //   xyCellX(i, steps) -> the x (0..1) the mount sends for cell i: its centre
+//
+// Pad L (K220) is the same pad kind, mounted here too (the kind's one mount site): the panel's
+// `xyl` module, which plays no notes; its X and Y reach its node through transport.live (on,
+// move, off; all-off on a release with no touch), and its typed normals carry them to the LPF
+// and HPF cutoffs. It releases through the same paths as pad R (padReleasePaths).
+//   padReleasePaths({ transport, app, owner, output, release }) -> { listenStop(), off() }
+//   padTargets(model, panel, module = 'xyl') -> { x: [jack], y: [jack] }   what each output
+//     drives, normals and cables alike ('lpf.frequency'); muted edges left out
+//   mountPadL(host, { store, transport, panel, app, arm, say, jackName, mountPad, owner })
+//     -> { view, record, release(reason), destroy() }
+//     Its Record switch (K231, ui/kinds/record-switch.js) arms the transport's one recorder
+//     (studio/notes-record.js) with padTakeId(pad L's node): a take of its X and Y is written as
+//     automation of the pad's own x and y while the timeline plays, which replays through
+//     whatever its normals or cables feed. Play beside it is the Studio transport's timeline
+//     Play and Stop, as on the Drums tab (the status bar's Play is the instrument's, ADR 0050).
+//   PADS_TEXT   the pads' sentences (Czech, Q104)
 
 import { mountXyPad } from '../../ui/kinds/xy-pad.js';
 import { xyDegree } from '../../studio/nodes/instrument.js';
@@ -101,21 +119,38 @@ import { limitBoundText } from '../../studio/compiler.js';
 import { esc } from './face.js';
 import { claimNotes, hasBox } from '../../midi/dock-yield.js';
 import { knobModel } from './knob.js';
+import { padTakeId } from '../../studio/notes-record.js';
+import {
+  PAD_RECORD_TEXT, bindRecordSwitch, recordSwitchHtml,
+} from '../../ui/kinds/record-switch.js';
+import { RECORD_BUTTON, bindTimelinePlay, timelinePlayHtml } from './timeline-play.js';
 
 export const XY_TEXT = Object.freeze({
-  missing: 'The XY pad is not in this Studio document: press Add the XY pad first.',
-  first: 'Touch the pad to play. Nothing sounds until you do.',
-  refused: 'The instrument did not start, so the pad plays nothing.',
-  cold: 'Tap once to start audio.',
-  /** Y with no cable: the reason it drives nothing, and how to give it a target. */
-  free: 'Y neřídí nic: z jacku Y padu nevede žádný kabel. Vyberte cíl v poli Y drives.',
+  missing: 'XY pad v tomto dokumentu Studia není: nejdřív stiskněte Přidat XY pad.',
+  first: 'Hrajte dotykem padu. Dokud se ho nedotknete, nic nezní.',
+  refused: 'Nástroj se nespustil, takže pad nic nehraje.',
+  cold: 'Klepnutím spustíte zvuk.',
+  /** Y with no cable (the default since K220): the touch's velocity only, and how to add a
+   *  target. */
+  free: 'Y je síla úhozu: z jacku Y padu nevede žádný kabel. Cíl přidáte v poli Y ovládá.',
 });
 export const XY_LEAD = XY_RECIPES.find((r) => r.id === 'xy-lead');
 export const XY_OWNER = 'synth';
 /** The pad's source in the keys' note layer (midi/notes.js: input 'xy'). */
 export const XY_SOURCE = 'kbd-xy';
-export const XY_VELOCITY = 100; // without a keys velocity to follow
+/**
+ * The velocity of the note a touch plays (K220, the coordinator oscilla-43's decision of
+ * 2026-11-09): pad R's Y, 0 to 1, as MIDI velocity XY_VELOCITY_FLOOR to 127 (the filter axis
+ * moved to pad L). The floor keeps the pad's bottom edge and a keyboard Enter at the cursor's
+ * rest (Y 0) heard: 40 plays 8 dB under the keys' default 100 through VELOCITY, where velocity 1
+ * would be 40 dB under it; Y 5 % and 95 % still play 8.9 dB apart.
+ */
+export const XY_VELOCITY_FLOOR = 40;
+export const xyVelocity = (y) => Math.max(XY_VELOCITY_FLOOR, Math.min(127,
+  Math.round(XY_VELOCITY_FLOOR + (127 - XY_VELOCITY_FLOOR) * (Number.isFinite(y) ? y : 0))));
 // The workspace an owner's mount lives in: leaving it releases the pad.
+/** Y's name when it drives no cable: the touch's velocity (K220). */
+const VELOCITY_NAME = 'síla úhozu';
 const HOME = Object.freeze({ synth: 'synth', landing: 'landing' });
 const SELECT = 'h-11 rounded-lg border border-solid border-gray-300 bg-gray-50 px-3 text-sm '
   + 'text-gray-900 dark:border-gray-600 dark:bg-gray-700 dark:text-white';
@@ -131,7 +166,7 @@ let mounts = 0;
 /** A built-in XY preset as one BATCH (xy.js: the recipe's patch on the document's panel). */
 export function xyPresetAction(model, panel, id) {
   const recipe = XY_RECIPES.find((x) => x.id === id);
-  if (!recipe) return { reason: `There is no XY preset "${id}".` };
+  if (!recipe) return { reason: `Předvolba XY „${id}“ neexistuje.` };
   try {
     return xyPatchAction(model, panel, xyPresetPatch(model, panel, recipe));
   } catch (e) {
@@ -142,7 +177,7 @@ export function xyPresetAction(model, panel, id) {
 export function keysSilenceHtml(model, panel, buttonClass) {
   const q = keysSilence(model, panel);
   const undo = q && q.pad ? `<button type="button" data-xy-unpatch="" class="${buttonClass}">`
-    + 'Unpatch the pad</button>' : '';
+    + 'Odpojit pad</button>' : '';
   return q ? '<div class="mb-3 flex flex-wrap items-center gap-2 rounded-lg bg-yellow-50 p-3 '
     + 'text-sm text-yellow-800 dark:bg-gray-800 dark:text-yellow-300" role="alert" '
     + `data-osc="synth.keys-silent"><p>${esc(q.reason)}</p>${undo}</div>` : '';
@@ -203,18 +238,21 @@ function documentTarget({ store, panel, transport, owner, arm, say, jackName, di
       const m = model(); // read only: opening the pad edits nothing
       const to = xyTarget(m, panel);
       slot.innerHTML = '<label for="synth-xy-y" class="text-sm text-gray-700 dark:text-gray-300">'
-        + `Y drives</label><select id="synth-xy-y" data-osc="synth.xy.target" class="${SELECT}">`
-        + `<option value="">Nothing</option>${xyTargets(panel).map((t) => `<option value=`
+        + `Y ovládá</label><select id="synth-xy-y" data-osc="synth.xy.target" class="${SELECT}">`
+        + `<option value="">Nic</option>${xyTargets(panel).map((t) => `<option value=`
         + `"${t.id}"${t.id === to ? ' selected' : ''}>${esc(t.label)}</option>`).join('')}`
         + '</select>';
       const s = slot.querySelector('[data-osc="synth.xy.target"]');
       on(s, 'change', () => act(xyTargetAction(model(), panel, s.value || null),
-        s.value ? `Y drives ${s.selectedOptions[0].text}.` : XY_TEXT.free));
+        s.value ? `Y ovládá ${s.selectedOptions[0].text}.` : XY_TEXT.free));
       const p = pad().params;
       steps = xyDegree(1, p).steps;
       const scale = `${p.key} ${SCALE_LABELS[p.mode]}`;
-      const lead = p.mode === XY_LEAD.scale.mode && p.key === XY_LEAD.scale.key
-        && to === XY_LEAD.y;
+      const leadScale = p.mode === XY_LEAD.scale.mode && p.key === XY_LEAD.scale.key;
+      const lead = leadScale && to === XY_LEAD.y;
+      // The default since K220: the lead's scale, Y the velocity and no Y cable (pad L owns the
+      // filters).
+      const byDefault = leadScale && !to;
       // The note the voice sounds (xySounding: the VCOs' footage on the pad's note path, the
       // keys' pitch since K183); when that is not one known note, the pad's own note, said as
       // what it sends ("sends D3"). `sent` is the note the pad plays into the keys' note layer.
@@ -229,7 +267,7 @@ function documentTarget({ store, panel, transport, owner, arm, say, jackName, di
       const low = deg(0);
       const from = `${low.name}${low.sends ? ' (nota, kterou pad posílá)' : ''}`;
       const range = `${scale}, ${p.span} oct od ${from}`;
-      const tag = lead ? " (the XY lead's scale and target)" : '';
+      const tag = lead ? ' (stupnice a cíl předvolby XY sólo)' : '';
       // What Y's target plays, read from the document and the context's rate at each reading.
       let seen = { m: null, sr: null, r: null };
       const reading = () => {
@@ -241,9 +279,9 @@ function documentTarget({ store, panel, transport, owner, arm, say, jackName, di
         return seen.r;
       };
       return { params: p, steps, deg, sent, from, scale, reading,
-        target: to ? jackName(to) : 'nothing', lead,
-        stated: `${lead ? 'Výchozí: ' : ''}${range}; pad hraje to, co hrají klávesy; `
-          + (to ? `Y řídí ${jackName(to)}${tag}.` : XY_TEXT.free) };
+        target: to ? jackName(to) : VELOCITY_NAME, cabled: !!to, lead,
+        stated: `${byDefault ? 'Výchozí: ' : ''}${range}; pad hraje to, co hrají klávesy; `
+          + (to ? `Y řídí ${jackName(to)}${tag} a sílu úhozu.` : XY_TEXT.free) };
     },
     unwire() {
       while (offs.length) offs.pop()();
@@ -272,9 +310,57 @@ function documentTarget({ store, panel, transport, owner, arm, say, jackName, di
   };
 }
 
+/**
+ * The release paths every Synth pad mount shares (K220: pad R's mountSynthXy and pad L's
+ * view/pads.js): transport Stop (its 'state' event with playing false), leaving the workspace
+ * (`osc:ui` 'mode' on the app root) and the audio owner moving away from `output` (a change to
+ * no owner at all is the Stop's, released as 'stop'). -> { listenStop(), off() }; listenStop
+ * follows a transport made only by a later touch.
+ */
+export function padReleasePaths({ transport, app, owner, output, release }) {
+  const offs = [];
+  let heard = null; // the transport whose Stop this mount listens to
+  let offHeard = () => {};
+  const listenStop = () => {
+    const t = transport();
+    if (!t || t === heard || typeof t.on !== 'function') return;
+    offHeard();
+    heard = t;
+    offHeard = t.on((type, d) => {
+      if (type === 'state' && d && d.playing === false) release('stop');
+    });
+  };
+  listenStop();
+  const root = app && app.$root;
+  if (root && typeof root.addEventListener === 'function') { // leaving the workspace
+    const home = HOME[owner] || app.workspace;
+    const leave = (e) => {
+      const d = e.detail || {};
+      if (d.kind === 'mode' && d.value !== home) release('leave');
+    };
+    root.addEventListener('osc:ui', leave);
+    offs.push(() => root.removeEventListener('osc:ui', leave));
+  }
+  // A notification is a move only when the owner changed: the playback bus re-reads
+  // outputOwner on its own claim (C051), and a touch's arm made it say null again.
+  let seen = app ? app.outputOwner : undefined;
+  offs.push(onApp(app, 'outputOwner', (now) => {
+    if (now === seen) return;
+    seen = now;
+    if (now !== output) release(now === null ? 'stop' : 'owner');
+  }));
+  return {
+    listenStop,
+    off() {
+      offHeard();
+      while (offs.length) offs.pop()();
+    },
+  };
+}
+
 export function mountSynthXy(host, { store, transport = null, panel, owner = XY_OWNER, app = null,
   arm = null, say = () => {}, jackName = (id) => String(id), dispatch = null, notes = null,
-  mountPad = mountXyPad, sampleRate = () => null } = {}) {
+  mountPad = mountXyPad, sampleRate = () => null, claim = true } = {}) {
   const tp = () => (typeof transport === 'function' ? transport() : transport);
   const target = documentTarget({ store, panel, transport: tp, owner, say, jackName,
     sampleRate, dispatch: dispatch || ((a) => store.dispatch(a)),
@@ -287,16 +373,12 @@ export function mountSynthXy(host, { store, transport = null, panel, owner = XY_
   let view = null;
   let destroyed = false;
   let owns = null; // 'xy-pad' while the pad is mounted and playable: it owns the notes (K171)
-  let heard = null; // the transport whose Stop this mount listens to
-  let offHeard = () => {};
   let held = null; // the note the pad holds in the keys' note layer, while its gate is open
   let opening = false; // inside the touch that opens the gate (its arm claims the output)
   // The keys' note layer: the pad is one more of its inputs; its forced releases close the gate,
   // except the one its own first touch causes (the arm's claim stops the output's last player).
   const input = notes || (app && typeof app.kbdPad === 'function'
     ? app.kbdPad((why) => (opening ? 0 : release(why))) : null);
-  const velocity = () => (input && typeof input.velocity === 'function' ? input.velocity()
-    : XY_VELOCITY);
 
   /** arm()'s answer as { ok, reason, said }. */
   const armed = () => {
@@ -316,30 +398,8 @@ export function mountSynthXy(host, { store, transport = null, panel, owner = XY_
   }
 
   // ---- the release paths (the mount's, never the target's)
-  function listenStop() { // transport Stop: its 'state' event with playing false
-    const t = tp();
-    if (!t || t === heard || typeof t.on !== 'function') return;
-    offHeard();
-    heard = t;
-    offHeard = t.on((type, d) => {
-      if (type === 'state' && d && d.playing === false) release('stop');
-    });
-  }
-  listenStop();
-  const root = app && app.$root;
-  if (root && typeof root.addEventListener === 'function') { // leaving the workspace
-    const home = HOME[owner] || app.workspace;
-    const leave = (e) => {
-      const d = e.detail || {};
-      if (d.kind === 'mode' && d.value !== home) release('leave');
-    };
-    root.addEventListener('osc:ui', leave);
-    offs.push(() => root.removeEventListener('osc:ui', leave));
-  }
-  offs.push(onApp(app, 'outputOwner', (now) => { // the audio owner moves away from the output
-    // No owner at all follows a Stop (which released already): it is the Stop's, never 'owner'.
-    if (now !== target.output) release(now === null ? 'stop' : 'owner');
-  }));
+  const paths = padReleasePaths({ transport: tp, app, owner, output: target.output, release });
+  const { listenStop } = paths;
   // Page hide, blur and Escape: the pad kind's own listeners end the gate ('hide', 'blur',
   // 'escape'), which onGate below routes through the same release.
 
@@ -349,17 +409,20 @@ export function mountSynthXy(host, { store, transport = null, panel, owner = XY_
     + `<p id="${uid}-first" class="mt-1 text-sm font-semibold text-gray-900 dark:text-white" `
     + 'data-xy-first="" aria-live="polite"></p>'
     // The readout above the pad, where the docked keyboard never covers it (S3), its lines
-    // reserved (3 on a phone, 2 from sm, 1 from lg) so that a longer reading never moves the
-    // pad under the finger.
-    + '<p data-osc="synth.xy.readout" class="mt-2 min-h-[3.75rem] font-mono text-sm '
+    // reserved (4 on a phone, 2 from sm, 1 from lg) so that a longer reading never moves the
+    // pad under the finger: a held Y with its Nyquist hold ("drženo ≤ 0.95 × Nyquist při
+    // 44.1 kHz") takes 4 lines at a phone's 318-334 px.
+    + '<p data-osc="synth.xy.readout" class="mt-2 min-h-[5rem] font-mono text-sm '
     + 'text-gray-700 sm:min-h-[2.5rem] lg:min-h-[1.25rem] dark:text-gray-300"></p>'
     + '<div class="mt-2" data-osc="synth.xy.pad"></div>';
   const spec = target.wire(host.querySelector('[data-xy-controls]'));
   const box = host.querySelector('[data-osc="synth.xy.pad"]');
   if (spec && box) {
-    const { steps, deg, sent, from, scale, target: to, params: p, reading } = spec;
-    /** A cell's note as the pad names it: the note heard, else "sends D3" (xySounding). */
-    const noteText = (d) => (d.sends ? `sends ${d.name}` : d.name);
+    const { steps, deg, sent, from, scale, target: to, cabled, params: p, reading } = spec;
+    // K220: Y is the touch's velocity always, and with a cable also what it drives.
+    const yDoes = cabled ? `Y řídí ${to} a sílu úhozu` : `Y je ${VELOCITY_NAME}`;
+    /** A cell's note as the pad names it: the note heard, else "posílá D3" (xySounding). */
+    const noteText = (d) => (d.sends ? `posílá ${d.name}` : d.name);
     /**
      * What Y's target plays at y, in the target knob's text; '' when Y drives nothing. `why`:
      * 'line' names the bound a held value stays under and its rate, 'aria' as the Inspector
@@ -420,8 +483,8 @@ export function mountSynthXy(host, { store, transport = null, panel, owner = XY_
       const pct = (y) => Math.round(y * 100);
       const room = typeof target.room === 'function' ? target.room() : null;
       const yv = yValue(on ? v.y : 0, 'line');
-      out.textContent = `${noteText(d)} · degree ${d.degree} of ${scale} · Y ${on ? pct(v.y) : 0}`
-        + ` % → ${to}${yv ? ` ${yv}` : ''}${on ? ' · gate open' : v.y > 0
+      out.textContent = `${noteText(d)} · ${d.degree}. stupeň ${scale} · Y ${on ? pct(v.y) : 0}`
+        + ` % → ${to}${yv ? ` ${yv}` : ''}${on ? ' · brána otevřená' : v.y > 0
           ? ` · další dotek začne z Y ${pct(v.y)} %` : ''}${room ? ` · ${room.text}` : ''}`;
     };
     // The pad's node hears X and Y only from a touch on (K183 review F1): until the first
@@ -436,7 +499,7 @@ export function mountSynthXy(host, { store, transport = null, panel, owner = XY_
     const press = (v) => { // the note under X, through the keys' note layer
       if (!input) return;
       held = sent(v.x).note;
-      input.noteOn(held, velocity(), XY_SOURCE);
+      input.noteOn(held, xyVelocity(v.y), XY_SOURCE); // Y is the touch's velocity (K220)
     };
     const lift = () => {
       if (held === null) return;
@@ -449,7 +512,7 @@ export function mountSynthXy(host, { store, transport = null, panel, owner = XY_
     offs.push(onApp(app, 'audioState', (now) => {
       if (now !== 'running' || !clear('data-xy-cold')) return;
       if (view && view.model.gated && held !== null && input) {
-        input.noteOn(held, velocity(), XY_SOURCE);
+        input.noteOn(held, xyVelocity(view.model.value.y), XY_SOURCE);
         live('on', view.model.value);
       }
     }));
@@ -480,9 +543,9 @@ export function mountSynthXy(host, { store, transport = null, panel, owner = XY_
       CURSORS.set(store, v);
     };
     view = mountPad(box, {
-      label: `XY pad: noty ve stupnici ${scale}, Y řídí ${to}`,
+      label: `XY pad: noty ve stupnici ${scale}, ${yDoes}`,
       description: `X je nota: ${steps} kroků stupnice ${scale}, ${p.span} oct od `
-        + `${from}, nízké vlevo, hraje se jako klávesy. Y řídí ${to}, nízké dole. `
+        + `${from}, nízké vlevo, hraje se jako klávesy. ${yDoes}, nízké dole. `
         + 'Šipky posouvají kurzor; podržte Enter nebo se dotkněte a nota zazní; Escape '
         + 'ji uvolní.',
       describedBy: [`${uid}-first`],
@@ -495,14 +558,16 @@ export function mountSynthXy(host, { store, transport = null, panel, owner = XY_
           root };
       }),
       disabled: null,
-      x: { key: 'x', label: 'Note', type: 'integer', min: 0, max: steps - 1, step: 1,
+      x: { key: 'x', label: 'Nota', type: 'integer', min: 0, max: steps - 1, step: 1,
         default: Math.floor(steps / 2) },
-      y: { key: 'y', label: `Y: ${to}`, type: 'number', min: 0, max: 1, default: 0 },
+      // The kind names the axis itself ("Y: …", review R2-K220-3): the label is its target.
+      y: { key: 'y', label: to, type: 'number', min: 0, max: 1, default: 0 },
       value: pos,
-      text: { x: (i) => `${noteText(deg(i))}, degree ${deg(i).degree}`,
+      text: { x: (i) => `${noteText(deg(i))}, ${deg(i).degree}. stupeň`,
         y: (v) => {
           const yv = yValue(v, 'aria');
-          return `${Math.round(v * 100)} % to ${to}${yv ? `: ${yv}${others()}` : ''}`;
+          if (!cabled) return `${Math.round(v * 100)} %: ${VELOCITY_NAME} ${xyVelocity(v)}`;
+          return `${Math.round(v * 100)} % pro ${to}${yv ? `: ${yv}${others()}` : ''}`;
         } },
       readout: { x: (i) => noteText(deg(i)), y: (v) => (yValue(v) ? `${to} ${yValue(v)}` : null),
         yEnds: ends },
@@ -539,7 +604,8 @@ export function mountSynthXy(host, { store, transport = null, panel, owner = XY_
   const win = host.ownerDocument && host.ownerDocument.defaultView;
   // The pad owns the notes only while it is shown (K171 R7): a box on screen, not a face hidden
   // below xl (`max-xl:hidden`) or a closed tab; its ResizeObserver follows it shown and hidden.
-  const surface = owns ? box.querySelector('[data-xy-surface]') || box : null;
+  // Pad R under the Panel face (K220) plays beside the docked keyboard: it claims nothing.
+  const surface = owns && claim ? box.querySelector('[data-xy-surface]') || box : null;
   let claimed = false;
   const shown = () => typeof surface.getBoundingClientRect !== 'function'
     || hasBox(surface.getBoundingClientRect());
@@ -569,12 +635,144 @@ export function mountSynthXy(host, { store, transport = null, panel, owner = XY_
       else target.release('destroy');
       destroyed = true;
       view = null;
-      offHeard();
+      paths.off();
       while (offs.length) offs.pop()();
       if (input && typeof input.off === 'function') input.off();
       target.unwire();
       if (claimed) claimNotes(win, { id: uid, owner: null });
       claimed = false;
+    },
+  };
+}
+
+// ---------------------------------------------------------------- pad L (K220)
+
+export const PADS_TEXT = Object.freeze({
+  title: 'PADY',
+  intro: 'Pad L ladí dolní propust, pad R hraje noty stupnice; puštěním se oba vrátí do '
+    + 'klidu.',
+  none: 'nic',
+  axes: (x, y) => `X ladí ${x}, Y ladí ${y}.`,
+  missing: (label) => `Tento dokument Studia nemá ${label}.`,
+  restore: (label) => `Přidat ${label}`,
+  scale: (key, mode) => `Pad R hraje stupnici ${key} ${mode}.`,
+  choose: 'Zobrazený pad',
+});
+
+let padMounts = 0;
+const PAD_LABEL = 'text-sm text-gray-700 dark:text-gray-300';
+
+export function padTargets(model, panel, module = 'xyl') {
+  const res = panel.resolve(model);
+  const node = res.get(module);
+  const out = { x: [], y: [] };
+  if (!node) return out;
+  const byNode = new Map([...res].filter(([, n]) => n).map(([mid, n]) => [n.id, mid]));
+  for (const e of model.graph.edges) {
+    if (e.from.node !== node.id || !(e.from.port in out) || (e.props && e.props.muted)) continue;
+    out[e.from.port].push(`${byNode.get(e.to.node) || e.to.node}.${e.to.port}`);
+  }
+  return out;
+}
+
+/** arm()'s answer as { ok, reason, said } (xy-wiring.js reads its own the same way). */
+function armedOf(arm) {
+  const r = arm();
+  if (r === true || (r && r.ok === true)) return { ok: true };
+  return { ok: false, reason: (typeof r === 'string' && r) || (r && r.reason) || '',
+    said: !!(r && r.said) };
+}
+
+export function mountPadL(host, { store, transport = null, panel, app = null, arm = null,
+  say = () => {}, jackName = (id) => String(id), mountPad = mountXyPad, owner = 'synth' } = {}) {
+  const tp = () => (typeof transport === 'function' ? transport() : transport);
+  const node = () => panel.resolve(store.getModel()).get('xyl');
+  const uid = `synth-pad-l-${(padMounts += 1)}`;
+  let view = null;
+  let destroyed = false;
+  let gated = false;
+  const live = (kind, v) => {
+    const t = tp();
+    const n = node();
+    return t && t.playing && n ? t.live(n.id, { kind, x: v.x, y: v.y }) : null;
+  };
+  function release(reason) {
+    if (destroyed) return 0;
+    if (view && view.model.gated) {
+      view.model.end(reason); // onGate(false): X and Y back at rest
+      return 1;
+    }
+    live('all-off', { x: 0, y: 0 });
+    return 0;
+  }
+  const paths = padReleasePaths({ transport: tp, app, owner, output: 'studio', release });
+  const t = padTargets(store.getModel(), panel);
+  const name = (list) => (list.length ? list.map(jackName).join(' + ') : PADS_TEXT.none);
+  const nx = name(t.x);
+  const ny = name(t.y);
+  host.innerHTML = `<p class="${PAD_LABEL}" data-pad-axes="">${esc(PADS_TEXT.axes(nx, ny))}</p>`
+    + `<p id="${uid}-line" class="mt-1 text-sm font-semibold text-gray-900 dark:text-white" `
+    + 'data-pad-line="" aria-live="polite"></p>'
+    + '<div class="mt-2" data-osc="synth.pads.l.pad"></div>'
+    + '<div class="mt-2 flex items-center gap-2" data-pad-record="">'
+    + `${timelinePlayHtml()}${recordSwitchHtml(RECORD_BUTTON)}</div>`;
+  const line = host.querySelector('[data-pad-line]');
+  const pct = (v) => Math.round(v * 100);
+  view = mountPad(host.querySelector('[data-osc="synth.pads.l.pad"]'), {
+    label: `Pad L: X ladí ${nx}, Y ladí ${ny}`,
+    description: `X ladí ${nx}, nízké vlevo; Y ladí ${ny}, nízké dole. Šipky posouvají kurzor; `
+      + 'podržte Enter nebo se dotkněte a pad ladí; puštěním se X i Y vrátí do klidu.',
+    describedBy: [`${uid}-line`],
+    disabled: null,
+    x: { key: 'x', label: nx, type: 'number', min: 0, max: 1, default: 0 },
+    y: { key: 'y', label: ny, type: 'number', min: 0, max: 1, default: 0 },
+    value: { x: 0, y: 0 },
+    text: { x: (v) => `${pct(v)} %: ${nx}`, y: (v) => `${pct(v)} %: ${ny}` },
+    readout: { x: (v) => `X ${pct(v)} %`, y: (v) => `Y ${pct(v)} %` },
+    onPreview(v) {
+      if (gated) live('move', v);
+    },
+    onGate(open, v) {
+      if (open) {
+        const a = armedOf(arm || (() => !!tp() && (tp().playing || tp().arm().ok)));
+        if (!a.ok) { // a refused touch is never silent (project.no-silent-feedback)
+          if (a.reason && !a.said) say(a.reason, true);
+          line.textContent = a.reason;
+          view.model.end('refused');
+          return;
+        }
+        line.textContent = '';
+        paths.listenStop(); // the transport may exist only from this touch on
+        gated = true;
+        live('on', v);
+        return;
+      }
+      if (!gated) return;
+      gated = false;
+      live('off', v); // live-notes.js rests X and Y (handle.rest)
+      if (view && typeof view.model.place === 'function') view.model.place({ x: 0, y: 0 });
+    },
+  });
+  const play = bindTimelinePlay(host.querySelector('[data-pad-play]'), { transport: tp, say });
+  const record = bindRecordSwitch(host.querySelector('[data-pad-record] [data-notes-record]'), {
+    transport: tp, store, say, text: PAD_RECORD_TEXT,
+    clipId: () => {
+      const n = node();
+      return n ? padTakeId(n.id) : null;
+    },
+  });
+  return {
+    get view() { return view; },
+    record,
+    release,
+    destroy() {
+      if (destroyed) return;
+      if (view) view.destroy(); // the kind ends a held gate ('hide'): onGate releases it
+      destroyed = true;
+      view = null;
+      record.destroy();
+      play.destroy();
+      paths.off();
     },
   };
 }

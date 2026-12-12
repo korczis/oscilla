@@ -70,7 +70,9 @@ test('the dialog names the Space meaning of the workspace in view', () => {
 test('Studio lists STUDIO_SHORTCUTS in order (Space first) and the timeline keys', () => {
   const h = shortcutHelp('studio');
   // The keyboard's rows (K026) follow Studio's own; tests/unit/midi/keyboard.test.mjs pins them.
-  const listed = [h.space, ...h.rows.filter((r) => !r.id.startsWith('keyboard-'))]
+  // The step grid's rows (W008, the Inspector's notes clip) too; ui-kind-step-grid pins them.
+  const listed = [h.space, ...h.rows.filter((r) => !r.id.startsWith('keyboard-')
+    && !r.id.startsWith('step-grid-'))]
     .map((r) => `${r.keys}|${r.text}`);
   assert.deepEqual(listed, STUDIO_SHORTCUTS.map((s) => `${s.keys}|${s.text}`));
   assert.equal(h.timeline, KEY_HELP);
@@ -101,7 +103,7 @@ test('a workspace lists only its own shortcuts, plus the global ones', () => {
   // plays and stops the sequence, undoes and redoes, copies and pastes blocks.
   const seq = Object.fromEntries(shortcutHelp('sequencer').rows.map((r) => [r.id, r]));
   assert.deepEqual(seq['sequencer-space'], { id: 'sequencer-space', keys: 'Space',
-    where: 'on the Sequencer timeline', text: 'Play / stop the sequence' });
+    where: 'na časové ose Sekvenceru', text: 'Přehrání / zastavení sekvence' });
   assert.equal(seq['sequencer-history'].keys, 'Ctrl/⌘ Z, Shift + Ctrl/⌘ Z');
   assert.equal(seq['sequencer-clipboard'].keys, 'Ctrl/⌘ C, Ctrl/⌘ V');
   assert.equal(shortcutHelp('sequencer').space, SPACE_MEANING.instrument,
@@ -150,11 +152,12 @@ test('review of #159: keys are keys; where they apply is stated beside them', ()
   }
   assert.equal(SPACE_MEANING.instrument.keys, 'Space');
   assert.equal(SPACE_MEANING.instrument.where, '(hold)');
-  // Hold, Trigger and the frequency slider are not on screen in every instrument workspace at
-  // every width: their rows say so instead of implying the control is there.
+  // Podržet a hrát, Spustit and the frequency slider are not on screen in every instrument
+  // workspace at every width: their rows say so ("kde jsou", "kde je"; U114) instead of
+  // implying the control is there.
   const play = shortcutHelp('analyzer').rows;
   for (const id of ['trigger', 'octave']) {
-    assert.match(play.find((r) => r.id === id).where, /where shown/, id);
+    assert.match(play.find((r) => r.id === id).where, /kde (jsou|je)$/, id);
   }
 });
 
@@ -185,7 +188,9 @@ test('review of #159: the stated rule is the one implemented', () => {
   const flatAdr = whole.replace(/\s+/g, ' ');
   assert.ok(!/status bar's Play is visible everywhere/.test(flatAdr), 'the status bar claim');
   assert.match(flatAdr, /narrow layout/);
-  assert.match(texts.dialog.replace(/\s+/g, ' '), /whether or not a Play control is on screen/);
+  // Czech since pass 3 (U109, Q104): the dialog still says Space plays with no Play shown.
+  assert.match(texts.dialog.replace(/\s+/g, ' '),
+    /ať je ovládání přehrávání na obrazovce, nebo ne/);
 });
 
 test('index.html: one shortcut dialog, opened by Help, the overflow menu and Studio', () => {

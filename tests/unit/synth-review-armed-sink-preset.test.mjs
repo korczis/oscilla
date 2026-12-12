@@ -24,6 +24,7 @@ import { createStudioTransport } from '../../src/js/studio/transport.js';
 import { serializeStudio } from '../../src/js/studio/schema.js';
 import { createFakeAudioEnv } from './sequencer-fake-audio.mjs';
 import { panelStore } from './synth-fixture.mjs';
+import { createOutputBus } from '../../src/js/core/output-bus.js';
 
 // ---------------------------------------------------------------- S1: armed follows the transport
 
@@ -44,9 +45,13 @@ function synthRig() {
   const cmp = Object.assign(part, { workspace: 'synth', ensureAudio() {},
     $watch(key, fn) { watches.push([key, fn]); } });
   cmp.synthInit();
+  // A workspace change as main.js makes it: the playback bus's leave policy (C053), then the
+  // part's own watchers.
+  const bus = createOutputBus({ app: () => cmp, sequencer: () => null });
   const go = (ws) => {
     const old = cmp.workspace;
     cmp.workspace = ws;
+    bus.leave(old, ws);
     for (const [k, fn] of watches) if (k === 'workspace') fn(ws, old);
   };
   return { cmp, transport, fx, go };
@@ -56,13 +61,15 @@ test('S1: a transport Stop made outside the Synth clears synth.armed; Arm then a
   const { cmp, transport, fx, go } = synthRig();
   assert.equal(cmp.synthArm(), true, 'Arm in the Synth');
   assert.equal(cmp.synth.armed, true);
-  go('studio'); // the Synth disarms on leaving; the Studio plays, then Stop
-  assert.equal(transport.armed, false);
-  go('synth');
-  assert.equal(cmp.synthArm(), true);
+  // U133 (the owner's Q114, 'Sound survives'): leaving the Synth keeps it armed; before, the
+  // leave disarmed it.
+  go('studio');
+  assert.equal(transport.armed, true, 'the armed run sounds on in the Studio');
+  assert.equal(cmp.synth.armed, true);
   transport.stop({ fast: true }); // Studio Stop: the Studio's own call on the one transport
   fx.advance(1);
   assert.equal(transport.armed, false);
+  go('synth');
   assert.equal(cmp.synth.armed, false, 'the button reads Arm after a Stop made elsewhere');
   assert.equal(cmp.synthArm(), true, 'and Arm arms');
   assert.equal(cmp.synth.armed, true);

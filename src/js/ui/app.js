@@ -13,10 +13,10 @@
 import { shortcutHelp } from './shortcuts.js';
 import { counterpartOf, showsCounterparts } from './counterparts.js';
 import {
-  createShell, GROUP_REGISTRY, NAV_GROUPS, navGroupOf, phonePrimaryOf, relatedHref,
-  WORKSPACE_IDS, WORKSPACE_LABELS, WORKSPACE_REGISTRY, workspaceOf,
+  createShell, groupCrumbOf, NAV_GROUPS, navGroupOf, phonePrimaryOf, relatedHref,
+  WORKSPACE_IDS, WORKSPACE_LABELS, WORKSPACE_REGISTRY, workspaceLang, workspaceOf,
 } from './shell.js';
-import { pageRelatedOf, relatedText } from './cross-links.js';
+import { pageRelatedOf, relatedLang, relatedText } from './cross-links.js';
 import { emptyPredicateHolds } from './empty-states.js';
 
 const THEME_KEY = 'oscilla.v2.theme';
@@ -243,7 +243,7 @@ export function focusWorkspaceHeading(root, mode) {
  */
 export function skipLinkLabel(mode) {
   const name = WORKSPACE_LABELS[mode] || WORKSPACE_LABELS.playground;
-  return `Skip to main content: ${name}`;
+  return `Přeskočit na hlavní obsah: ${name}`;
 }
 
 /**
@@ -278,7 +278,8 @@ export function createOscillaUi({ storedAnalysisTab = storageGet(ANALYSIS_TAB_KE
     filterType: 'lowpass',
     stereoRoute: 'mono',
     dualRoute: 'mono',
-    menus: { overflow: false, export: false, addBlock: false, actions: false, related: false },
+    menus: { overflow: false, export: false, addBlock: false, actions: false, related: false,
+      seqOpen: false, filterOpen: false },
     collapsed: { device: false, phase: false, bio: false },
 
     init() {
@@ -298,14 +299,7 @@ export function createOscillaUi({ storedAnalysisTab = storageGet(ANALYSIS_TAB_KE
         }
       });
       this.shellInit();
-      document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && Object.values(this.menus).some(Boolean)) {
-          const open = Object.keys(this.menus).find((k) => this.menus[k]);
-          this.closeMenus();
-          const btn = this.$root.querySelector(`[data-osc-menu-button="${open}"]`);
-          if (btn) btn.focus();
-        }
-      });
+      document.addEventListener('keydown', (e) => this.menuEscape(e));
     },
 
     emit(kind, key, value) {
@@ -438,9 +432,22 @@ export function createOscillaUi({ storedAnalysisTab = storageGet(ANALYSIS_TAB_KE
     workspaceLabel() {
       return WORKSPACE_LABELS[this.workspace] || '';
     },
+    /** The page title's language: 'en' for a kept name (Studio, Synth, Playground), else none. */
+    workspaceLang() {
+      return workspaceLang(this.workspace);
+    },
+    /**
+     * The page header's last crumb: the tab in view of a page with tabs of its own (the
+     * Synth's, from synth.tabs), else ''. The page's content shows no second title (Q110).
+     */
+    workspaceTabLabel() {
+      if (this.workspace !== 'synth' || !this.synth || !this.synth.tabs) return '';
+      const t = this.synth.tabs.find((x) => x.id === this.synth.tab);
+      return t ? t.label : '';
+    },
+    /** The page header's group crumb (the registry's, shell.js groupCrumbOf). */
     workspaceGroupLabel() {
-      const g = navGroupOf(this.workspace);
-      return g ? GROUP_REGISTRY[g].label : '';
+      return groupCrumbOf(this.workspace);
     },
     /** About's workspace list: every workspace of the registry, in navigation order. */
     aboutWorkspaces() {
@@ -459,7 +466,7 @@ export function createOscillaUi({ storedAnalysisTab = storageGet(ANALYSIS_TAB_KE
     workspaceRelated() {
       return pageRelatedOf(this.workspace).slice(0, 3).map((r, i) => ({
         key: `${this.workspace}:${i}`, id: r.id, why: r.why, href: relatedHref(r),
-        text: relatedText(r) }));
+        text: relatedText(r), lang: relatedLang(r) }));
     },
     /**
      * A Related link: its href is the target's address, so a modified click opens it as the
@@ -587,6 +594,23 @@ export function createOscillaUi({ storedAnalysisTab = storageGet(ANALYSIS_TAB_KE
     // ---- menus ----
     closeMenus() {
       Object.keys(this.menus).forEach((k) => { this.menus[k] = false; });
+    },
+    /**
+     * Escape with a header menu open closes it, gives focus back to its button and consumes the
+     * key (as ui/keys/roving.js does): the page's Escape (stopAll, ui/keys/clients.js) on the
+     * window never sees it, so the sound plays on. With no menu open the key passes untouched.
+     * Returns true when the key was consumed.
+     */
+    menuEscape(e) {
+      if (e.key !== 'Escape') return false;
+      const open = Object.keys(this.menus).find((k) => this.menus[k]);
+      if (!open) return false;
+      e.preventDefault();
+      e.stopPropagation();
+      this.closeMenus();
+      const btn = this.$root.querySelector(`[data-osc-menu-button="${open}"]`);
+      if (btn) btn.focus();
+      return true;
     },
     menuButton(name) {
       return {

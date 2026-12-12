@@ -154,7 +154,10 @@ test('S5: New Synth voice inserts as Insert does: below the user\'s nodes, with 
   const depth = st.debugInfo().undoDepth;
   assert.equal(cmp.synthPick(NEW_VOICE), true);
   assert.equal(st.debugInfo().undoDepth, depth + 1, 'one history entry');
-  assert.equal(cmp.synth.status, SYNTH_TEXT.took(names), 'the notice names the feed it took');
+  assert.deepEqual(cmp.synth.notice, { text: SYNTH_TEXT.took(names),
+    short: SYNTH_TEXT.short(names), more: false },
+  'the insert alert names the feed it took (K246), its phone line too (U108)');
+  assert.notEqual(cmp.synth.status, SYNTH_TEXT.took(names), 'the status line does not repeat it');
   const added = st.getModel().graph.nodes.filter((n) => !before.has(n.id));
   assert.ok(added.length > 10 && added.every((n) => n.position.y > top),
     'the panel is placed below the user\'s nodes');
@@ -187,8 +190,8 @@ test('S8: after an XY preset and Panel Init, a key says why the keys sound nothi
   assert.equal(cmp.synthPreset('init'), true);
   assert.equal(keysEnvelopes(st.getModel()), 0, 'the pad\'s cables took both EG gates');
   sink.noteOn(60, 100);
-  assert.match(cmp.synth.status,
-    /The keys sound nothing: the XY pad's cables into EG 1 Gate and EG 2 Gate/);
+  assert.ok(cmp.synth.status.startsWith(XY.KEYS_SILENT.pad('EG 1 Gate a EG 2 Gate')),
+    cmp.synth.status);
   sink.noteOff(60);
 });
 
@@ -207,7 +210,7 @@ test('S8: the Panel tab shows the reason with Unpatch the pad, one BATCH that re
     assert.equal(takeGates(st).ok, true, 'the pad\'s Gate taken into both EG gates explicitly');
     const html = XYTAB.html();
     assert.match(html, /data-osc="synth.keys-silent"/);
-    assert.match(html, /data-xy-unpatch=""[^>]*>Unpatch the pad</);
+    assert.match(html, /data-xy-unpatch=""[^>]*>Odpojit pad</);
     const depth = st.debugInfo().undoDepth;
     const a = XY.xyUnpatchAction(st.getModel(), PANEL);
     assert.equal(a.action.type, 'BATCH');
@@ -335,6 +338,6 @@ test('S7: cable props in a link are strict; a link without them decodes as befor
     'vco1.audio>mix.in2@depth:1']) {
     const r = dec(bad);
     assert.equal(r.ok, false, bad);
-    assert.match(r.reason, /^Synth link refused: /, bad);
+    assert.match(r.reason, /^Odkaz Synthu odmítnut: /, bad);
   }
 });

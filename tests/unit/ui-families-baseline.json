@@ -38,6 +38,13 @@
     },
     {
       "family": "switch",
+      "file": "src/js/ui/kinds/record-switch.js",
+      "kind": "unmarked",
+      "slice": "G023",
+      "why": "the Record switch (K223, landed after the census was written) renders its own role=switch button; G023 gives the switch family its model"
+    },
+    {
+      "family": "switch",
       "file": "src/js/ui/studio/graph-picker.js",
       "kind": "unmarked",
       "slice": "G023",

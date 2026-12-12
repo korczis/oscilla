@@ -39,8 +39,9 @@ test('the rule: a pad owning the notes folds the dock at every size and pointer'
         for (const width of widths) {
           for (const userExpanded of [false, true]) {
             // Neither the pointer nor the width enters the rule: the dock never covers the pad.
-            const want = ws === 'synth' && owner === 'xy-pad' && !userExpanded
-              ? 'collapsed' : 'docked';
+            // A page that is not an instrument (Measure) starts folded (route.folded, K247).
+            const folds = (ws === 'synth' && owner === 'xy-pad') || ws === 'measure';
+            const want = folds && !userExpanded ? 'collapsed' : 'docked';
             const input = { route, owner, coarse, width, userExpanded };
             assert.equal(routes.dockState(input), want, JSON.stringify(input));
             assert.equal(routes.dockYields(input), ws === 'synth' && owner === 'xy-pad',
@@ -145,13 +146,15 @@ test('keysShown is the dock rule: keys drawn wherever the dock is docked, never 
   // Studio's armed-only rule kept); the computer keys stay armed in every state.
   const { createKeyboardUi } = await import('../../src/js/midi/keyboard-ui.js');
   const ui = createKeyboardUi({ win: {} });
-  const at = (workspace, tab, { owner = null, expanded = false, armed = true } = {}) => {
+  const at = (workspace, tab, { owner = null, expanded = false, armed = true,
+    decided = true } = {}) => {
     const c = Object.defineProperties({}, Object.getOwnPropertyDescriptors(ui));
     c.workspace = workspace;
     c.synth = { tab };
     c.kbdArmed = { ...c.kbdArmed, [workspace]: armed };
     c.kbdNoteOwner = owner;
     c.kbdDockExpanded = expanded;
+    c.kbdDockDecided = decided;
     return c;
   };
   assert.equal(at('synth', 'xy').kbdKeysShown, true,
@@ -168,6 +171,15 @@ test('keysShown is the dock rule: keys drawn wherever the dock is docked, never 
   assert.equal(at('studio', 'xy').kbdKeysShown, true);
   assert.equal(at('studio', 'xy', { armed: false }).kbdKeysShown, false,
     'the disarmed Studio, as before');
+  // K224 F1: before the dock has decided its first state (dock-yield.js has not applied one),
+  // no on-screen keys are drawn, so no frame shows them docked over a room that folds them.
+  assert.equal(at('studio', 'panel', { decided: false }).kbdKeysShown, false,
+    'the Studio keeps room: undecided, no keys drawn');
+  // U100: the Synth keeps room on a short phone too, so its keys wait for that decision.
+  assert.equal(at('synth', 'panel', { decided: false }).kbdKeysShown, false,
+    'the Synth keeps room (U100): undecided, no keys drawn');
+  assert.equal(at('playground', 'panel', { decided: false }).kbdKeysShown, true,
+    'the Playground keeps no room: its keys draw at once, as before');
 });
 
 test("the pad's height follows the room: 100dvh less the chrome and the dock's band", () => {
@@ -196,6 +208,23 @@ test("the pad's height follows the room: 100dvh less the chrome and the dock's b
   side.b = box(378, 1944, 0, 390); // a bar over the pad's column counts, a side bay does not
   assert.equal(yieldMod.roomTop(win, el), 240 + 16 + 1566);
   assert.equal(yieldMod.roomTop(win, null), 0);
+  // U121 (oscilla-d9): a surface whose top lies under that pinned bar is hidden as under the
+  // dock, so the settle re-places it; one px of rounding is allowed, and below the bar it is not
+  side.b = box(378, 1944, 1111, 1511);
+  let at = 493;
+  const pad = { isConnected: true, ownerDocument: doc, parentElement: main,
+    getBoundingClientRect: () => box(at, at + 121, 36, 354) };
+  assert.equal(yieldMod.underStickyBar(win, pad), false, 'below the bar (300): seen');
+  at = 241;
+  assert.equal(yieldMod.underStickyBar(win, pad), true, 'its top under the bar: hidden');
+  at = 299;
+  assert.equal(yieldMod.underStickyBar(win, pad), false, 'within a px of the bar\'s bottom');
+  at = 120; // above the scroller's own top (240): the user scrolled it away (R6), left there
+  assert.equal(yieldMod.underStickyBar(win, pad), false, 'scrolled above the scroller: left');
+  assert.equal(yieldMod.underStickyBar(win, null), false);
+  const dy2 = readFileSync(path.join(ROOT, 'src/js/midi/dock-yield.js'), 'utf8');
+  assert.match(dy2, /dockCovers\(surface, dock\) \|\| underStickyBar\(win, surface\)/,
+    'the settle re-places a surface the dock covers or a sticky bar hides');
 });
 
 // ---------------------------------------------------------------- the state machine
@@ -313,6 +342,52 @@ test('the pad folds the dock at every size; another workspace or home keeps it',
   assert.equal(s.ctl.state, 'collapsed');
 });
 
+// U133, the owner's Q114 of 2026-11-24 ('Sound survives'): "Whatever plays keeps playing across
+// places". The dock folds on a page that is not an instrument (K247), but a fold that comes with
+// the place change, or with the room the next place keeps, releases no held key: it sounds on,
+// and its own keyup ends it. Before U133 the fold released it with the switch.
+test('U133: a fold that comes with a workspace change releases no held key', () => {
+  const r = rig({ coarse: false, width: 1536 });
+  r.ctl.update('init');
+  r.flush();
+  assert.equal(r.ctl.state, 'docked', 'the Synth docks its keys');
+  r.v.workspace = 'analyzer'; // an unlisted page: folded (routes.js DEFAULT_ROUTE)
+  r.ctl.update('workspace');
+  r.flush();
+  assert.equal(r.ctl.state, 'collapsed');
+  assert.equal(r.releases(), 0, 'the held key sounds on in the next place');
+  // A room fold on arrival (the next place's toolbar laid out a frame later) releases nothing.
+  r.v.workspace = 'synth';
+  r.ctl.update('workspace');
+  r.flush();
+  assert.equal(r.ctl.state, 'docked');
+  r.v.workspace = 'measure';
+  r.ctl.update('viewport');
+  r.flush();
+  assert.equal(r.ctl.state, 'collapsed');
+  assert.equal(r.releases(), 0, 'a fold the place makes is no release');
+  // The note owner's fold and the user's still release the keys (K171).
+  const p = rig({ coarse: false, width: 1536 });
+  p.ctl.update('init');
+  p.flush();
+  p.ctl.claim(PAD);
+  p.flush();
+  assert.equal(p.releases(), 1, 'the pad taking the notes releases the keys');
+  p.ctl.toggle();
+  p.ctl.toggle();
+  assert.equal(p.releases(), 2, 'the user folding by the handle releases them');
+  // A pad claim that lands in the task of a place change does not make it a release.
+  const q = rig({ coarse: false, width: 1536 });
+  q.ctl.update('init');
+  q.flush();
+  q.v.workspace = 'analyzer';
+  q.ctl.update('workspace');
+  q.ctl.claim({ ...PAD, id: 'synth-xy-9', owner: null });
+  q.flush();
+  assert.equal(q.ctl.state, 'collapsed');
+  assert.equal(q.releases(), 0, 'the fold is the place change\'s');
+});
+
 /** A DOM just big enough for mountDockYield: the dock's top follows its state. */
 function fakeDom({ vh = 1024, folded = vh - 60, unfolded = vh - 400, pad = [200, 620] } = {}) {
   const page = { scrollTop: 0 };
@@ -368,6 +443,40 @@ test('unfolded by the user, the pad goes above the keys; folded, nothing moves',
     assert.equal(d.page.scrollTop, want, `${why}: a fold by the user moves nothing`);
   }
 });
+
+// C1-R2T51-1: a reader of the dock's state (the Synth's section nav, synth/ui.js navRoom) hears
+// each applied state through onDockChange, so no module but this one names the state attribute.
+test('each applied dock state is sent to onDockChange subscribers; unsubscribing stops it',
+  async () => {
+    const d = fakeDom({ vh: 720, pad: [200, 620] });
+    d.win.CustomEvent = class { constructor(type, init) { this.type = type;
+      this.detail = init && init.detail; } };
+    d.win.dispatchEvent = (e) => { for (const f of d.listeners[e.type] || []) f(e); return true; };
+    d.win.removeEventListener = (t, f) => {
+      d.listeners[t] = (d.listeners[t] || []).filter((x) => x !== f); };
+    // the page header the Synth's route keeps room under, so the docked band is measured
+    const header = { getBoundingClientRect: () => ({ top: 0, bottom: 100, width: 390 }) };
+    d.doc.querySelector = (sel) => (sel === '[data-osc="page.header"]' ? header : null);
+    const heard = [];
+    const off = yieldMod.onDockChange(d.win, (x) => heard.push(x));
+    const ctl = yieldMod.mountDockYield({ win: d.win, doc: d.doc, cmp: { workspace: 'synth' },
+      dock: d.dock, release: () => 0 });
+    ctl.claim({ ...PAD, el: d.surface });
+    ctl.update('init');
+    await Promise.resolve();
+    assert.equal(ctl.state, 'collapsed');
+    // band: the height the keys take docked, measured docked and kept while folded (400 here)
+    assert.deepEqual(heard.at(-1), { state: 'collapsed', yields: true, foldable: true, band: 400 });
+    assert.equal(ctl.toggle(), true);
+    assert.deepEqual(heard.at(-1), { state: 'docked', yields: true, foldable: true, band: 400 });
+    const n = heard.length;
+    off();
+    assert.equal(ctl.toggle(), true);
+    assert.equal(heard.length, n, 'unsubscribed: nothing more');
+    assert.equal(yieldMod.DOCK_EVENT, 'osc:dock');
+    // no window: a no-op that still returns an unsubscribe
+    assert.equal(typeof yieldMod.onDockChange(null, () => {}), 'function');
+  });
 
 test('what the status line says of each state', () => {
   assert.match(yieldMod.dockSentence('collapsed', { yields: true, owner: 'xy-pad' }),
@@ -621,6 +730,8 @@ test("a press on the dock's handle takes no focus, so a held pad keeps its gate 
     release: () => 0 });
   const handle = d.dock.children.find((c) => c.getAttribute('data-osc') === 'keyboard.handle');
   assert.ok(handle, 'the handle is made');
+  assert.match(handle.innerHTML, /^<span>Klávesnice<\/span>/,
+    'the handle is named in Czech (U119, Q104), not "Keyboard"');
   const status = d.dock.children.find((c) => c.getAttribute('data-osc')
     === 'keyboard.dock-status');
   assert.ok(status, 'the status line is made beside it');
@@ -700,6 +811,75 @@ test('#444: the dock settling judges the room in the next frame, once, never in 
     assert.equal(frames.length, 1, 'a later settling asks for a new frame');
   });
 
+// K224 F1: the dock's first decision is what lets the keys draw (kbdDockDecided), set by the
+// first state the dock applies.
+test('K224 F1: the first state the dock applies marks it decided', async () => {
+  const d = fakeDom({ vh: 1024 });
+  const cmp = { workspace: 'synth' };
+  const ctl = yieldMod.mountDockYield({ win: d.win, doc: d.doc, cmp, dock: d.dock,
+    release: () => 0 });
+  assert.notEqual(cmp.kbdDockDecided, true, 'not before the first evaluation');
+  ctl.update('init');
+  await Promise.resolve();
+  assert.equal(cmp.kbdDockDecided, true);
+});
+
+// K224 K-2: with no requestAnimationFrame the dock settling still judges the room once, out of
+// the observer callback, through a zero timeout.
+test('K224 K-2: no requestAnimationFrame: the room is judged by a zero timeout, once', async () => {
+  const d = fakeDom({ vh: 1024 });
+  const seen = [];
+  const timers = [];
+  d.win.ResizeObserver = class { constructor(fn) { seen.push(fn); } observe() {} };
+  d.win.setTimeout = (fn, ms) => { timers.push([fn, ms]); return timers.length; };
+  const ctl = yieldMod.mountDockYield({ win: d.win, doc: d.doc, cmp: { workspace: 'synth' },
+    dock: d.dock, release: () => 0 });
+  const updates = [];
+  const update = ctl.update.bind(ctl);
+  ctl.update = (why) => { updates.push(why); return update(why); };
+  seen[0]();
+  seen[0]();
+  assert.equal(updates.length, 0, 'not inside the callback');
+  assert.deepEqual(timers.map(([, ms]) => ms), [0], 'one zero timeout');
+  timers.shift()[0]();
+  assert.deepEqual(updates, ['viewport']);
+});
+
+// K224 F2: a width change while folded judges the room from the band the keys take docked at
+// the new width, measured by showing the folded children within one synchronous read (no frame
+// paints them), not from the band last measured docked.
+test('K224 F2: folded, a width change re-measures the docked band without showing the keys',
+  async () => {
+    // 1280 x 940: the docked keys take 295 px (two rows), 940 - 295 < 298 + 360: folded. At 1600
+    // wide the same keys take 240 px (one row less), 940 - 240 >= 658: they fit, so they unfold;
+    // judged from the stale 295 px they would stay folded.
+    const d = fakeDom({ vh: 940 });
+    const band = () => (d.win.innerWidth >= 1600 ? 240 : 295);
+    const keys = d.dock.children[0];
+    let shownTops = 0; // reads of the docked top while the keys were shown by the measurement
+    d.dock.getBoundingClientRect = () => {
+      if (keys.hidden) return { top: 940 - 61 };
+      if (d.dock.getAttribute('data-dock-state') === 'collapsed') shownTops += 1;
+      return { top: 940 - band() };
+    };
+    d.win.innerWidth = 1280;
+    const bar = { getBoundingClientRect: () => ({ top: 212, bottom: 298, width: 1000 }) };
+    d.doc.querySelector = (sel) => (sel === '[data-osc="studio.bar"]' ? bar : null);
+    const cmp = { workspace: 'studio' };
+    const ctl = yieldMod.mountDockYield({ win: d.win, doc: d.doc, cmp, dock: d.dock,
+      release: () => 0 });
+    ctl.update('init');
+    await Promise.resolve();
+    assert.equal(ctl.state, 'collapsed', '1280 x 940: the keys would take the editor');
+    assert.equal(keys.hidden, true);
+    d.win.innerWidth = 1600;
+    for (const f of d.listeners.resize || []) f();
+    await Promise.resolve();
+    assert.equal(shownTops, 1, 'measured once with the keys shown inside one synchronous read');
+    assert.equal(ctl.state, 'docked', 'judged from the band re-measured at the new width');
+    assert.equal(keys.hidden, false, 'unfolded where they now fit');
+  });
+
 // #444 CI (webkit, 1024x768 Studio squashed by 11 px): the room was judged only when the
 // workspace changed, and where that judgement ran before the Studio's toolbar was laid out it
 // read no room, docked, and nothing judged it again (the dock's size did not change). The
@@ -731,3 +911,15 @@ test('#444: the toolbar a route keeps room under is observed; its layout judges 
     frames.shift()();
     assert.deepEqual(updates, ['viewport'], 'and the room is judged there');
   });
+
+test('a collapse with no named owner never reads null or undefined (visual audit 2026-11-11)',
+  async () => {
+  const { dockSentence } = await import('../../src/js/midi/dock-yield.js');
+  for (const owner of [null, undefined, '']) {
+    const s = dockSentence('collapsed', { yields: false, owner, why: 'owner' });
+    assert.doesNotMatch(s, /null|undefined/, `owner ${String(owner)}: ${s}`);
+    assert.match(s, /jiný ovladač/);
+  }
+  assert.match(dockSentence('collapsed', { yields: false, owner: 'xy-pad', why: 'owner' }),
+    /XY pad/);
+});

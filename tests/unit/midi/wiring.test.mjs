@@ -18,6 +18,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import MIDI_DECL from '../../../src/js/ui/catalog/decl/midi.js';
 
 const root = new URL('../../../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, root), 'utf8');
@@ -58,7 +59,9 @@ test('the shell offers Connect MIDI and a status line for the support state', ()
   assert.match(row[1], /class="osc-dialog-actions"/);
   assert.match(row[1], /data-osc="midi\.actions"/);
   assert.match(row[1], /x-show="midiCanConnect"/, 'the row is hidden where MIDI is not offered');
-  assert.equal(button[1].replace(/<[^>]*>/g, '').trim(), 'Connect MIDI');
+  // The button reads the catalogue's label of midi.connect (Czech since Q104: Připojit MIDI).
+  assert.equal(button[1].replace(/<[^>]*>/g, '').trim(),
+    MIDI_DECL.find((c) => c.id === 'midi.connect').label);
   const status = /<p\b[^>]*data-osc="midi\.status"[^>]*>/.exec(html);
   assert.ok(status, 'a status line data-osc="midi.status"');
   assert.match(status[0], /role="status"/);
@@ -93,22 +96,27 @@ test('main.js composes the MIDI part and starts it with the component', () => {
 test('V502: main.js hands the engine to the MIDI part, and taking the output stops MIDI notes',
   () => {
     const main = code(read('src/js/main.js'));
-    assert.match(main, /const midi = createMidiUi\(\{ engine, sequencerPlaying \}\);/);
-    // stopPlayback is the one output owner's (ui/output-owner.js, C002), composed in main.js.
-    assert.match(main, /const \{[^}]*\bstopPlayback\b[^}]*\} = createOutputOwner\(/);
-    const owner = code(read('src/js/ui/output-owner.js'));
-    const stop = /function stopPlayback\(cmp\) \{([\s\S]*?)\n {2}\}/.exec(owner);
+    // C037: the MIDI part gets the playback bus, whose claim each note on the engine makes.
+    assert.match(main, /const midi = createMidiUi\(\{ engine, sequencerPlaying, bus, sequencerTransport \}\);/);
+    // stopPlayback is the playback bus's (core/output-bus.js, C002, C037), composed in main.js.
+    assert.match(main, /const bus = createOutputBus\(\{/);
+    assert.match(main, /const \{[^}]*\bstopPlayback\b[^}]*\} = bus;/);
+    const owner = code(read('src/js/core/output-bus.js'));
+    const stop = /function stopPlayback\(cmp(?:, [^)]*)?\) \{([\s\S]*?)\n {2}\}/.exec(owner);
     assert.ok(stop, 'stopPlayback (Measure and Studio PLAY take the output)');
-    assert.match(stop[1], /cmp\.midiAllOff\(\)/);
+    // C036: the measurement row's yields, forced, include the notes, whose stop is midiAllOff.
+    assert.match(stop[1], /yieldOutput\(cmp, OUTPUT_YIELDS\.measure, true\)/);
+    assert.match(owner, /\[OWNER\.notes\]: \{ forced: true,[\s\S]*?cmp\.midiAllOff\(\)/);
   });
 
-test('V502: the sequencer and MIDI notes never sound together (review of #261, P2-1)', () => {
+test('V502: a sequence\'s start stops the MIDI notes (review of #261, P2-1; U139: notes then '
+  + 'play over it)', () => {
   const main = code(read('src/js/main.js'));
   // The live state of the editor, not the 150 ms seqPlaying copy.
   // (C002: the one output owner reads the editor itself; main.js takes sequencerPlaying from it.)
-  assert.match(main, /const \{[^}]*\bsequencerPlaying\b[^}]*\} = createOutputOwner\(\{/);
+  assert.match(main, /const \{[^}]*\bsequencerPlaying\b[^}]*\} = bus;/);
   assert.match(main, /sequencer: \(\) => \(labs\.sequencer \? labs\.sequencer\.editor : null\)/);
-  const owner = code(read('src/js/ui/output-owner.js'));
+  const owner = code(read('src/js/core/output-bus.js'));
   assert.match(owner, /const sequencerPlaying = \(\) => \{\s*const ed = sequencer\(\);\s*return !!\(ed && ed\.playing\);/);
   // Starting a sequence stops every note before the editor schedules it.
   const wrap = /editor\.play = function playAfterMidi\(\.\.\.args\) \{([\s\S]*?)\n {4}\};/
@@ -119,14 +127,16 @@ test('V502: the sequencer and MIDI notes never sound together (review of #261, P
     && body.indexOf('app.midiAllOff()') < body.indexOf('playSequence.apply(this, args)'),
   'the notes stop before the sequence is scheduled');
   const ui = code(read('src/js/midi/ui.js'));
-  assert.match(ui, /return sequencerPlaying\(\) \? 'sequencer' : null;/);
+  // C036: the rows of the one table that refuse notes, a sequencer row probed by the editor's
+  // own flag (U139: the sequencer row admits the notes instead of refusing them).
+  assert.match(ui, /ownedBy: \(\) => notesRefusalOf\(cmp, \{ sequencerPlaying \}\)/);
 });
 
 test('docs/midi.md quotes every sentence that refuses a MIDI note', async () => {
   const { MIDI_REFUSED } = await import(new URL('src/js/midi/ui.js', root).href);
   const doc = read('docs/midi.md');
   assert.deepEqual(Object.keys(MIDI_REFUSED).sort(),
-    ['measurement', 'reference', 'sequencer', 'studio']);
+    ['measurement', 'reference', 'studio']); // U139: a running sequence refuses no note
   for (const [by, sentence] of Object.entries(MIDI_REFUSED)) {
     assert.ok(doc.includes(`"${sentence}"`), `docs/midi.md quotes the ${by} refusal`);
   }
@@ -161,6 +171,15 @@ test('the seam is tests/browser/lib/midi-stub.cjs, it names itself and the reads
     }
     for (const m of reads(/\binputs\.(\w+)/g)) {
       assert.ok(stub.PAGE_READS.inputs.includes(m), `inputs.${m} is compared by the suite`);
+    }
+    // V510: the outputs (connectedOutputs names each one `output`).
+    for (const m of reads(/\boutputs\.(\w+)/g)) {
+      assert.ok(stub.PAGE_READS.outputs.includes(m), `outputs.${m} is compared by the suite`);
+    }
+    const outReads = reads(/\boutput\.(\w+)/g);
+    assert.ok(outReads.includes('send'), 'support.js reads output.send');
+    for (const m of outReads) {
+      assert.ok(stub.PAGE_READS.output.includes(m), `output.${m} is compared by the suite`);
     }
   });
 

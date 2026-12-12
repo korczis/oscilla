@@ -30,22 +30,23 @@
 //     with no preset, so its pad is shown disabled), <theme> is dark or light.
 //   desktop-bay-<theme>    1536 wide, the Panel tab scrolled so the bay's card is at the top of
 //   phone-bay-<theme>      the scroller (390 wide with touch: the bay's own face, V636, shown
-//            through its PATCH BAY chip, 8 px under the sticky section nav). The bay's card (its
-//            21 plates and the CABLES list) is taller than the agreed heights leave above the
-//            docked keyboard (at 1536x1400 and 390x1400 the dock covered six to eight plates),
-//            so the bay is seen whole in a taller view at the agreed width. Its height is derived,
-//            not pinned: the view grows until the lowest edge it shows (the bay's card, its
-//            plates and every module card whose top is above the dock) sits BAY_MARGIN above the
-//            docked keyboard (nextBayHeight), so a longer bay (a seventh cable listed) makes a
-//            taller picture and fails the size compare instead of slipping under the dock. The
-//            capture fails closed unless the bay's card, every plate of the bay ([data-plate])
-//            and every module card shown ([data-module]) sit below the section nav and above
-//            the docked keyboard (each bay view prints its height and spare pixels), and unless
-//            all 12 cable ends are hit-testable (nothing covers them).
+//            through its PATCH BAY chip, 8 px under the sticky section nav). The bay's card (its 22
+//            plates, PAD L's since K220, and the CABLES list) is taller than the agreed heights
+//            leave above the docked keyboard (at 1536x1400 and 390x1400 the dock covered six to
+//            eight plates), so the bay is seen whole in a taller view at the agreed width. Its
+//            height is derived, not pinned: the view grows until the lowest edge it shows (the
+//            bay's card, its plates and every module card whose top is above the dock) sits
+//            BAY_MARGIN above the docked keyboard (nextBayHeight), so a longer bay (a seventh cable
+//            listed) makes a taller picture and fails the size compare instead of slipping under
+//            the dock. The capture fails closed unless the bay's card,
+//            every plate of the bay ([data-plate]) and every module card shown ([data-module])
+//            sit below the section nav and above the docked keyboard (each bay view prints its
+//            height and spare pixels), and unless all 12 cable ends are hit-testable (nothing
+//            covers them).
 // Below xl the bay is a face of its own (V636): the cables are patched on it, through its chip,
 // and the tab views come back to the module cards through the PANEL chip.
 // Every capture fails closed unless the Synth reports the view's tab, exactly the cables the
-// document held before the patch (the default Synth document's own: K183's Y cable) and the
+// document held before the patch (the default Synth document's own: none since K220) and the
 // six patched, a drawn cable for each cable the document has (counted from the document under
 // capture, never a literal), no armed engine and no voice, the view's theme on <html>, and the
 // parked pointer lands on nothing interactive.
@@ -113,10 +114,12 @@ export const SEED_MARGIN = 1.5;
 export const PINNED_TEXT = [['[data-osc="status.version"]', 'v0.0.0'],
   // The page header's summary is the shell's copy, judged by the gate's pageHeader region; SYN
   // pins it to the text its references were taken with, so a wording edit (#437's U085) does not
-  // fail the 8 desktop views of the Synth panel it sits above.
-  ['[data-osc="page.summary"]', 'A semi-modular mono voice on the Studio model with a patch bay '
-    + 'and docked keys, and an Engines tab of additive, FM, AM and ring, wavetable, hard-sync and '
-    + 'percussion voices.']];
+  // fail the 8 desktop views of the Synth panel it sits above. A fixed copy on purpose (not
+  // imported from ui/shell.js, which would make every wording edit move these views): the Czech
+  // summary of the Q104 translation, re-accepted with the references that translation retakes.
+  ['[data-osc="page.summary"]', 'Semimodulární monofonní hlas na modelu Studia s patch bayí '
+    + 'a ukotvenými klávesami; záložka Engines s hlasy aditivními, FM, AM / ring, wavetable, '
+    + 'hard sync a perkusními, záložka XY a záložka Bicí s kroky bicích.']];
 
 /** Set each pinned element's text in `doc`; the count pinned (runs in the page as well). */
 export function pinText(doc, pins) {
@@ -345,7 +348,7 @@ function resetScroll() {
 function scrollToTop(sel) {
   const main = document.querySelector('.osc-main');
   const target = document.querySelector(`#osc-view-synth ${sel}`);
-  const nav = document.querySelector('#osc-view-synth nav[aria-label^="Synth "]');
+  const nav = document.querySelector('#osc-view-synth nav[aria-label$=" Synthu"]');
   const shown = nav && getComputedStyle(nav).display !== 'none';
   if (!main || !target) return;
   main.scrollTop = Math.round(main.scrollTop + target.getBoundingClientRect().top
@@ -451,7 +454,7 @@ function inspect({ pairs, bay, park, content }) {
   let unseen = null;
   if (content) {
     const el = document.querySelector(`#osc-view-synth ${content}`);
-    const nav = document.querySelector('#osc-view-synth nav[aria-label^="Synth "]');
+    const nav = document.querySelector('#osc-view-synth nav[aria-label$=" Synthu"]');
     const navBottom = nav && getComputedStyle(nav).display !== 'none'
       ? nav.getBoundingClientRect().bottom : 0;
     const dock = document.getElementById('osc-keyboard').getBoundingClientRect();
@@ -485,7 +488,7 @@ function inspect({ pairs, bay, park, content }) {
   let fit = null;
   if (bay) {
     const card = document.querySelector('[data-osc="synth.bay"]');
-    const nav = document.querySelector('#osc-view-synth nav[aria-label^="Synth "]');
+    const nav = document.querySelector('#osc-view-synth nav[aria-label$=" Synthu"]');
     const navBottom = nav && getComputedStyle(nav).display !== 'none'
       ? nav.getBoundingClientRect().bottom : 0;
     const dock = document.getElementById('osc-keyboard').getBoundingClientRect();
@@ -572,7 +575,7 @@ async function captureOn(page, view, out, target) {
   // cards unless the view is the bay's.
   const faced = !(await ev('read whether the bay face is shown', faceShown, 'bay'));
   if (faced) await showFace(page, id, 'bay');
-  // The cables the document has before the patch (K183's default Y cable): expected beside it.
+  // The cables the document has before the patch (none by default since K220): expected beside it.
   const own = await ev('read the cables the document already has',
     () => window.OSCILLA.app.synthDebug().cables.map((c) => `${c.from} -> ${c.to}`));
   const want = [...own, ...CABLES.map(([a, b]) => `${a} -> ${b}`)].sort();

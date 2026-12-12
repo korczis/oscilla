@@ -48,7 +48,6 @@
   flex: 1 0 auto;
   grid-template-columns: minmax(0, 1fr);
   row-gap: 6px;
-  padding: 7px 9px 12px 11px;
 }
 
 .osc-main:focus {
@@ -119,9 +118,10 @@
   }
 }
 
-/* A phone shows the measurement steps folded to the current one (MEASURE shows all seven). */
+/* A phone shows the measurement steps folded to one (MEASURE shows all seven): the current
+   step, else the blocked one, else the last (U104: measure-flow.js `shown`, data-shown). */
 @media (max-width: 767.98px) {
-  .osc-app[data-mode="playground"] .osc-m-step:not(.is-current) {
+  .osc-app[data-mode="playground"] .osc-m-step:not([data-shown]) {
     display: none;
   }
 }
@@ -159,14 +159,6 @@
 .osc-app:is([data-mode="learn"], [data-mode="presets"], [data-mode="about"]) :is(.osc-top,
   .osc-row3) {
   display: none;
-}
-
-.osc-view {
-  min-height: 600px;
-  padding: 16px;
-  border: 1px solid var(--osc-border);
-  border-radius: var(--osc-radius-panel);
-  background: var(--osc-surface-1);
 }
 
 /* Nav focus on desktop: the focused workspace's panels get an accent ring. */
@@ -1314,6 +1306,11 @@
   white-space: nowrap;
 }
 
+/* The status readout (U114, oscilla-c3 under Q090): each field goes with its dot as one item,
+   and index.html gives the readout flex-wrap with a one-line height, so a field the bar has no
+   room for wraps into the hidden second line whole and stays in the readout's title; none is cut
+   mid-word ("Zesí" at 1536 px on v3.38.1). The items stand in the order they may drop from the
+   end: frequency and the level in effect never, then duration, waveform and pattern. */
 .osc-sb-readout {
   display: flex;
   align-items: center;

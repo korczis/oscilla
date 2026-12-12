@@ -52,10 +52,13 @@
 //   xyPatchOf(model, panel, { name, description }) -> patch        the panel as an XY preset
 //   xyPresetPatch(model, panel, recipe) -> patch                    a built-in preset's patch
 //   xyPatchAction(model, panel, patch) -> { action } | { reason }   load it, one BATCH
-//   xyInsertAction(model, panel, { at }) -> BATCH   the panel's insertion (panel.instantiate)
-//                                  with Y cabled into XY_DEFAULT_Y when this insertion adds the
-//                                  pad (K183): the default Synth document's Y route, a visible,
-//                                  removable cable; one BATCH, one undo entry
+//   xyInsertAction(model, panel, { at }) -> BATCH   the panel's insertion (panel.instantiate),
+//                                  one BATCH, one undo entry. Since K220 it cables nothing: the
+//                                  filter axis moved to pad L (panels/xy.js XYL_MODULE, normalled
+//                                  to the LPF and HPF cutoffs), and pad R's Y sets the velocity of
+//                                  the notes it plays (the coordinator oscilla-43's decision of
+//                                  2026-11-09); K183 cabled Y into the LPF cutoff here. A document
+//                                  saved with that cable keeps it (no migration).
 //   keysSilence(model, panel) -> { reason, pad } | null   why the panel's Keys sound nothing:
 //     their Gate reaches no envelope (studio/live-notes.js gateTargets), `pad` when the XY
 //     pad's cables broke those normals (review S8: an XY preset, Patch the pad into the voice)
@@ -69,7 +72,7 @@ import { CENTS_PER_OCTAVE } from '../core/music.js';
 import { VCO_SCALES } from '../studio/nodes/instrument.js';
 import { DB_SCALE_FLOOR } from '../studio/automation.js';
 import { linkAction, linkOf } from './link.js';
-import { panelCables, patchCable, unpatch } from './normals.js';
+import { ALREADY_PATCHED, panelCables, patchCable, unpatch } from './normals.js';
 import { SOURCE_RANGES, splitJack } from './panel.js';
 import { XY_TAB } from './panels/xy.js';
 import { NODE_REGISTRY } from '../studio/registry.js';
@@ -84,13 +87,13 @@ export const XY_DEFAULT_Y = 'lpf.frequency';
 /** Built-in XY presets: a panel preset, the scale, the pad's values and the target of Y. */
 export const XY_RECIPES = Object.freeze([
   { id: 'xy-lead', base: 'lead', scale: { mode: 'minor-pentatonic', key: 'C' },
-    y: 'lpf.frequency', values: [], name: 'XY lead: C minor pentatonic, Y opens the low-pass' },
+    y: 'lpf.frequency', values: [], name: 'XY sólo: pentatonika c moll, Y otevírá dolní propust' },
   { id: 'xy-bass', base: 'bass', scale: { mode: 'dorian', key: 'D' }, y: 'lpf.frequency',
-    values: [['xy.octave', 2], ['xy.span', 1]], name: 'XY bass: D Dorian, Y opens the low-pass' },
+    values: [['xy.octave', 2], ['xy.span', 1]], name: 'XY bas: D dórská, Y otevírá dolní propust' },
   { id: 'xy-sweep', base: 'sweep', scale: { mode: 'minor', key: 'A' }, y: 'hpf.frequency',
-    values: [], name: 'XY sweep: A natural minor, Y raises the high-pass' },
+    values: [], name: 'XY rozmítání: přirozená a moll, Y zvedá horní propust' },
   { id: 'xy-bell', base: 'ring-bell', scale: { mode: 'major', key: 'E' }, y: 'vco2.tune',
-    values: [], name: 'XY bell: E major, Y detunes VCO 2 against the ring' },
+    values: [], name: 'XY zvon: E dur, Y rozlaďuje VCO 2 proti kruhové modulaci' },
 ].map((r) => Object.freeze(r)));
 
 export const xyScope = (panel) => [...panel.modulesOf(panel.tabs[0].id),
@@ -230,11 +233,11 @@ export function xyYReading(model, panel, { sampleRate = null } = {}) {
 export const xyPatched = (model, panel) => ['xy.pitch', 'xy.gate']
   .every((j) => cablesFrom(model, panel, j).length);
 
-export function xyCablesAction(model, panel, pairs, label = 'Patch the XY pad') {
+export function xyCablesAction(model, panel, pairs, label = 'Zapojit XY pad') {
   const steps = [];
   for (const [from, to] of pairs) {
     const r = patchCable(model, panel, from, to);
-    if (r.reason && !/already patched/.test(r.reason)) return r;
+    if (r.reason && r.reason !== ALREADY_PATCHED) return r;
     if (r.action) steps.push(...r.action.steps);
   }
   return { action: { type: 'BATCH', label, steps } };
@@ -246,14 +249,14 @@ export function xyTargetAction(model, panel, to) {
     .flatMap((c) => unpatch(model, panel, c.id).action.steps);
   const r = to && !old.some((c) => c.to === to) ? patchCable(model, panel, 'xy.y', to) : null;
   if (r && r.reason) return r;
-  return { action: { type: 'BATCH', label: 'Change XY Y target',
+  return { action: { type: 'BATCH', label: 'Změnit cíl osy Y XY padu',
     steps: [...steps, ...(r ? r.action.steps : [])] } };
 }
 
 export function xyPatchOf(model, panel, { name, description = '' }) {
   const res = panel.resolve(model);
   const pad = res.get('xy');
-  if (!pad) throw new RangeError('The Synth panel has no XY pad: Restore module first.');
+  if (!pad) throw new RangeError('Panel Synthu nemá XY pad: nejdřív stiskněte Obnovit modul.');
   const ids = xyScope(panel).map((mid) => res.get(mid)).filter(Boolean).map((n) => n.id);
   return createPatch(model, ids, { name,
     description, category: XY_CATEGORY, scale: { mode: pad.params.mode, key: pad.params.key } });
@@ -308,7 +311,7 @@ export function xyPatchAction(model, panel, patch) {
     panel: { id: panel.instance, module: byId.get(n.id) } } } : n));
   const doc = { graph: { nodes, edges: patch.graph.edges } };
   if (!panel.resolve(doc).get('xy')) {
-    return { reason: `"${patch.name}" holds no XY pad of the ${panel.title}.` };
+    return { reason: `„${patch.name}“ neobsahuje XY pad pro ${panel.title}.` };
   }
   const steps = linkAction(model, panel, linkOf(doc, panel, 'init'),
     { modules: xyScope(panel) }).steps;
@@ -316,24 +319,19 @@ export function xyPatchAction(model, panel, patch) {
   if (patch.scale && pad) {
     steps.push({ type: 'NODE_PARAM_SET', nodeId: pad.id, params: { ...patch.scale } });
   }
-  return { action: { type: 'BATCH', label: `XY preset ${patch.name.split(':')[0]}`, steps } };
+  return { action: { type: 'BATCH', label: `Předvolba XY ${patch.name.split(':')[0]}`, steps } };
 }
 
 export function xyInsertAction(model, panel, { at } = {}) {
-  const a = panel.instantiate(model, { at });
-  if (panel.resolve(model).get('xy')) return a; // the pad was there: its cables are the user's
-  const after = afterSteps(model, a.steps);
-  if (!panel.resolve(after).get('xy') || xyTarget(after, panel)) return a;
-  const r = patchCable(after, panel, 'xy.y', XY_DEFAULT_Y);
-  return r.action ? { ...a, steps: [...a.steps, ...r.action.steps] } : a;
+  return panel.instantiate(model, { at });
 }
 
 export const KEYS_SILENT = Object.freeze({
-  pad: (names) => `The keys sound nothing: the XY pad's cables into ${names} replace the `
-    + "keyboard's gate normals. Unpatch the pad (Panel tab) to play the keys.",
-  open: (names) => `The keys sound nothing: their Gate reaches no envelope (${names} take no `
-    + 'keyboard gate). Restore those normals in the patch bay.',
-  unpatched: 'The XY pad is unpatched: the keys play the voice again.',
+  pad: (names) => `Klávesy nic nehrají: kabely XY padu do ${names} nahrazují normály gate `
+    + 'z klávesnice. Klávesy rozezníte tlačítkem Odpojit pad (karta Panel).',
+  open: (names) => `Klávesy nic nehrají: jejich Gate nedojde do žádné obálky (${names} `
+    + 'nedostávají gate z klávesnice). Obnovte ty normály v patch bayi.',
+  unpatched: 'XY pad je odpojený: klávesy zase hrají hlas.',
 });
 
 export function keysSilence(model, panel) {
@@ -346,14 +344,14 @@ export function keysSilence(model, panel) {
     const j = panel.jacksOf(module).find((x) => x.port === port && x.direction === 'in');
     return `${panel.module(module).label} ${j ? j.label : port}`;
   };
-  const names = gates.map(name).join(' and ');
+  const names = gates.map(name).join(' a ');
   const pad = panelCables(model, panel).some((c) => c.fromModule === 'xy' && gates.includes(c.to));
   return { pad, reason: pad ? KEYS_SILENT.pad(names) : KEYS_SILENT.open(names) };
 }
 
 export function xyUnpatchAction(model, panel) {
   const cables = panelCables(model, panel).filter((c) => c.fromModule === 'xy');
-  if (!cables.length) return { reason: 'The XY pad has no cables to remove.' };
-  return { action: { type: 'BATCH', label: 'Unpatch the XY pad',
+  if (!cables.length) return { reason: 'XY pad nemá žádný kabel k odpojení.' };
+  return { action: { type: 'BATCH', label: 'Odpojit XY pad',
     steps: cables.flatMap((c) => unpatch(model, panel, c.id).action.steps) } };
 }

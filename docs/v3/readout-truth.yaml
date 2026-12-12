@@ -14,6 +14,22 @@
 # tests/unit/readout-provenance.test.mjs holds both to the markup.
 schema: readout-truth/v1
 readouts:
+  - key: midi.clock
+    audit: []
+    readout: "Hodiny MIDI: the tempo of an incoming MIDI clock in the Settings dialog's MIDI section"
+    quantity: Tempo of an incoming MIDI clock (24 ticks per quarter note)
+    unit: BPM
+    source: [src/js/midi/transport.js, src/js/midi/ui.js]
+    algorithm: >-
+      createClockMeter: 60000 / the time of the last whole beat (25 ticks, 24 intervals) on the
+      messages' own timeStamps; shown at most every CLOCK_SHOW_MS, cleared CLOCK_GAP_MS after the
+      last tick
+    resolution: 0.1 BPM
+    calibration: the sender's clock; jitter of the operating system's MIDI timestamps
+    limitations: >-
+      Averages one beat, so a tempo change shows within a beat; the transport never follows it
+    tests: [tests/unit/midi/transport.test.mjs, tests/browser/midi.cjs]
+    label: VERIFIED
   - key: source.freqValue
     audit: [GEN-06]
     readout: "Main frequency readout #osc-freq-value"
@@ -235,7 +251,9 @@ readouts:
       engine.analyser (fftSize 8192, smoothing 0.55) to per-column data; levelNear for the
       marker; chipLevelText; logTicks/linearTicks and maxFrequencyFor for the axis
     resolution: 5.86 Hz bins at 48 kHz; chips 3 significant digits and 1 dB
-    calibration: none, digital before the DAC; caption RELATIVE LEVEL (dBFS-like, uncalibrated)
+    calibration: >-
+      none, digital before the DAC; caption RELATIVNÍ ÚROVEŇ (obdoba dBFS, nekalibrováno), ADR
+      0017's RELATIVE LEVEL (dBFS-like, uncalibrated) in Czech since U115
     limitations: >-
       The -13.56 dB scale offset and the smoothing are not stated; up to about 1 dB
       scalloping; the marker takes the bin maximum without interpolation and its ±2-bin window
@@ -723,4 +741,23 @@ readouts:
       Says the lab settings are left out when they are longer than a link may carry
       (LAB_PARAM_MAX); the sequence is never in a link
     tests: [tests/unit/lab-state-round-trip.test.mjs, tests/browser/navigation.cjs]
+    label: VERIFIED
+  - key: lens.subject
+    audit: []
+    readout: "Sonda's subject line #osc-lens-subject: Zní: <owner>, or Nic nehraje"
+    quantity: The owner whose sound reaches the master chain now (a name, not a measurement)
+    unit: none (a Czech name)
+    source: [src/js/ui/lens.js, src/js/core/output-bus.js]
+    algorithm: >-
+      lensSubject({ owner: soundingOwner(cmp), synthArmed: cmp.synth.armed }): a running
+      measurement first, else the owner the playback bus published (cmp.playback, C051); an
+      armed Synth run of the Studio transport is named Synth; the workspace owners by the
+      registry's labels, the instrument Generátor
+    resolution: one owner at a time; changes in the event that changes the bus's owner
+    calibration: none needed (it names a state; the views beside it are the relative analyser)
+    limitations: >-
+      Names the owner of the output, not whether it is audible now: an armed Synth with no key
+      held is still named Synth while the analyser reads silence; a release tail after the owner
+      let go is shown as Nic nehraje
+    tests: [tests/unit/lens.test.mjs, tests/browser/journeys.cjs]
     label: VERIFIED

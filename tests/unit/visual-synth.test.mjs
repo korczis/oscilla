@@ -11,8 +11,14 @@
 // --measure-noise), above a floor. The record at this acceptance (the W1b chain: the adoption
 // with the synth-theme core's S9/S10 and the knob's W1c, chromium 153.0.8010.12), the largest
 // count over every view, at threshold 0.05 / 0:
-//   STABILITY darwin-arm64 2 / 77 (10 runs), linux-x64 19 / 412 (10 runs)
-// (#444, the keys+pad train, re-accepted the eight XY and bay views: K183's pad view and K171's
+//   STABILITY darwin-arm64 2 / 75 (10 runs), linux-x64 3 / 71 (10 runs)
+// (K247 re-accepted the six desktop panel, engines and bay views on linux-x64, where the keys
+// readout no longer names a page; 20 noise runs each, desktop-bay-light's 21 / 400 the largest)
+// (train T5 re-accepted the eight XY and bay views over K220, K229 and K232 together: pad R's
+// default line and velocity readout, no default Y cable, PAD L's and VELOCITY's plates, the MG's
+// jacks and Morph label, the LPF/HPF Peak jacks; linux-x64 then, darwin on K229 alone;
+// before, darwin 2 / 654 and linux 19 / 433 over 10 runs; U099 re-accepted the four bay views: the CABLES heading and the cable rows in Czech; before
+// it, darwin 2 / 77 and linux 19 / 412 over 10 runs; #444, the keys+pad train, re-accepted the eight XY and bay views: K183's pad view and K171's
 // folded dock; before it, darwin 2 / 113 and linux 9 / 184 over 10 runs; lane A re-accepted
 // all 16 views: the Pro shell's sidebar and page header, and the plates
 // filling their column at 264 px rather than four viewport columns; before it, Train 6 re-accepted all 16 views: K167's flush chip bar moved each 7 px up, and every capture
@@ -678,7 +684,8 @@ test('the redraw waits for a drawn cable per cable the document has, never a lit
   async () => {
     const { redrawState } = await load();
     assert.equal(typeof redrawState, 'function', 'scripts/visual-synth.mjs exports redrawState');
-    // K183's default Synth document holds its own Y cable: six patched make seven.
+    // A document's own cables count too (K183's default held a Y cable, six patched made seven;
+    // since K220 it holds none): the count comes from the document, never a literal.
     const page = ({ cables, drawn }) => {
       const saved = { document: globalThis.document, window: globalThis.window,
         getComputedStyle: globalThis.getComputedStyle };

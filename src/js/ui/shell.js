@@ -6,8 +6,10 @@
 // Pro admin dashboard's navbar and sidebar (the flowbite-pro reference, sections 2 to 5); the
 // dashboard's own sidebar.js is Pro source and stays out: everything here is OSCILLA's code.
 //
+// ui-family: app-shell model
+//
 // Hacking the navigation: a workspace is one row of WORKSPACE_REGISTRY (id, label, icon, group,
-// words) and, for its icon, one <symbol id="i-ws-<id>"> of the sprite in src/index.html. The
+// words, lang) and, for its icon, one <symbol id="i-ws-<id>"> of the sprite in src/index.html. The
 // order, the groups, the sidebar, the search, the URL route ids (ui/navigation.js), the
 // shortcut dialog's names (ui/shortcuts.js), About's workspace list, the page header and the
 // README's navigation paragraph all follow from it; there is no second list.
@@ -27,126 +29,144 @@
 //   empty    { when, title, body, action: { label, to } }: the page's empty state, shown while
 //            the predicate `when` (registered by its adapter, ui/empty-states.js) is true;
 //            action.to is a registry id.
+//   view     true: the workspace stands in a view of its own, the <section> of index.html
+//            whose id ends in the workspace id, which carries the one Pro page frame (PRO.page) itself; without it the
+//            workspace's panels stand in <main>'s grid and <main> carries that frame
+//            (mainFrame). Either way every page's content starts at the same inset under the
+//            page header (owner decision Q110; tests/unit/pro-page-frame.test.mjs).
 //
-// ui-family: app-shell model
+// The labels are Czech (U106, rule project.czech-prose, Q104; decided by oscilla-c3 under Q090,
+// 2026-11-15); the page is lang="cs". Studio, Synth and Playground stay as names, so their rows
+// carry lang: 'en', which the shell binds where the label stands alone (the nav item, the page
+// header, the breadcrumb). A Czech sentence that declines one ("v Playgroundu") gets no lang.
+// `words` keeps the English names, so a search for "measure" or "filter lab" still finds them.
 
 import { roving } from './keys/roving.js';
+import { PRO } from './pro-classes.js';
 
 /** The workspaces, in navigation order. group: the sidebar group holding it, or none. */
 export const WORKSPACE_REGISTRY = Object.freeze([
-  { id: 'playground', label: 'Playground', words: 'instrument tone oscillator play hold',
-    summary: 'The instrument on one screen: generator, signal analysis, microphone analyzer, '
-      + 'guided measurement, pattern sequencer and compact Studio.',
+  { id: 'playground', label: 'Playground', lang: 'en',
+    words: 'instrument tone oscillator play hold',
+    summary: 'Nástroj na jedné obrazovce: generátor, analýza signálu, analyzátor mikrofonu, '
+      + 'řízené měření, sekvencer vzorů a kompaktní Studio.',
     related: [
-      { id: 'measure', why: 'Measure the speaker, room and microphone the tone plays through' },
-      { id: 'synth', why: 'A voice with filters, envelopes and keys' },
-      { id: 'learn', why: 'Concept cards whose demos play here' },
+      { id: 'measure', why: 'Změřte reproduktor, místnost a mikrofon, kterými tón prochází' },
+      { id: 'synth', why: 'Hlas s filtry, obálkami a klávesami' },
+      { id: 'learn', why: 'Karty pojmů, jejichž ukázky hrají tady' },
     ] },
-  { id: 'measure', label: 'Measure', words: 'frequency response sweep impulse room test',
-    summary: 'A guided measurement of the speaker, room and microphone chain: frequency '
-      + 'response, impulse response and RTA, each run rated for quality.',
+  { id: 'measure', label: 'Měření', view: true,
+    words: 'measure frequency response sweep impulse room test',
+    summary: 'Řízené měření řetězce reproduktoru, místnosti a mikrofonu: frekvenční '
+      + 'charakteristika, impulsní odezva a RTA, u každého běhu s hodnocením kvality.',
     related: [
-      { id: 'experiments', why: 'Keep a run as an experiment and compare it with others' },
-      { id: 'studio', why: 'The measurement sweep as a Studio document',
+      { id: 'experiments', why: 'Uložte běh jako experiment a porovnejte ho s ostatními' },
+      { id: 'studio', why: 'Měřicí sweep jako dokument Studia',
         hash: '&st=measurement-sweep' },
-      { id: 'learn', why: 'Logarithmic scales and speaker limits explained' },
+      { id: 'learn', why: 'Vysvětlení logaritmických stupnic a limitů reproduktorů' },
     ] },
-  { id: 'experiments', label: 'Experiments', words: 'saved records findings compare history',
-    summary: 'Saved measurements as experiments: their definitions, a comparison against a '
-      + 'baseline, and the findings that cite them.',
+  { id: 'experiments', label: 'Experimenty', view: true,
+    words: 'saved records findings compare history',
+    summary: 'Uložená měření jako experimenty: jejich definice, porovnání s referenčním '
+      + 'měřením a zjištění, která se na ně odvolávají.',
     related: [
-      { id: 'measure', why: 'Run the measurement an experiment records' },
-      { id: 'analyzer', why: 'A live microphone spectrum, before a calibrated run' },
+      { id: 'measure', why: 'Spusťte měření, které experiment zaznamená' },
+      { id: 'analyzer', why: 'Živé spektrum mikrofonu ještě před kalibrovaným měřením' },
     ] },
-  { id: 'analyzer', label: 'Analyzer', group: 'analyze', words: 'spectrum microphone fft rta',
-    summary: 'A spectrogram of the output and the microphone analyzer: live views, not a '
-      + 'calibrated measurement.',
+  { id: 'analyzer', label: 'Analyzátor', group: 'analyze',
+    words: 'analyzer spectrum microphone fft rta',
+    summary: 'Spektrogram výstupu a analyzátor mikrofonu: živé pohledy, nikoli kalibrované '
+      + 'měření.',
     related: [
-      { id: 'measure', why: 'A calibrated RTA and frequency response' },
-      { id: 'experiments', why: 'Compare saved experiments' },
-      { id: 'learn', why: 'Harmonics, sampling and aliasing explained' },
+      { id: 'measure', why: 'Kalibrované RTA a frekvenční charakteristika' },
+      { id: 'experiments', why: 'Porovnejte uložené experimenty' },
+      { id: 'learn', why: 'Vysvětlení harmonických, vzorkování a aliasingu' },
     ] },
-  { id: 'filter', label: 'Filter Lab', group: 'analyze', words: 'lowpass highpass eq curve',
-    summary: 'A biquad filter and the response the browser computes for it, set by type, '
-      + 'cutoff and Q.',
+  { id: 'filter', label: 'Filtry', group: 'analyze', words: 'filter lab lowpass highpass eq curve',
+    summary: 'Bikvadratický filtr a odezva, kterou pro něj spočítá prohlížeč; nastavuje se '
+      + 'typem, mezní frekvencí a Q.',
     related: [
-      { id: 'synth', why: 'The Synth\'s voice filters what you play on its keys' },
-      { id: 'studio', why: 'A cutoff automated over time, as a Studio document',
+      { id: 'synth', why: 'Hlas Synthu filtruje, co hrajete na jeho klávesách' },
+      { id: 'studio', why: 'Automatizace mezní frekvence v čase jako dokument Studia',
         hash: '&st=filter-automation' },
-      { id: 'analyzer', why: 'The spectrum of what the microphone hears' },
+      { id: 'analyzer', why: 'Spektrum toho, co slyší mikrofon' },
     ] },
-  { id: 'compare', label: 'Compare', group: 'analyze', words: 'phase hearing ranges bio',
-    summary: 'The microphone analyzer beside the bioacoustics hearing ranges and the phase and '
-      + 'stereo views.',
+  { id: 'compare', label: 'Porovnání', group: 'analyze', words: 'compare phase hearing ranges bio',
+    summary: 'Analyzátor mikrofonu vedle bioakustických rozsahů slyšení a pohledů '
+      + 'na fázi a stereo.',
     related: [
-      { id: 'experiments', why: 'Compare saved experiments' },
-      { id: 'measure', why: 'A calibrated measurement of the chain' },
-      { id: 'learn', why: 'Hearing ranges and ultrasound explained' },
+      { id: 'experiments', why: 'Porovnejte uložené experimenty' },
+      { id: 'measure', why: 'Kalibrované měření celého řetězce' },
+      { id: 'learn', why: 'Vysvětlení rozsahů slyšení a ultrazvuku' },
     ],
     // Compare's own job is the generator against the microphone: entering it selects the
     // microphone panel's Compare tab (page audit, Compare fix 1).
     enter: { 'mic.tab': 'compare' } },
-  { id: 'synthesis', label: 'Synthesis', group: 'synthesis',
+  { id: 'synthesis', label: 'Syntéza', group: 'synthesis',
     words: 'envelope adsr additive harmonics dual binaural',
-    summary: 'Additive harmonics, the ADSR envelope, the phase and stereo views and the dual '
-      + 'oscillator, beside the generator and its analysis.',
+    summary: 'Aditivní harmonické, obálka ADSR, pohledy na fázi a stereo a duální oscilátor, '
+      + 'vedle generátoru a jeho analýzy.',
     related: [
-      { id: 'synth', why: 'Envelopes and oscillators on a voice you play from keys' },
-      { id: 'studio', why: 'An enveloped, filtered voice as a Studio document',
+      { id: 'synth', why: 'Obálky a oscilátory hlasu, na který hrajete z kláves' },
+      { id: 'studio', why: 'Hlas s obálkou a filtrem jako dokument Studia',
         hash: '&st=subtractive-synth' },
-      { id: 'studio', why: 'Two detuned tones beating, as a Studio document',
+      { id: 'studio', why: 'Zázněje dvou rozladěných tónů jako dokument Studia',
         hash: '&st=stereo-beat' },
     ] },
-  { id: 'sequencer', label: 'Sequencer', group: 'synthesis', words: 'pattern steps blocks song',
-    summary: 'Block sequences of tones, sweeps, pulses and modulation, beside the compact '
-      + 'Studio.',
+  { id: 'sequencer', label: 'Sekvencer', group: 'synthesis',
+    words: 'sequencer pattern steps blocks song',
+    summary: 'Blokové sekvence tónů, přeletů, pulzů a modulace vedle kompaktního Studia; '
+      + 'krokový sekvencer s pady je v Synthu na záložce Bicí.',
     related: [
-      { id: 'synth', why: 'A voice to play the notes from keys' },
-      { id: 'studio', why: 'A sweep sequence as a Studio document', hash: '&st=sweep-sequence' },
-      { id: 'presets', why: 'Pattern presets to start from' },
+      { id: 'synth', why: 'Hlas, kterým noty zahrajete z kláves' },
+      { id: 'studio', why: 'Sekvence sweepů jako dokument Studia', hash: '&st=sweep-sequence' },
+      { id: 'presets', why: 'Presety vzorů jako výchozí bod' },
     ] },
-  { id: 'presets', label: 'Presets', group: 'synthesis', words: 'library load sounds',
-    summary: 'Built-in and saved instrument settings, and the history of what was played.',
+  { id: 'presets', label: 'Předvolby', group: 'synthesis', view: true,
+    words: 'presets library load sounds',
+    summary: 'Vestavěná i uložená nastavení nástroje a historie toho, co se hrálo.',
     related: [
-      { id: 'playground', why: 'Where a loaded preset plays: TRIGGER or hold to play' },
-      { id: 'synth', why: 'The Synth keeps its own patches' },
-      { id: 'synthesis', why: 'Where the dual-oscillator presets play' },
+      { id: 'playground', why: 'Tady načtený preset zazní: tlačítkem Spustit nebo podržením' },
+      { id: 'synth', why: 'Synth má vlastní patche' },
+      { id: 'synthesis', why: 'Tady hrají presety duálního oscilátoru' },
     ],
-    empty: { when: 'presets.noCustom', title: 'No custom presets yet',
-      body: 'Set a sound in the Playground, then keep it with Save current… here or Save '
-        + 'Preset in the status bar.',
-      action: { label: 'Open the Playground', to: 'playground' } } },
-  { id: 'learn', label: 'Learn', words: 'lessons guide acoustics',
-    summary: 'Concept cards from frequency to signal path, most with a demo to play.',
+    empty: { when: 'presets.noCustom', title: 'Zatím žádné vlastní presety',
+      body: 'Nastavte zvuk v Playgroundu a uložte ho tady tlačítkem Uložit aktuální… nebo '
+        + 'tlačítkem Uložit preset ve stavové liště.',
+      action: { label: 'Otevřít Playground', to: 'playground' } } },
+  { id: 'learn', label: 'Výuka', view: true, words: 'learn lessons guide acoustics',
+    summary: 'Karty pojmů od frekvence po signálovou cestu, většina s ukázkou k přehrání.',
     related: [
-      { id: 'analyzer', why: 'Waveforms, harmonics and aliasing in a live spectrum' },
-      { id: 'synth', why: 'Modulation, AM and FM on the Synth\'s engines' },
-      { id: 'measure', why: 'Logarithmic scales and speakers, measured' },
+      { id: 'analyzer', why: 'Tvary vln, harmonické a aliasing v živém spektru' },
+      { id: 'synth', why: 'Modulace, AM a FM na záložce Enginy v Synthu' },
+      { id: 'measure', why: 'Logaritmické stupnice a reproduktory v reálném měření' },
     ] },
-  { id: 'studio', label: 'Studio', words: 'graph nodes cables timeline patch',
-    summary: 'A signal graph you patch, with a timeline, transport and automation, run on Web '
-      + 'Audio.',
+  { id: 'studio', label: 'Studio', lang: 'en', view: true,
+    words: 'graph nodes cables timeline patch',
+    summary: 'Signálový graf, který propojujete kabely, s časovou osou, transportem '
+      + 'a automatizací, běžící na Web Audio.',
     related: [
-      { id: 'synth', why: 'A Studio document played from a panel and keys' },
-      { id: 'sequencer', why: 'Block sequences that open here as patterns' },
-      { id: 'filter', why: 'The filter response the templates automate' },
+      { id: 'synth', why: 'Dokument Studia hraný z panelu a kláves' },
+      { id: 'sequencer', why: 'Blokové sekvence, které se tu otevřou jako vzory' },
+      { id: 'filter', why: 'Odezva filtru, kterou automatizují šablony' },
     ] },
   // Synth (K058) is top level after Studio by the owner's decision Q019.
-  { id: 'synth', label: 'Synth', words: 'synthesizer engines voices keys midi patch',
-    summary: 'A semi-modular mono voice on the Studio model with a patch bay and docked keys, '
-      + 'an Engines tab of additive, FM, AM and ring, wavetable, hard-sync and percussion '
-      + 'voices, and an XY tab.',
+  { id: 'synth', label: 'Synth', lang: 'en', view: true,
+    words: 'synthesizer engines voices keys midi patch',
+    summary: 'Semimodulární monofonní hlas na modelu Studia s patch bayí a ukotvenými '
+      + 'klávesami; záložka Enginy s hlasy aditivními, FM, AM / ring, wavetable, hard sync '
+      + 'a perkusními, záložka XY a záložka Bicí s kroky bicích.',
     related: [
-      { id: 'studio', why: 'The same document as a graph and a timeline' },
-      { id: 'sequencer', why: 'Block sequences of tones and sweeps' },
-      { id: 'learn', why: 'Modulation, AM and FM explained' },
+      { id: 'studio', why: 'Tentýž dokument jako graf a časová osa' },
+      { id: 'sequencer', why: 'Blokové sekvence tónů a sweepů' },
+      { id: 'learn', why: 'Vysvětlení modulace, AM a FM' },
     ] },
-  { id: 'about', label: 'About', words: 'credits licence version',
-    summary: 'This page: what OSCILLA is, how it got here and what comes next.',
+  { id: 'about', label: 'O aplikaci', view: true, words: 'about credits licence version',
+    summary: 'Tato stránka: co je OSCILLA, jak vznikla a co přijde dál.',
     related: [
-      { id: 'playground', why: 'Start with the instrument' },
-      { id: 'learn', why: 'The concepts, each with a demo' },
-      { id: 'measure', why: 'A guided measurement of your speaker and room' },
+      { id: 'playground', why: 'Začněte u nástroje' },
+      { id: 'learn', why: 'Pojmy, každý s ukázkou' },
+      { id: 'measure', why: 'Řízené měření vašeho reproduktoru a místnosti' },
     ] },
 ].map((w) => Object.freeze({ ...w, icon: `i-ws-${w.id}`,
   ...(w.related ? { related: Object.freeze(w.related.map((r) => Object.freeze({ ...r }))) } : {}),
@@ -154,8 +174,8 @@ export const WORKSPACE_REGISTRY = Object.freeze([
 
 /** The sidebar groups, in the order their first workspace appears. */
 export const GROUP_REGISTRY = Object.freeze({
-  analyze: Object.freeze({ label: 'Analyze', icon: 'i-ws-analyze' }),
-  synthesis: Object.freeze({ label: 'Synthesis', icon: 'i-ws-synthesis-group' }),
+  analyze: Object.freeze({ label: 'Analýza', icon: 'i-ws-analyze' }),
+  synthesis: Object.freeze({ label: 'Syntéza', icon: 'i-ws-synthesis-group' }),
 });
 
 /** Workspace ids in navigation order (the URL `m` values). */
@@ -168,6 +188,22 @@ export const NAV_GROUPS = Object.freeze(Object.fromEntries(Object.keys(GROUP_REG
 /** id -> label, for every workspace. */
 export const WORKSPACE_LABELS = Object.freeze(Object.fromEntries(WORKSPACE_REGISTRY
   .map((w) => [w.id, w.label])));
+
+/** The language of a workspace's label: 'en' for the kept names, null for the Czech ones. */
+export function workspaceLang(id) {
+  const w = WORKSPACE_REGISTRY.find((r) => r.id === id);
+  return (w && w.lang) || null;
+}
+
+/**
+ * A workspace's label as the object of a Czech verb or preposition ("Otevřít Syntézu", "Zpět na
+ * Výuku"): a feminine label in -a takes -u; every other label (Měření, Filtry, Sekvencer,
+ * Playground, ...) reads the same in the accusative.
+ */
+export function workspaceAccusative(id) {
+  const label = WORKSPACE_LABELS[id] || WORKSPACE_LABELS.playground;
+  return /[^aeiouyáéíóúůý]a$/.test(label) && !workspaceLang(id) ? `${label.slice(0, -1)}u` : label;
+}
 
 function byId(id) {
   return WORKSPACE_REGISTRY.find((w) => w.id === id);
@@ -200,6 +236,34 @@ export function phonePrimaryOf(id) {
   return (w && w.phone && w.phone.primary) || null;
 }
 
+/** Does the workspace stand in a view of its own (the registry's `view`)? */
+export function ownsViewOf(id) {
+  const w = byId(id);
+  return !!(w && w.view);
+}
+
+/** The workspaces whose <main> scroll padding is their own: the Synth keeps the height of its
+ *  sticky section nav (src/index.html, synth/nav-room.js). */
+const OWN_SCROLL_PADDING = Object.freeze(['synth']);
+
+/** <main>'s scroll padding: the frame's top padding (PRO.page's pt-6, a literal Tailwind can
+ *  see; tests/unit/page-frame.test.mjs holds the two equal), so a card scrolled into view keeps
+ *  the gap it has unscrolled, in a view of its own as on <main>'s grid (#598). */
+export const FRAME_SCROLL_PT = 'scroll-pt-6 max-md:scroll-pt-2';
+
+/**
+ * The classes <main> carries in a workspace: the Pro page frame (PRO.pageView) where the
+ * workspace's panels stand in <main>'s grid, none where the workspace has a view of its own,
+ * which carries the frame (Q110: one frame, never two nested); and in every workspace but the
+ * Synth a scroll padding equal to the frame's top, so a card brought into view by
+ * scrollIntoView (Show in Measure, a Related link) keeps the frame's gap under the header.
+ */
+export function mainFrameOf(id) {
+  const frame = ownsViewOf(id) ? [] : [PRO.pageView];
+  if (!OWN_SCROLL_PADDING.includes(id)) frame.push(FRAME_SCROLL_PT);
+  return frame.join(' ');
+}
+
 /**
  * The sidebar's entries, in order: a workspace on its own, or a group (at the place of its first
  * workspace) holding its workspaces. What the sidebar's x-for renders.
@@ -229,7 +293,17 @@ export function navGroupOf(id) {
   return (w && w.group) || null;
 }
 
-const fold = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+/**
+ * The page header's group crumb of a workspace: its group's label, or '' for a top-level one
+ * and for one whose own label repeats the group's ("Syntéza > Syntéza" says nothing twice).
+ */
+export function groupCrumbOf(id) {
+  const g = navGroupOf(id);
+  const label = g ? GROUP_REGISTRY[g].label : '';
+  return label && label !== WORKSPACE_LABELS[id] ? label : '';
+}
+
+const fold =(s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
   .trim();
 
 /** Does workspace `id` match the search `query`? Every word must start a word of it. */
@@ -239,7 +313,9 @@ export function navMatches(id, query) {
   const w = byId(id);
   if (!w) return false;
   const group = w.group ? GROUP_REGISTRY[w.group].label : '';
-  const words = fold(`${w.label} ${group} ${w.id} ${w.words || ''}`).split(/[^a-z0-9]+/);
+  // The group's id too: the English group name ("analyze") still finds its workspaces (U106).
+  const words = fold(`${w.label} ${group} ${w.group || ''} ${w.id} ${w.words || ''}`)
+    .split(/[^a-z0-9]+/);
   return q.split(/\s+/).every((part) => words.some((word) => word.startsWith(part)));
 }
 
@@ -455,6 +531,10 @@ export function createShell({ get = storageGet, set = storageSet } = {}) {
     /** A label of the sidebar: visually hidden (still named) while it shows icons only. */
     sidebarLabel() {
       return { ':class'() { return { 'lg:sr-only': this.sidebarIcons }; } };
+    },
+    /** <main>'s page frame in the workspace in view (mainFrameOf). */
+    mainFrame() {
+      return mainFrameOf(this.workspace);
     },
     /**
      * The workspace column keeps its margin while the sidebar peeks over it, and is inert while

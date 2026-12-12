@@ -32,9 +32,10 @@
 
 import {
   APP_MODES, APP_VERSION, MAX_PROGRAMMED_S, MIN_FREQUENCY,
-  PROVISIONAL_SAMPLE_RATE, RANGE_MODES, SAFE_NYQUIST_FACTOR,
-  SAFETY_LIMIT_OPTIONS, STORAGE_KEYS, VIZ_MODES, WAVEFORMS, WAVEFORM_LABELS,
+  PROVISIONAL_SAMPLE_RATE, RANGE_MODES, RANGE_NAMES, SAFE_NYQUIST_FACTOR,
+  SAFETY_LIMIT_OPTIONS, STORAGE_KEYS, VIZ_MODES, WAVEFORMS, WAVEFORM_LABELS, WAVEFORM_NAMES,
 } from './constants.js';
+import { shownText } from './frozen-display.js';
 import { clamp, isNum, pick, round, sig } from './math.js';
 import {
   formatFrequency, formatMs, formatPeriod, formatWavelength, frequencyToNormalized, mapRegions,
@@ -54,15 +55,16 @@ import {
   presetDisabledReason, representability, stereoBinauralCondition, sweepRepeatChoice,
 } from './safety.js';
 import {
-  ENV_PARAMS, PATTERN_BY_ID, PATTERN_GROUPS, PATTERNS, buildPlan, detunedFrequency,
-  sweepHzPerSec, sweepOctPerSec, sweepSpanOct,
+  ENV_PARAMS, PATTERN_BY_ID, PATTERN_DESCS, PATTERN_GROUP_NAMES, PATTERN_GROUPS, PATTERN_NAMES,
+  PATTERNS, buildPlan, detunedFrequency, sweepHzPerSec, sweepOctPerSec, sweepSpanOct,
 } from '../audio/patterns.js';
 import { micErrorMessage, MIC_PRIVACY_NOTICE } from '../audio/microphone.js';
-import {
-  BUILTIN_PRESETS, PRESET_CATEGORIES, describeConfig, presetMaxFrequency,
-} from '../data/presets.js';
+import { OWNER, playOwnerOf, requestMasterLevel } from './output-bus.js';
+import { describeConfig, presetMaxFrequency } from '../data/presets.js';
+import { CATEGORIES_SHOWN, historyTimeShown, presetsShown } from '../data/presets-display.js';
 import { LEARN_TOPICS } from '../data/learn.js';
 import { presetLoadedNotice } from './preset-notice.js';
+import { statusPlayHint, statusPlayTitle } from './play-hints.js';
 import { V1_LAB_HOOKS, restoreRecordLabs } from './instrument-labs.js';
 
 let alertSeq = 0;
@@ -126,7 +128,10 @@ export function createInstrument(deps = {}) {
   return {
     // ---- constants exposed to templates
     WAVEFORMS, WAVEFORM_LABELS, RANGE_MODES, PATTERNS, PATTERN_GROUPS, NOTE_BUTTONS, VIZ_MODES, APP_MODES,
-    PRESET_CATEGORIES, LEARN_TOPICS, SAFETY_LIMIT_OPTIONS, APP_VERSION,
+    // The Czech display names (Q104); the V1 labels above stay the frozen data.
+    WAVEFORM_NAMES, PATTERN_NAMES, PATTERN_DESCS, PATTERN_GROUP_NAMES, RANGE_NAMES,
+    shownText, // U114: a frozen V1 sentence as the page shows it
+    PRESET_CATEGORIES: CATEGORIES_SHOWN, LEARN_TOPICS, SAFETY_LIMIT_OPTIONS, APP_VERSION, // U116
     WAVE_PATHS: {
       sine: 'M1 8 Q5 0 9 8 T17 8 T25 8 T31 4',
       triangle: 'M1 8 L5 2 L13 14 L21 2 L29 14 L31 11',
@@ -419,7 +424,7 @@ export function createInstrument(deps = {}) {
       // running context would replace the level the Studio's Master Output set while it plays
       // (C012, engine-sync-2). The gainLevel $watch in main.js keeps a running engine in step,
       // and claimMasterLevel gives the Playground its level when it starts a voice.
-      if (first) engine.setMasterGain(this.gainLevel);
+      if (first) requestMasterLevel(engine, this.gainLevel, { owner: OWNER.instrument });
       if (!engine.init()) { this.status = 'ERROR'; return false; }
       this.sampleRate = engine.sampleRate;
       this.audioState = engine.state;
@@ -450,7 +455,11 @@ export function createInstrument(deps = {}) {
         engine.resume().then((ok) => {
           this.audioState = engine.state;
           if (!ok && this.playing) {
-            this.notify('warning', 'Audio is suspended', 'The browser has not allowed audio to start. Press HOLD TO PLAY again.');
+            // C030: where only the status bar's Play is on screen, its own sentence
+            const hint = statusPlayHint(this.workspace, 'suspended');
+            this.notify('warning', statusPlayTitle(this.workspace, 'suspended')
+              || 'Zvuk je pozastaven', hint
+              || 'Prohlížeč zatím nepovolil spuštění zvuku. Stiskněte znovu Podržet a hrát.');
           }
         });
       }
@@ -492,7 +501,7 @@ export function createInstrument(deps = {}) {
      * ensureAudio claims nothing: a click or a key press elsewhere leaves the level alone.
      */
     claimMasterLevel() {
-      engine.setMasterGain(this.gainLevel);
+      requestMasterLevel(engine, this.gainLevel, { owner: OWNER.instrument }); // the bus (C052)
       if (this.studio && Number.isFinite(this.studio.masterLevel)) this.studio.masterLevel = null;
     },
 
@@ -854,7 +863,8 @@ export function createInstrument(deps = {}) {
     setSweepRepeat(v) {
       const choice = sweepRepeatChoice(v, this.continuousAllowed, this.sweep.repeat);
       if (choice.locked) {
-        this.notify('info', 'Continuous repeat is locked', 'Enable “Allow continuous playback” in Playback safety first.');
+        this.notify('info', 'Nepřetržité opakování je zamčené',
+          'Nejdřív zapněte „Povolit nepřetržité přehrávání“ v panelu Zařízení a limity.');
         return;
       }
       this.sweep.repeat = choice.repeat;
@@ -913,15 +923,8 @@ export function createInstrument(deps = {}) {
 
 
     // ============================== presets
-    // V1: oscillaApp: presetsFor (index.html@a7b7a23)
-    presetsFor(cat) {
-      if (cat === 'custom') {
-        return this.customPresets.map((p) => ({ id: p.id, cat: 'custom', name: p.name, custom: true,
-          desc: `Saved ${new Date(p.created).toLocaleString()}`, params: this.describeConfig(p.cfg),
-          cfg: p.cfg, ...(p.labs ? { labs: p.labs } : {}) }));
-      }
-      return BUILTIN_PRESETS.filter((p) => p.cat === cat);
-    },
+    // V1: oscillaApp: presetsFor (index.html@a7b7a23), in Czech since U116
+    presetsFor(cat) { return presetsShown(cat, this.customPresets); },
     // V1: oscillaApp.describeConfig, presetMaxFrequency -> data/presets.js; presetDisabled,
     //   presetDisabledReason -> safety.js (index.html@a7b7a23)
     describeConfig(cfg) { return describeConfig(cfg); },
@@ -930,7 +933,10 @@ export function createInstrument(deps = {}) {
     presetDisabledReason(p) { return presetDisabledReason(p, this.safeMax, this.provisional); },
     // V1: oscillaApp: loadPreset, applyPreset (index.html@a7b7a23)
     loadPreset(p) {
-      if (this.presetDisabled(p)) { this.notify('warning', 'Preset unavailable', this.presetDisabledReason(p)); return; }
+      if (this.presetDisabled(p)) {
+        this.notify('warning', 'Předvolba není dostupná', this.presetDisabledReason(p));
+        return;
+      }
       if (p.requiresHeadphones) {
         this.pendingPreset = p;
         this.openModal('headphonesModal');
@@ -946,10 +952,12 @@ export function createInstrument(deps = {}) {
       const play = presetLoadedNotice(this.mode, this.isProgrammed, this.source,
         !!host.matchMedia && host.matchMedia('(pointer: coarse)').matches);
       if (issues) {
-        this.notify('warning', 'Preset partly applied',
-          `${issues} value(s) were invalid and kept at their previous setting.${also ? ` ${also}` : ''}`);
+        this.notify('warning', 'Předvolba použita jen zčásti',
+          `Neplatné hodnoty: ${issues}; zůstalo jejich předchozí nastavení.`
+          + `${also ? ` ${also}` : ''}`);
       } else {
-        this.notify('success', `Loaded “${p.name}”`, also ? `${also} ${play.message}` : play.message,
+        this.notify('success', `Načteno: „${p.name}“`,
+          also ? `${also} ${play.message}` : play.message,
           { action: play.action });
       }
     },
@@ -1028,21 +1036,22 @@ export function createInstrument(deps = {}) {
       this.history = storage.pushHistory(this.history, entry);
       if (!sessionStore.set(STORAGE_KEYS.history, JSON.stringify(this.history)) && !this._historyWarned) {
         this._historyWarned = true;
-        this.notify('warning', 'History not saved', 'sessionStorage is unavailable; history lasts only for this page view.');
+        this.notify('warning', 'Historie se neuložila', 'Úložiště relace (sessionStorage) není '
+          + 'dostupné; historie vydrží jen do zavření stránky.');
       }
     },
     // V1: oscillaApp: recallHistory, clearHistory, historyTime, historyFreqs (index.html@a7b7a23)
     recallHistory(h) {
       const { issues, also } = restoreRecordLabs(this, h, 'history', this.applyConfig(h.cfg, 'history'));
       this.loadedLabel = h.label;
-      const said = issues ? 'Some values could not be restored.' : h.label;
-      this.notify(issues ? 'warning' : 'success', 'Recalled', also ? `${said} ${also}` : said);
+      const said = issues ? 'Některé hodnoty nešlo obnovit.' : h.label;
+      this.notify(issues ? 'warning' : 'success', 'Vyvoláno', also ? `${said} ${also}` : said);
     },
     clearHistory() {
       this.history = [];
       sessionStore.remove(STORAGE_KEYS.history);
     },
-    historyTime(ts) { return new Date(ts).toLocaleTimeString(); },
+    historyTime(ts) { return historyTimeShown(ts); },
     historyFreqs(h) { return h.freqs.slice(0, 4).map((f) => formatFrequency(f)).join(', ') + (h.freqs.length > 4 ? ' …' : ''); },
 
 
@@ -1205,7 +1214,8 @@ export function createInstrument(deps = {}) {
       viz.sync(this.vizInputs(res));
       // A voice another owner started on the instrument's path (a riff audition, audition.js)
       // is not the instrument's plan: its live update leaves it alone.
-      const other = engine.voice && engine.voice.opts && engine.voice.opts.owner;
+      const other = !!engine.voice
+        && playOwnerOf(engine.voice.opts) !== OWNER.instrument; // the one table's (C036)
       if (this.playing && res.ok && !other) engine.updateLive(res.plan);
     },
     /** Plain values the visualization bridge needs (what V1 syncViz copied into viz.state). */

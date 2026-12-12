@@ -12,6 +12,16 @@ import {
 import { hashForWorkspace } from '../navigation.js';
 import { LIVE_RTA_FIELDS, FIELD_DEFAULTS, recipeValues } from './constants.js';
 
+/** The titles and refusal reasons the run flow shows; tests import these. */
+export const RUN_TEXT = Object.freeze({
+  checkFailed: 'Kontrola nastavení selhala',
+  offDefinition: 'Neběží podle definice',
+  failed: 'Měření selhalo',
+  busy: 'Měření už probíhá.',
+  notSaved: 'Experiment nebyl uložen.',
+  recipeUnused: 'Odkaz na recept nebyl použit',
+});
+
 /** The run functions over `ctx`; `ops` holds those of the other parts. */
 export function createRun(ctx, svc, ops) {
   /**
@@ -49,7 +59,7 @@ export function createRun(ctx, svc, ops) {
       await ctx.pending;
     } catch (e) {
       if (!(e && e.code === 'ABORTED')) {
-        cmp.notify('error', 'Setup check failed', e.message || String(e));
+        cmp.notify('error', RUN_TEXT.checkFailed, e.message || String(e));
       }
     } finally {
       ctx.pending = null;
@@ -89,8 +99,8 @@ export function createRun(ctx, svc, ops) {
     ctx.runDefinition = !given && ops.setupIsDefinition(recipe) ? ctx.definition : null;
     const definitionAtStart = ctx.runDefinition;
     if (!given && ctx.definition && !ctx.runDefinition) {
-      cmp.notify('warning', 'Not run from the definition', 'The setup differs from the loaded '
-        + 'definition, so this experiment records the definition derived from its own recipe.');
+      cmp.notify('warning', RUN_TEXT.offDefinition, 'Nastavení se liší od načtené definice, '
+        + 'takže tento experiment zaznamená definici odvozenou z vlastního receptu.');
     }
     let result = null;
     try {
@@ -106,7 +116,7 @@ export function createRun(ctx, svc, ops) {
       result = await ctx.pending;
     } catch (e) {
       if (!(e && e.code === 'ABORTED')) {
-        cmp.notify('error', 'Measurement failed', e.message || String(e));
+        cmp.notify('error', RUN_TEXT.failed, e.message || String(e));
       }
     } finally {
       ctx.pending = null;
@@ -177,7 +187,7 @@ export function measureFlowPart(ctx, svc, ops) {
     async measureRunRecipe(recipe, { decorate = null, startAt = null } = {}) {
       if (this.measureOwnsOutput() || ctx.pending) {
         return { ok: false, state: ctx.me ? ctx.me.state : S.IDLE,
-          reason: 'A measurement is already in progress.' };
+          reason: RUN_TEXT.busy };
       }
       let result = null;
       try {
@@ -197,7 +207,7 @@ export function measureFlowPart(ctx, svc, ops) {
         return saved;
       } });
       return id ? { ok: true, state, experimentId: id, name: saved.name, experiment: saved }
-        : { ok: false, state, reason: 'The experiment was not saved.' };
+        : { ok: false, state, reason: RUN_TEXT.notSaved };
     },
     async measureStart() {
       await ops.runMeasure(this);
@@ -285,9 +295,9 @@ export function measureRecipeLinkPart(ctx, svc, ops) {
         copied = false;
       }
       if (copied) {
-        this.notify('success', 'Recipe link copied', 'The link loads this measurement recipe '
-          + '(sweep, level, runs, timing); it carries no result, calibration or input device and '
-          + 'never starts a measurement.');
+        this.notify('success', 'Odkaz na recept zkopírován', 'Odkaz načte tento recept měření '
+          + '(sweep, úroveň, běhy, časování); nenese výsledek, kalibraci ani vstupní zařízení a '
+          + 'měření nikdy nespustí.');
       } else this.openModal('osc-dlg-recipe-link');
       return url;
     },
@@ -308,24 +318,24 @@ export function measureRecipeLinkPart(ctx, svc, ops) {
       const r = decodeRecipeLink(param, { defaults: recipeValues(FIELD_DEFAULTS) });
       if (!r.ok) {
         this.meas.recipeLinkErrors = r.errors.slice(0, 5);
-        this.notify('warning', 'Recipe link not applied', `${r.errors.slice(0, 3).join('; ')}. `
-          + 'The measurement setup is unchanged.');
+        this.notify('warning', RUN_TEXT.recipeUnused, `${r.errors.slice(0, 3)
+          .join('; ')}. Nastavení měření se nezměnilo.`);
         return false;
       }
       // Refused while a measurement runs; otherwise applied as an edit (a READY check resets).
       const applied = ops.applyRecipeValues(this, r.values);
       if (!applied.ok) {
         this.meas.recipeLinkErrors = applied.errors;
-        this.notify('warning', 'Recipe link not applied', 'A measurement is running; stop it and '
-          + 'open the link again.');
+        this.notify('warning', RUN_TEXT.recipeUnused, 'Běží měření; zastavte ho a '
+          + 'otevřete odkaz znovu.');
         ctx.lastRecipeParam = null;
         return false;
       }
       this.meas.recipeLinkErrors = [];
       ctx.repeatOf = null;
-      this.notify('info', 'Measurement recipe loaded from the link', `${this.meas.stimulusText}, `
-        + `${this.meas.values.repeats} run(s). Nothing runs until you press Check setup or Start `
-        + 'measurement.');
+      this.notify('info', 'Recept měření načten z odkazu', `${this.meas.stimulusText}, `
+        + `běhy: ${this.meas.values.repeats}. Nic se nespustí, dokud nestisknete Zkontrolovat `
+        + 'nastavení nebo Spustit měření.');
       return true;
     },
   };

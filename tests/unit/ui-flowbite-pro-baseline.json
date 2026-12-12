@@ -15,7 +15,7 @@
     "selectors": 1189,
     "domainViewSelectors": 438
   },
-  "debt": 3607,
+  "debt": 3587,
   "surfaces": {
     "pending": [
       "card#osc-exp-compare",
@@ -70,16 +70,17 @@
       "modal#osc-dlg-studio-patch",
       "modal#osc-dlg-studio-render",
       "modal#osc-dlg-studio-templates",
-      "page#osc-view-about",
-      "page#osc-view-experiments",
-      "page#osc-view-measure",
-      "page#osc-view-studio",
       "shell:footer",
       "shell:main"
     ],
     "migrated": [
+      "card#osc-lens",
+      "page#osc-view-about",
+      "page#osc-view-experiments",
       "page#osc-view-learn",
+      "page#osc-view-measure",
       "page#osc-view-presets",
+      "page#osc-view-studio",
       "page#osc-view-synth",
       "shell:navbar",
       "shell:sidebar"
@@ -331,8 +332,8 @@
     "osc-mode-row": 1,
     "osc-mode-seg": 1,
     "osc-muted": 20,
-    "osc-num": 54,
-    "osc-number": 59,
+    "osc-num": 53,
+    "osc-number": 58,
     "osc-p-additive": 1,
     "osc-p-analysis": 3,
     "osc-p-bio": 1,
@@ -400,7 +401,6 @@
     "osc-sb-brand": 1,
     "osc-sb-div": 1,
     "osc-sb-dot": 4,
-    "osc-sb-extra": 6,
     "osc-sb-menu-btn": 1,
     "osc-sb-name": 1,
     "osc-sb-play": 1,
@@ -518,13 +518,13 @@
     "osc-si-danger": 3,
     "osc-si-diags": 1,
     "osc-si-dl": 3,
-    "osc-si-error": 6,
+    "osc-si-error": 5,
     "osc-si-field": 15,
     "osc-si-field--half": 2,
     "osc-si-h5": 4,
     "osc-si-head": 1,
     "osc-si-help": 3,
-    "osc-si-input": 6,
+    "osc-si-input": 5,
     "osc-si-label": 13,
     "osc-si-link": 2,
     "osc-si-note": 10,
@@ -838,8 +838,8 @@
   },
   "stylesheets": {
     "src/styles/about.css": {
-      "selectors": 89,
-      "declarations": 317
+      "selectors": 88,
+      "declarations": 316
     },
     "src/styles/base.css": {
       "selectors": 38,
@@ -850,8 +850,8 @@
       "declarations": 488
     },
     "src/styles/instrument.css": {
-      "selectors": 244,
-      "declarations": 631
+      "selectors": 243,
+      "declarations": 625
     },
     "src/styles/integration.css": {
       "selectors": 170,
@@ -862,12 +862,12 @@
       "declarations": 0
     },
     "src/styles/measure.css": {
-      "selectors": 261,
-      "declarations": 623
+      "selectors": 258,
+      "declarations": 618
     },
     "src/styles/responsive.css": {
-      "selectors": 156,
-      "declarations": 183
+      "selectors": 155,
+      "declarations": 181
     }
   },
   "domainViews": {
@@ -881,7 +881,7 @@
     },
     "src/styles/studio.css": {
       "selectors": 273,
-      "declarations": 775
+      "declarations": 771
     },
     "src/styles/tokens.css": {
       "selectors": 4,

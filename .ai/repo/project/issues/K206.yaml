@@ -15,7 +15,7 @@ scope:
   - "tests/README.md"
 depends_on: []
 acceptance_criteria:
-  - "A browser check in tests/browser/knob.cjs, wired into npm run test:synth (so CI and the release gate run it), fails on the merge base (the file does not exist there) and proves the knob linked, real-time and interactive. Linked: a knob mounted on a fixture parameter shows the value that the bound fixture store holds after reload. Real-time: aria-valuenow, aria-valuetext and the visible value text change together after a drag, a key press and a typed commit, each within a named until() deadline. Interactive: pointer drag (with and without Shift), ArrowUp/Right, ArrowDown/Left, PageUp, PageDown, Home, End and a synthesized touch drag each change the value; role=slider and its aria-valuetext with unit are asserted in the accessibility tree; under emulated prefers-reduced-motion the modulation dot (N006) is not rendered, asserted only once N006 draws a dot (a check against a page with no dot is vacuous and does not count). Browser checks run inside tests/browser/lib/suite.cjs, wait through tests/browser/lib/wait.cjs until() with a named deadline, assume no sample rate (44.1 kHz in CI, 48 kHz on the Mac), and tests/browser/timing-baseline.json does not grow (project.suite-harness, project.bounded-test-timing)."
+  - "A browser check in tests/browser/knob.cjs, wired into npm run test:synth (so CI and the release gate run it), fails on the merge base (the file does not exist there) and proves the knob linked, real-time and interactive. Linked: a knob mounted on a fixture parameter shows the value that the bound fixture store holds after reload. Real-time: aria-valuenow, aria-valuetext and the visible value text change together after a drag, a key press and a typed commit, each within a named until() deadline. Interactive: pointer drag (with and without Shift), ArrowUp/Right, ArrowDown/Left, PageUp, PageDown, Home, End and a synthesized touch drag each change the value; role=slider and its aria-valuetext with unit are asserted in the accessibility tree. The reduced-motion clause (the modulation dot not rendered under emulated prefers-reduced-motion) is not K206's: N006 draws the dot and its first criterion asserts that clause; moved there on 2026-11-09 by the integrator oscilla-43 (a check against a page with no dot is vacuous). Browser checks run inside tests/browser/lib/suite.cjs, wait through tests/browser/lib/wait.cjs until() with a named deadline, assume no sample rate (44.1 kHz in CI, 48 kHz on the Mac), and tests/browser/timing-baseline.json does not grow (project.suite-harness, project.bounded-test-timing)."
   - "The fixture mounts the shipped knob (src/js/ui/synth/knob.js, src/js/synth/view/knob.js) and builds no second knob (M123: one implementation per control kind)."
   - "tests/README.md has a row for the new suite; package.json's test:synth names it."
 validation:
@@ -24,4 +24,18 @@ validation:
 evidence_required:
   - "verified"
 created_at: 2026-11-07
-updated_at: 2026-11-07
+updated_at: 2026-11-15T17:42:50Z
+started_at: 2026-11-15T17:40:36Z
+started_event: sha256:7e1344a3ae66a68cf40471567bb96a9b8dcd4153ee5dd808739c48efaceb73b7
+verified_at: 2026-11-15T17:41:28Z
+verified_event: sha256:1fb97fe3d15133298a6a973abc9291ebc0adb71ec61329ca7857917710284d61
+completed_at: 2026-11-15T17:42:50Z
+completed_event: sha256:59737ebd5bdd8f33e3561a4d99e7fe1f4be59b568b450be7c419d0d96be72f9f
+evidence:
+  - covers: "verified"
+    type: ci
+    command: "npm run test:synth"
+    result: "On main 474ce9c3, tests/browser/knob.cjs (k-role, k-keys, k-drag, k-typed, k-touch, k-linked, through suite.cjs and until() deadlines) runs in npm run test:synth, part of CI's browser legs, on a fixture that mounts the shipped knob (fixtures/knob-entry.js), with its tests/README.md row; the reduced-motion clause moved to N006; landed test-only in T5 (#522). Re-checked by reading on main; the suite was not run locally for this stamp, CI's legs ran it green on the main commit. Audit of 2026-11-15 by oscilla-ff (session cae276ab-2d90-45d2-babb-a1f8023668d2) on the owner's order to finish unfinished work, criterion by criterion."
+    artifact: "tests/browser/knob.cjs"
+    commit: 474ce9c351e979bac15bcfd77f9a8c6ca638f16b
+    recorded_at: 2026-11-15T17:42:25Z

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// suite-pace: solo (the Studio transport judged on the audio clock)
 // OSCILLA V3.1 Studio transport in real browsers (spec §93-§104, §180-§185, §211-§213, §257):
 // src/js/studio/transport.js playing the Basic Synth template on the real AudioEngine in
 // chromium, firefox and webkit, from file://.
@@ -44,8 +45,13 @@
 //   status-bar-studio  the Subtractive Synth looping at Master 0.05: the visible status bar says PLAYING
 //        with the playing dot, "Master -26.0 dB" (the level in effect) and pattern "Studio"; the
 //        status Play button stays the instrument's (aria-pressed false, ADR 0050); a Playground
-//        gain set while the Studio plays is shown as "Gain <dB>" and is the engine's level; after
-//        STOP the state is not PLAYING and the readout is the Playground gain (dup-stale-4);
+//        gain set while the Studio plays is shown as "Zesílení <dB>" (U106) and is the engine's
+//        level; after STOP the state is not PLAYING and the readout is the Playground gain
+//        (dup-stale-4);
+//   inspector-escape  the Subtractive Synth looping: Escape typed in the Master Output's level
+//        field and in the session's tempo field (§272 C2) shows the model's value again, keeps
+//        the focus there and leaves the transport playing for 150 ms of audio clock; Escape on
+//        the graph then still stops it;
 //   app: no console error or page error.
 // --app-only (diagnostic) runs only the dist checks.
 // Runs in `npm run test:studio` (release-gate and the CI studio job).
@@ -81,8 +87,9 @@ const VIEWPORT = (() => {
   }
   return { width: Number(m[1]), height: Number(m[2]) };
 })();
-// src/styles/responsive.css hides the status bar's extras (.osc-sb-extra, the gain readout
-// among them) below 1280 px: there the readout's text is judged and its being hidden expected.
+// The gain field's labelled text is screen-reader only below md (768 px; the phone bar shows
+// its dB value instead, U114): the suite runs at 1536 and 390, and below 1280 it expects the
+// labelled text hidden while its content is still judged.
 const SB_EXTRAS_SHOWN = VIEWPORT.width >= 1280;
 
 // Timing semantics (§212, docs/v31/timeline.md "Clip start"): a clip starts at the frame where
@@ -333,6 +340,8 @@ const statusBar = (page) => page.evaluate(() => {
   const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility
     !== 'hidden';
   return { label: q('label').textContent.trim(), labelShown: shown(q('label')),
+    // the label statusLabel builds for the app's state (its wording is the app's language)
+    labelBuilt: window.OSCILLA.app.statusLabel,
     dot: q('state').classList.contains('is-playing'), gain: q('gain').textContent.trim(),
     gainShown: shown(q('gain')), pattern: q('pattern').textContent.trim(),
     playPressed: q('play').getAttribute('aria-pressed'),
@@ -375,12 +384,15 @@ async function statusBarStudio(key, page) {
   const { playground } = await loadStudio(page, 'subtractive-synth', STUDIO);
   await playStudio(page, STUDIO, 'status-bar-studio: PLAY at the Master level');
   const want = `Master ${dbText(STUDIO)}`;
-  const on = await until(() => statusBar(page).then((v) => (v.label === 'PLAYING'
+  // PLAYING by state: the Studio transport plays and the dot is-playing; the label shown is the
+  // one statusLabel builds for it (unit c012 pins its wording)
+  const says = (v) => v.playing && v.dot && v.label === v.labelBuilt;
+  const on = await until(() => statusBar(page).then((v) => (says(v)
     && v.gain === want ? v : null)), { ms: 5000, what: 'status-bar-studio: PLAYING and Master' })
     .catch(() => null);
   const bar = on || await statusBar(page);
   check(key, 'status-bar-studio: the visible state says PLAYING with the playing dot',
-    bar.labelShown && bar.label === 'PLAYING' && bar.dot, JSON.stringify(bar));
+    bar.labelShown && says(bar), JSON.stringify(bar));
   check(key, `status-bar-studio: the readout is the level in effect (${want}), `
     + (SB_EXTRAS_SHOWN ? 'shown' : 'hidden at this width by the responsive layout'),
   bar.gainShown === SB_EXTRAS_SHOWN && bar.gain === want && near(bar.engine, STUDIO, 1e-9),
@@ -392,14 +404,16 @@ async function statusBarStudio(key, page) {
   // The Playground gain set while the Studio plays is the newer level: shown as such.
   const PLAYGROUND = 0.03;
   await page.evaluate((g) => { window.OSCILLA.app.gainLevel = g; }, PLAYGROUND);
-  const wantGain = `Gain ${dbText(PLAYGROUND)}`;
+  const wantGain = `Zesílení ${dbText(PLAYGROUND)}`;
   const set = await until(() => statusBar(page).then((v) => (v.gain === wantGain ? v : null)),
     { ms: 5000, what: 'status-bar-studio: a Playground gain while playing' }).catch(() => null);
   const sb = set || await statusBar(page);
   check(key, `status-bar-studio: a Playground gain set while playing reads ${wantGain}`,
     sb.gain === wantGain && near(sb.engine, PLAYGROUND, 1e-9) && sb.playing, JSON.stringify(sb));
   await page.evaluate(() => window.OSCILLA.app.studioStop());
-  const off = await until(() => statusBar(page).then((v) => (!v.playing && v.label !== 'PLAYING'
+  // not PLAYING: the label shown while it played (bar.label, read above) is gone
+  const off = await until(() => statusBar(page).then((v) => (!v.playing && !!bar.label
+    && v.label !== bar.label && v.label === v.labelBuilt
     && !v.dot && v.gain === wantGain ? v : null)), { ms: 10000,
     what: 'status-bar-studio: the state after STOP' }).catch(() => null);
   const ob = off || await statusBar(page);
@@ -461,7 +475,7 @@ async function resetOverStudio(key, page) {
   await until(() => statusBar(page).then((v) => v.gain === master),
     { ms: 5000, what: 'reset-over-studio: the status bar shows the Studio Master' });
   await page.evaluate(() => document.querySelector('[data-osc="settings.reset"]').click());
-  const want = `Gain ${dbText(playground)}`;
+  const want = `Zesílení ${dbText(playground)}`;
   const bar = await until(() => statusBar(page).then((v) => (v.gain === want ? v : null)),
     { ms: 5000, what: 'reset-over-studio: the readout after Reset instrument' })
     .catch(() => null);
@@ -469,6 +483,62 @@ async function resetOverStudio(key, page) {
   check(key, `reset-over-studio: after Reset the readout is the level in effect (${want})`,
     !!bar && near(b.engine, playground, 1e-9) && near(b.app, playground, 1e-9),
     JSON.stringify(b));
+}
+
+/**
+ * Escape typed in an Inspector field while the Studio plays (§272 C2): the Master Output's level
+ * field (a node selected) and the session's tempo field (nothing selected) each show the model's
+ * value again, keep the focus and leave the transport playing on the audio clock; Escape on the
+ * graph then still stops it (page.escape, C050).
+ */
+async function inspectorEscapeKeepsTransport(key, page) {
+  const STUDIO = 0.02;
+  await loadStudio(page, 'subtractive-synth', STUDIO);
+  await playStudio(page, STUDIO, 'inspector-escape: PLAY at the Master level');
+  const fields = [
+    { name: 'the Master level field', sel: '#osc-si-master-1-level',
+      select: () => page.click('.osc-sg-node[data-node-id="master-1"] .osc-sg-title') },
+    { name: 'the session tempo field', sel: '#osc-si-studio-tempo',
+      select: () => page.evaluate(() => window.OSCILLA.studio.store.dispatch({
+        type: 'SELECTION_CHANGE', selection: { nodes: [] } })) },
+  ];
+  for (const fld of fields) {
+    await fld.select();
+    const shown = await until(() => page.evaluate((sel) => {
+      const el = document.querySelector(sel);
+      return el && el.getClientRects().length > 0 ? el.value : null;
+    }, fld.sel), { ms: 10000, what: `inspector-escape: ${fld.name} is shown` });
+    await page.fill(fld.sel, '123');
+    const typed = await page.evaluate((sel) => document.querySelector(sel).value, fld.sel);
+    const before = await engineLevel(page);
+    await page.keyboard.press('Escape');
+    const after = await until(() => page.evaluate(([sel, t]) => {
+      const el = document.querySelector(sel);
+      const e = window.OSCILLA.engine;
+      return e.ctx.currentTime > t + 0.15 ? { value: el && el.value,
+        focused: !!el && document.activeElement === el,
+        playing: window.OSCILLA.studio.transport.playing } : null;
+    }, [fld.sel, before.time]), { ms: 10000,
+      what: `inspector-escape: 150 ms of audio clock after Escape in ${fld.name}` });
+    check(key, `inspector-escape: Escape in ${fld.name} restores the model value`,
+      typed === '123' && after.value === shown, `shown ${shown}, typed ${typed}, after `
+        + `${after.value}`);
+    check(key, `inspector-escape: the focus stays in ${fld.name}`, after.focused,
+      JSON.stringify(after));
+    check(key, `inspector-escape: the transport keeps playing after Escape in ${fld.name}`,
+      after.playing, JSON.stringify(after));
+  }
+  const level = await page.evaluate(() => window.OSCILLA.studio.store.getModel().graph.nodes
+    .find((n) => n.id === 'master-1').params.level);
+  check(key, 'inspector-escape: the Master level in the model is unchanged', near(level, STUDIO,
+    1e-12), `${level}`);
+  // Escape outside a field keeps its meaning: on the graph it stops the transport.
+  await page.focus('[data-osc="studio.graph.viewport"]');
+  await page.keyboard.press('Escape');
+  const stopped = await until(() => page.evaluate(() => !window.OSCILLA.studio.transport.playing),
+    { ms: 10000, what: 'inspector-escape: Escape on the graph stops the transport' })
+    .catch(() => false);
+  check(key, 'inspector-escape: Escape on the graph still stops the transport', stopped);
 }
 
 async function runApp(browserName) {
@@ -488,7 +558,7 @@ async function runApp(browserName) {
     await page.evaluate(() => { const a = window.OSCILLA.app; a.alerts = [];
       if (!a.safetyCollapsed) a.collapseSafety(); });
     for (const fn of [studioLevelSurvivesGesture, statusBarStudio, playgroundOverStudio,
-      sequencerOverStudio, resetOverStudio]) {
+      sequencerOverStudio, resetOverStudio, inspectorEscapeKeepsTransport]) {
       try {
         await fn(key, page);
       } catch (err) {

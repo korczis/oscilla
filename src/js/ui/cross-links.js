@@ -12,8 +12,11 @@
 
 import { WORKSPACE_LABELS } from './shortcuts.js';
 import { CONTENT_LINKS, livePanelLinks } from './counterparts.js';
-import { WORKSPACE_IDS, relatedOf, relatedRef, workspaceOf } from './shell.js';
+import {
+  WORKSPACE_IDS, relatedOf, relatedRef, workspaceAccusative, workspaceLang, workspaceOf,
+} from './shell.js';
 import { getTemplate } from '../studio/templates/index.js';
+import { LEARN_CARDS_SHOWN, learnTitleShown, topicExampleShown } from '../data/learn-display.js';
 
 /** The template id a related entry's address names (`studio&st=<id>`), or null. */
 export function templateOfRef(ref) {
@@ -32,16 +35,22 @@ export const STUDIO_TEMPLATE_LINKS = Object.freeze(livePanelLinks()
   .filter((l) => templateOfRef(l.to) && getTemplate(templateOfRef(l.to)))
   .map((l) => Object.freeze({ id: l.osc.split('.')[0], from: l.from[0],
     template: templateOfRef(l.to), title: getTemplate(templateOfRef(l.to)).title,
-    osc: l.osc })));
+    osc: l.osc, ...(l.text ? { text: l.text } : {}) })));
 
 /**
- * The text of a related entry's link in the page header: "Filter Automation in Studio" for a
- * Studio template, else the target workspace's label.
+ * The text of a related entry's link in the page header: "Šablona Filter Automation ve Studiu"
+ * for a Studio template, else the target workspace's label. A noun, not the verb of the action
+ * links (studioTemplateText): the header lists related things, it does not command (U118).
  */
 export function relatedText(r) {
   const t = templateOfRef(`${r.id}${r.hash || ''}`);
   const tpl = t ? getTemplate(t) : null;
-  return tpl ? `${tpl.title} in Studio` : (WORKSPACE_LABELS[r.id] || r.id);
+  return tpl ? `Šablona ${tpl.title} ve Studiu` : (WORKSPACE_LABELS[r.id] || r.id);
+}
+
+/** The language of a related entry's text: a kept name standing alone is 'en' (U106). */
+export function relatedLang(r) {
+  return templateOfRef(`${r.id}${r.hash || ''}`) ? null : workspaceLang(r.id);
 }
 
 /** The address of a Studio template link. */
@@ -49,9 +58,9 @@ export function studioTemplateHref(template) {
   return `#m=studio&st=${template}`;
 }
 
-/** The visible text (and accessible name) of a lab's Studio link. */
+/** The visible text (and accessible name) of a lab's Studio link: its own, else the default. */
 export function studioTemplateText(link) {
-  return `Open ${link.title} in Studio`;
+  return link.text || `Otevřít šablonu ${link.title} ve Studiu`;
 }
 
 /**
@@ -115,13 +124,12 @@ export function learnToolOf(topicId) {
   const workspace = Object.hasOwn(LEARN_TOOLS, topicId) ? LEARN_TOOLS[topicId] : null;
   if (!workspace) return null;
   // data-osc-link: learn.tool
-  return { workspace, href: `#m=${workspace}`, text: `Open ${WORKSPACE_LABELS[workspace]}` };
+  return { workspace, href: `#m=${workspace}`, text: `Otevřít ${workspaceAccusative(workspace)}` };
 }
 
-/** "the Playground", "the Sequencer", "Filter Lab": a workspace as a sentence names it. */
+/** "Playground", "Sekvencer", "Syntézu": a workspace as the object of a Czech sentence. */
 export function workspacePhrase(workspace) {
-  const label = WORKSPACE_LABELS[workspace] || WORKSPACE_LABELS.playground;
-  return workspace === 'playground' || workspace === 'sequencer' ? `the ${label}` : label;
+  return workspaceAccusative(workspace);
 }
 
 /**
@@ -138,19 +146,27 @@ export function studioBackTarget(from) {
  */
 export function filterLabToggle(workspace) {
   return workspace === 'filter'
-    ? { to: 'playground', label: 'Back to the Playground', icon: '#i-left' }
-    : { to: 'filter', label: 'Open the Filter Lab page', icon: '#i-expand' };
+    ? { to: 'playground', label: 'Zpět na Playground', icon: '#i-left' }
+    : { to: 'filter', label: 'Otevřít stránku Filtry', icon: '#i-expand' };
 }
 
-/** The action a Learn demo's notice carries: back to the lesson it came from. */
+/** The action a Learn demo's notice carries: back to the lesson it came from, named in Czech. */
 export function learnReturnAction(topic) {
   // data-osc-link: alert.action
-  return { href: '#m=learn', text: `Back to the lesson: ${topic.title}` };
+  return { href: '#m=learn', text: `Zpět na lekci: ${learnTitleShown(topic.id) || topic.title}` };
 }
 
 /** The Alpine members the markup binds to (composed by main.js). */
 export function createCrossLinksUi() {
   return {
+    // U116: the Výuka page's cards in Czech (data/learn-display.js), same ids and demos.
+    LEARN_CARDS: LEARN_CARDS_SHOWN,
+    /**
+     * The current lesson's live example as the page shows it, in Czech. main.js composes this
+     * part after the instrument, so it is the component's topicExample; the instrument's
+     * English line stays the V1 data the freeze golden pins (tests/freeze, ui.mapping).
+     */
+    get topicExample() { return topicExampleShown(this); },
     learnToolOf(topicId) { return learnToolOf(topicId); },
     filterLabToggle() { return filterLabToggle(this.workspace); },
   };

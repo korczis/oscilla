@@ -23,7 +23,6 @@
     grid-auto-rows: max-content;
     align-content: start;
     gap: 10px;
-    padding: 10px;
   }
 
   .osc-top,
@@ -147,8 +146,7 @@
   .osc-sb-actions-wrap { grid-column: 5; }
 
   .osc-sb-sub,
-  .osc-sb-div,
-  .osc-sb-extra {
+  .osc-sb-div {
     display: none;
   }
 
@@ -185,7 +183,6 @@
   .osc-main {
     grid-template-columns: minmax(0, 1fr);
     gap: 8px;
-    padding: 8px 8px 12px;
   }
 
   /* One column: the full-width panels (grid-column 1 / -1 above) span exactly it. The phone
@@ -346,11 +343,12 @@
   }
 }
 
-@media (max-width: 359.98px) {
+@media (max-width: 374.98px) {
   /* The status bar keeps frequency and state; the waveform is in the source panel. On CI fonts
-     it did not fit next to RELEASING at 320 px. */
+     it did not fit next to RELEASING at 320 px, nor the Czech "Sinus" next to PŘIPRAVENO at
+     360 px (2.6 px over, #540). */
   [data-osc="status.waveform"],
-  [data-osc="status.readout"] > .osc-sb-dot:not(.osc-sb-extra) {
+  [data-osc="status.readout"] > :has(> [data-osc="status.waveform"]) {
     display: none;
   }
 }

@@ -7,7 +7,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  GRAPH, browseView, captureSources, catalogEntries, entryAction, registerPatchSource,
+  GRAPH, browseView, captureSources, catalogEntries, entryAction, registerPanelInsert,
+  registerPatchSource,
 } from '../../src/js/studio/patch-catalog.js';
 import { createPatch, importPatch } from '../../src/js/studio/patches.js';
 import { nodePresetPatch } from '../../src/js/studio/node-presets.js';
@@ -56,9 +57,9 @@ test('filters by instrument and by tag are exact, and the counts are the lists\'
     assert.ok(items.every((x) => x.tags.includes(t.id)), t.id);
   }
   const both = browseView(all, st.getModel(), { instrument: 'fm-voice', tag: 'engine' }).items;
-  assert.deepEqual(both.map((x) => x.name), ['FM bell', 'FM keys']);
-  assert.deepEqual(browseView(all, st.getModel(), { query: 'BELL' }).items.map((x) => x.name)
-    .sort(), ['FM bell', 'Ring bell']);
+  assert.deepEqual(both.map((x) => x.name), ['FM zvon', 'FM piano']);
+  assert.deepEqual(browseView(all, st.getModel(), { query: 'ZVON' }).items.map((x) => x.name)
+    .sort(), ['FM zvon', 'Kruhový zvon']);
   assert.equal(browseView(all, st.getModel(), { instrument: 'nope' }).items.length, 0);
 });
 
@@ -97,7 +98,8 @@ test('an inserted patch that plays notes is what the keys then play, in the same
   const added = done.created.nodes[0];
   const node = st.getModel().graph.nodes.find((n) => n.id === added);
   assert.equal(node.type, 'fm-voice');
-  assert.equal(node.metadata.name, 'FM keys');
+  assert.equal(node.metadata.name, e.name);
+  assert.equal(e.name, 'FM piano');
   assert.equal(st.getModel().metadata.noteTarget, added);
   st.undo();
   assert.equal(st.getModel().metadata.noteTarget, undefined);
@@ -116,7 +118,15 @@ test('negative: a patch for an instrument the model lacks says so; Insert still 
   assert.match(entryAction(empty, fm, 'apply').reason, /has no FM engine: Insert adds one/);
   const st = store(empty);
   assert.equal(st.dispatch(entryAction(empty, fm, 'insert').action).ok, true);
-  assert.equal(entryAction(empty, panel, 'insert').reason, 'Bass cannot be loaded that way.');
+  // K225: a panel preset inserts the panel itself through the inserter synth/library.js
+  // registers; the registration is module-global, so both states are set here, not inherited
+  // from another test. The insert itself is tests/unit/synth-panel-library-insert.test.mjs.
+  registerPanelInsert(null);
+  assert.equal(entryAction(empty, panel, 'insert').reason, 'Panel Synthu sem nelze vložit.');
+  registerSynthSources();
+  const ins = entryAction(empty, panel, 'insert');
+  assert.equal(ins.action && ins.action.type, 'BATCH', 'registered, Insert builds the panel');
+  registerPanelInsert(null);
   // Several of the type and nothing selected: choose one; selected: it applies to that one.
   const p = panelStore().getModel();
   const dark = all.find((e) => e.id === 'node-filter-dark');
@@ -159,8 +169,8 @@ test('negative: Apply refuses a selected node of another type, naming it and the
     const fm = PANEL.resolve(m).get('fm');
     const r = entryAction(m, keys, 'apply', { target: lpf.id });
     assert.equal(r.action, undefined);
-    assert.match(r.reason, new RegExp(`Vybraný uzel ${lpf.metadata.name} je typu .*; patch FM keys `
-      + `je určen pro modul ${fm.metadata.name} panelu Synth`));
+    assert.match(r.reason, new RegExp(`Vybraný uzel ${lpf.metadata.name} je typu .*; `
+      + `patch ${keys.name} je určen pro modul ${fm.metadata.name} panelu Synth`));
     const v = browseView([keys], m, { target: lpf.id }).items[0];
     assert.deepEqual([v.applicable, v.reason], [false, r.reason]);
     assert.equal(st.getModel(), m, 'the model is unchanged');

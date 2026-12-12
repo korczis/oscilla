@@ -32,7 +32,10 @@
 //                                  record, diagnostics, ... (§177); diagnostics include one
 //                                  `frequency-limited` per value held below what it asks
 //                                  (its range or 0.95 × Nyquist; compiler.js
-//                                  frequencyLimits, T023), while the graph runs
+//                                  frequencyLimits, T023) and one `q-limited` per log cable
+//                                  held at a Q knob's top (runtime-trace.js qLimits, K235),
+//                                  while the graph runs; `limits` holds those limit
+//                                  diagnostics alone, every kind (limitDiagnostics)
 //   runtime.applied() -> { revision, studioHash, planHash, at } | null   the applied record:
 //                                  what the running graph holds, set only when a transaction
 //                                  commits (start, apply while running), null while stopped;
@@ -82,6 +85,8 @@
 //                                  the audio thread render that attack: review of #332, V4);
 //                                  [] or no `gated` builds every envelope open, as before
 //   runtime.ownedParams()          the current claims, [{ node, param }]
+//   runtime.baseCents(id, key)     the log cables' constant cents into a parameter (a mapped
+//                                  lane on a low- or high-pass Q adds them in dB, K232)
 //   runtime.baseOffset(id, key)    the constant part the modulation edges add to a parameter's
 //                                  base (linear edges: unipolar polarity, offset), in its unit,
 //                                  never the amount a base was lowered to fit (V272 R-1),
@@ -170,6 +175,7 @@
 // reassigned.
 
 import { NODE_REGISTRY } from './registry.js';
+import { laneMap } from './clip-targets.js';
 import { NODE_ADAPTERS } from './adapters/nodes.js';
 import { createEngineHooks } from './adapters/engine-hooks.js';
 import {
@@ -510,12 +516,21 @@ export function createStudioRuntime({
     const keys = h && owned.get(h.id);
     if (!keys || !keys.size) return NONE_OWNED;
     const out = new Set();
-    for (const key of keys) {
-      let target = null;
-      try { target = h.modTarget(key, 'linear'); } catch (e) { target = null; }
-      if (target && target.param) out.add(key);
-    }
+    for (const key of keys) if (laneParam(h, key)) out.add(key);
     return out.size ? out : NONE_OWNED;
+  }
+
+  /**
+   * The AudioParam a lane on `key` of handle `h` drives: the linear one, or for a parameter
+   * whose lane is mapped (clip-targets.js laneMap: a low- or high-pass Q, K232) its log target,
+   * the dB Q the lane plays on. null: nothing an owner could drive.
+   */
+  function laneParam(h, key) {
+    const lin = modParam(h, key, 'linear');
+    if (lin) return lin;
+    const pn = plan && plan.nodes.get(h.id);
+    const def = pn && pn.def.params.find((p) => p.key === key);
+    return def && laneMap(def, pn.params) ? modParam(h, key, 'log') : null;
   }
 
   /**
@@ -528,10 +543,7 @@ export function createStudioRuntime({
     if (!rel) return own;
     const out = new Set(own);
     for (const [key, until] of Object.entries(rel)) {
-      if (!(now < until)) continue;
-      let target = null;
-      try { target = h.modTarget(key, 'linear'); } catch (e) { target = null; }
-      if (target && target.param) out.add(key);
+      if (now < until && laneParam(h, key)) out.add(key);
     }
     return out.size ? out : NONE_OWNED;
   }
@@ -597,6 +609,12 @@ export function createStudioRuntime({
     const out = [];
     for (const [node, keys] of owned) for (const param of keys) out.push({ node, param });
     return out;
+  }
+
+  /** The log cables' constant cents into `key` of node `id` (a mapped lane adds them, K232). */
+  function baseCents(id, key) {
+    const cb = bases.get(id);
+    return cb && cb.base[key] ? cb.base[key].cents || 0 : 0;
   }
 
   function baseOffset(id, key) {
@@ -686,6 +704,14 @@ export function createStudioRuntime({
         h.applyBase(withInitials(cb.base, initials.get(id)), true, NONE_OWNED, w);
         written.set(id, w);
       }
+      // The crossfade starts no earlier than the soonest time read after the prepare: building
+      // the new nodes can take longer than the crossfade itself (a slow CPU, a phone, a starved
+      // CI runner: 30 ms of audio time on CI run 42713534778), and a crossfade anchored before
+      // it faded the old routes out before the transport could continue a sounding voice on the
+      // new ones, which it does from the soonest time it reads after this apply (H001's
+      // continuation): a silent seam. The new nodes' sources started at the earlier `env.at`
+      // are silent behind their routes until `t` (C1-H001-2).
+      t = Math.max(t, hooks.soon());
     } catch (err) {
       for (const eh of created.edges.values()) {
         try { eh.dispose(); } catch (e) { /* ignore */ }
@@ -1057,8 +1083,8 @@ export function createStudioRuntime({
     }
     // Validation's warnings, the last transaction's, failures still in effect and the values
     // the running graph holds below what they ask (T023), once each.
-    const warned = [...new Set([...plan.warnings, ...lastWarnings, ...unresolved(),
-      ...limitDiagnostics(bases, plan, owned)])];
+    const limits = limitDiagnostics(bases, plan, owned);
+    const warned = [...new Set([...plan.warnings, ...lastWarnings, ...unresolved(), ...limits])];
     const limitedEdges = [];
     const limitedParams = []; // static bases lowered below 0.95 × Nyquist (V272 A7)
     const exceeds = [];
@@ -1070,6 +1096,8 @@ export function createStudioRuntime({
     return {
       state,
       compiledRevision,
+      notes: [...handles].filter(([, h]) => h && h.noteState) // K060: Keys
+        .map(([id, h]) => ({ id, ...h.noteState() })),
       modelNodeCount: plan.nodes.size,
       modelEdgeCount: plan.edges.size,
       runtimeNodeCount: totals.nodes.size,
@@ -1086,6 +1114,7 @@ export function createStudioRuntime({
       exceeds,
       warnings: warned.map((w) => w.message),
       diagnostics: warned,
+      limits, // the limit diagnostics among them, whatever their kind (K235)
       lastOps,
       lastError,
       applied: applied(),
@@ -1105,6 +1134,7 @@ export function createStudioRuntime({
     setOwnedParams,
     ownedParams,
     baseOffset,
+    baseCents,
     applied,
     unresolved,
     on(fn) {

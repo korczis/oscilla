@@ -15,8 +15,8 @@
 //   limit (a held note is exempt, ADR 0062), and every way the notes stop leave zero engine
 //   nodes and zero live sources.
 // - support.js listens to each connected input and says when one goes away.
-// - A note is refused, said once per owner, while a measurement, a level reference capture,
-//   the Studio or the sequencer owns the output.
+// - A note is refused, said once per owner, while a measurement, a level reference capture or
+//   the Studio owns the output; a running sequence refuses none (U139).
 //
 //   node --test 'tests/unit/midi/*.test.mjs'
 import test from 'node:test';
@@ -29,6 +29,7 @@ import { midiToFrequency } from '../../../src/js/core/music.js';
 import { createMidiNotes, parseMidiMessage, velocityLevel } from '../../../src/js/midi/notes.js';
 import { createMidiSupport } from '../../../src/js/midi/support.js';
 import { createFakeAudioEnv } from '../sequencer-fake-audio.mjs';
+import { createOutputBus } from '../../../src/js/core/output-bus.js';
 
 const SETTINGS = { a4: 440, waveform: 'sine', attackS: 0.01, releaseS: 0.05, limitS: 2,
   continuous: true };
@@ -93,7 +94,7 @@ function assertClickFree(param, what) {
 }
 
 // ---------------------------------------------------------------------------- the messages
-test('MIDI messages: Note On, Note Off, velocity 0, the two controllers, the rest ignored', () => {
+test('MIDI messages: Note On, Note Off, velocity 0, the controllers, the rest ignored', () => {
   assert.deepEqual(parseMidiMessage(Uint8Array.from([0x93, 60, 100])),
     { kind: 'note-on', channel: 3, note: 60, velocity: 100 });
   assert.deepEqual(parseMidiMessage([0x80, 60, 64]),
@@ -101,7 +102,12 @@ test('MIDI messages: Note On, Note Off, velocity 0, the two controllers, the res
   assert.equal(parseMidiMessage([0x90, 60, 0]).kind, 'note-off', 'velocity 0 is a Note Off');
   assert.deepEqual(parseMidiMessage([0xb1, 120, 0]), { kind: 'all-sound-off', channel: 1 });
   assert.deepEqual(parseMidiMessage([0xb0, 123, 0]), { kind: 'all-notes-off', channel: 0 });
-  for (const m of [[0xb0, 64, 127], [0xc0, 5], [60, 100, 0], [0x90, 60], [0x90, 200, 1],
+  // V506: CC 64 is the sustain pedal, every other controller a control-change event.
+  assert.deepEqual(parseMidiMessage([0xb2, 64, 127]), { kind: 'sustain', channel: 2, down: true });
+  assert.deepEqual(parseMidiMessage([0xb0, 64, 63]), { kind: 'sustain', channel: 0, down: false });
+  assert.deepEqual(parseMidiMessage([0xb0, 74, 90]),
+    { kind: 'control-change', channel: 0, controller: 74, value: 90 });
+  for (const m of [[0xc0, 5], [60, 100, 0], [0x90, 60], [0x90, 200, 1], [0xb0, 74, 128],
     [0xe0, 0, 64], [], null]) {
     assert.equal(parseMidiMessage(m).kind, 'ignored', JSON.stringify(m));
   }
@@ -476,11 +482,13 @@ test('the component part: Playground settings per note, a refusal said, every st
   let measuring = false;
   let sequencing = false;
   let studio = false;
+  let micReference = false;
   const cmp = Object.assign(createMidiUi({ win, engine: r.engine,
     sequencerPlaying: () => sequencing }), {
     a4: 440, waveform: 'triangle', attack: 20, release: 120, safetyLimit: 2,
     continuousAllowed: false, notify: (...a) => notices.push(a),
     measureOwnsOutput: () => measuring, studioOwnsOutput: () => studio,
+    measureReferenceOwnsOutput: () => micReference,
     meas: { levelForm: { capturing: false } },
   });
   await cmp.midiInit();
@@ -501,9 +509,12 @@ test('the component part: Playground settings per note, a refusal said, every st
     r.fake.advance(1);
     assert.ok(allGone(r));
   };
-  held(() => { doc.hidden = true; fire('doc:visibilitychange'); doc.hidden = false; });
-  held(() => fire('win:pagehide'));
-  held(() => fire('win:keydown', { key: 'Escape' }));
+  // A page hide and Escape are the playback bus's stopAll (C050), which releases the notes
+  // through midiAllOff; blur stays the MIDI part's own (ADR 0062).
+  const bus = createOutputBus({ app: () => cmp, sequencer: () => null });
+  held(() => bus.stopAll('hidden'));
+  held(() => bus.stopAll('pagehide'));
+  held(() => bus.stopAll('escape'));
   held(() => fire('win:blur')); // ADR 0062: a Note Off may never come while away
   held(() => assert.equal(cmp.midiAllOff(), 1, 'stopPlayback (main.js) silences MIDI'));
   measuring = true;
@@ -523,15 +534,34 @@ test('the component part: Playground settings per note, a refusal said, every st
     assert.deepEqual(notices, [['info', 'MIDI', MIDI_REFUSED[by]]], `${by}: said once`);
     unset();
   };
-  refusedBy(() => { cmp.meas.levelForm.capturing = true; },
-    () => { cmp.meas.levelForm.capturing = false; }, 'reference');
+  // A microphone level-reference capture (session.js measureReferenceOwnsOutput) refuses them.
+  refusedBy(() => { micReference = true; cmp.meas.levelForm.capturing = true; },
+    () => { micReference = false; cmp.meas.levelForm.capturing = false; }, 'reference');
   refusedBy(() => { studio = true; }, () => { studio = false; }, 'studio');
-  // The documented divergence (output-owner.js claimOutput): a loopback TEST CONTEXT capture
-  // refuses the MIDI and keyboard notes too, while the output table's reference row does not.
-  // After the studio run, so the refusal is a new run and is said again.
-  refusedBy(() => { cmp.meas.loopback = true; cmp.meas.levelForm.capturing = true; },
-    () => { cmp.meas.levelForm.capturing = false; cmp.meas.loopback = false; }, 'reference');
-  refusedBy(() => { sequencing = true; }, () => { sequencing = false; }, 'sequencer');
+  // C036: the notes read the same reference row as every other claim, so a loopback TEST
+  // CONTEXT capture, which records the output itself, lets a note play (the divergence the
+  // table used to document is gone).
+  notices.length = 0;
+  cmp.meas.loopback = true;
+  cmp.meas.levelForm.capturing = true;
+  port.send([0x90, 60, 100]);
+  assert.equal(r.engine.noteCount, 1, 'a loopback reference capture refuses no note');
+  assert.deepEqual(notices, []);
+  cmp.midiAllOff();
+  r.fake.advance(1);
+  assert.ok(allGone(r));
+  cmp.meas.levelForm.capturing = false;
+  cmp.meas.loopback = false;
+  // U139: a running sequence refuses no note; the keys play over it.
+  notices.length = 0;
+  sequencing = true;
+  port.send([0x90, 60, 100]);
+  assert.equal(r.engine.noteCount, 1, 'a note sounds over a running sequence');
+  assert.deepEqual(notices, []);
+  cmp.midiAllOff();
+  r.fake.advance(1);
+  assert.ok(allGone(r));
+  sequencing = false;
   notices.length = 0;
   port.send([0x90, 60, 100]);
   assert.equal(r.engine.noteCount, 1, 'with nobody owning the output a note sounds again');
@@ -648,4 +678,58 @@ test('all-off and silence release a note held on the sink a switch left behind',
     notes.handle([0x80, 60, 0], 1); // its note-off afterwards never reaches the Studio again
     assert.deepEqual(log.filter((l) => l.startsWith('studio')), []);
   }
+});
+
+test('K247: the one instrument is refused by a measurement or a reference, never by the Studio '
+  + 'it is (U139: nor by a running sequence, which ownedBy no longer names)', () => {
+  const played = [];
+  const said = [];
+  let owner = null;
+  const sink = { noteOn: (note) => { played.push(note); return { ok: true }; },
+    noteOff: () => true };
+  const notes = createMidiNotes({ engine: null, route: () => sink, ownedBy: () => owner,
+    refused: (by) => said.push(by) });
+  owner = 'studio'; // the keys' own armed run, or PLAY: the instrument plays on
+  assert.equal(notes.noteOn(60, 100, 1).ok, true);
+  for (const by of ['measurement', 'reference']) {
+    owner = by;
+    assert.deepEqual(notes.noteOn(62, 100, 1), { ok: false, reason: by });
+    assert.deepEqual(notes.noteOn(64, 100, 1), { ok: false, reason: by });
+  }
+  assert.deepEqual(said, ['measurement', 'reference'], 'said once per run');
+  owner = null;
+  assert.equal(notes.noteOn(65, 100, 1).ok, true, 'once the owner is gone it sounds again');
+  assert.deepEqual(played, [60, 65]);
+});
+
+test('K247: the note that arms the instrument is held after the instrument took it, so the '
+  + 'arming silence cannot drop it and the pedal holds it', () => {
+  const log = [];
+  let armed = false;
+  let notes;
+  const sink = {
+    noteOn: (n) => {
+      // The bus yields the notes as it arms; while a note is being taken, midi/ui.js midiAllOff
+      // lets only the engine's voices go (silenceEngine), and the held map must not lose it.
+      if (!armed) { armed = true; notes.silenceEngine(); }
+      log.push(`on ${n}`);
+      return { ok: true };
+    },
+    noteOff: (n) => { log.push(`off ${n}`); return true; },
+    allOff: () => 0,
+  };
+  const engine = { noteOn: () => ({ ok: true }), noteOff: () => true, notesOff: () => 0 };
+  notes = createMidiNotes({ engine, route: () => sink });
+  notes.handle([0xb0, 64, 127], 1);
+  notes.handle([0x90, 60, 100], 1);
+  notes.handle([0x80, 60, 0], 1);
+  assert.deepEqual(log, ['on 60'], 'the pedal holds the arming note past its Note Off');
+  notes.handle([0xb0, 64, 0], 1);
+  assert.deepEqual(log, ['on 60', 'off 60'], 'the pedal up releases it');
+  const refusing = { noteOn: () => ({ ok: false, reason: 'range' }), noteOff: () => {
+    log.push('stray off'); return true; }, allOff: () => 0 };
+  const n2 = createMidiNotes({ engine, route: () => refusing });
+  n2.handle([0x90, 127, 100], 2);
+  n2.handle([0xb0, 123, 0], 2); // All Notes Off: a refused note was never held
+  assert.ok(!log.includes('stray off'), 'a refused note is not held, so nothing releases it');
 });
