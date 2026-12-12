@@ -3,7 +3,7 @@
 # (knowledge, report) move from the hosted ubuntu-24.04 image to the self-hosted runners
 # [self-hosted, linux, oscilla] (lundra-oscilla-1..5, Unix user ghoscilla, no sudo) on lundra;
 # unit, the six browser legs and the visual gate stay hosted (Q119, cited by the PR).
-# Judged at b23db380 (06b590ba, b23db380 on base origin/main 5858f42c, which is the merge base),
+# First judged at b23db380 (06b590ba, b23db380 on base origin/main 5858f42c, which is the merge base),
 # 2026-12-12, in the reviewer's own worktree ~/dev/oscilla-wt/review/671-verdict.
 #
 # Reviewer: an independent reviewer subagent of claude-code session d5c540cb (orchestrate). It
@@ -47,7 +47,7 @@
 #   (hosted about 30 s), majordomus doctor 3 min 56 s (hosted 1 min 47 s to 2 min 07 s in
 #   three recent runs), knowledge green in 5 min 22 s of its 15.
 #
-# Findings:
+# Findings (first round, at b23db380):
 # - R1 (P1, open): a pull request from a fork runs its own code on persistent self-hosted
 #   runners that also report the required `gate`. The repository is public and its
 #   fork-pull-request approval policy is `first_time_contributors`
@@ -89,19 +89,57 @@
 #   13 GB. setup-node also keeps Node at the first 22.x it cached (22.24.0) while the hosted
 #   image moves; the routed jobs do not depend on the patch level.
 #
-# Verdict: changes-requested until R1 is closed. The change is otherwise what it says: bounded,
-# gate needs every job, main-checks mirrors ci.yml, no routed job needs sudo or a tool lundra
-# lacks, and every test claim it touches still holds.
+#
+# First round (verdict at 8ea3b5bd, content 10eab336...): changes-requested on R1 (P1), with
+# R2-R4 at P2 and R5-R6 at P3.
+#
+# Second round, judged at a6f9d18c (b23db380, the first verdict 8ea3b5bd, and a6f9d18c, which
+# raises `changes` to timeout-minutes 8 with its reason), 2026-12-12, same worktree, same
+# reviewer, who wrote none of a6f9d18c either. The digest at a6f9d18c, origin/main's script:
+# 7f57b4e9... over the same 3 guarded paths (only ci.yml moved). Unit suites ci-*,
+# main-checks, flake-ledger, release-ci-receipt, knowledge-integrity: 168/168, exit 0. CI run
+# 48998606109 at a6f9d18c: `changes` on lundra in 11 s, warm.
+#
+# - R1 closed. `gh api repos/korczis/oscilla/actions/permissions/fork-pr-contributor-approval`
+#   now answers {"approval_policy":"all_external_contributors"}: no workflow of a pull request
+#   from a fork by anyone outside the repository's collaborators runs until a maintainer
+#   approves that run, so no fork code reaches lundra unseen. What remains is the code a
+#   maintainer approves, run on persistent runners that share one user and report `gate`: the
+#   approval is a human reading the diff (a lockfile's install script included). That residue
+#   is R7 (P2), not P1: it needs both an outside contributor and an approval of a hostile diff.
+# - R2 closed. 8 minutes against the cold worst measured on lundra: set-up about 20 s, the
+#   cold setup-node 3 min 59 s, the slowest full-history checkout 2 min 08 s, the classifier
+#   under 1 s, about 6 min 30 s, with 1.5 min left; warm it takes 11 s to 1 min 17 s.
+# - R4 stays open (P2, non-blocking). Q119 is recorded with the question, options and answer
+#   verbatim, session and time, at f1c6df30 on PR #670 (chore/owner-decision-q118-ci-throughput,
+#   open); it is not on main yet. Closed when #670 lands. Read against this PR, Q119's question
+#   promised "same-repo PRs only; fork PRs stay on hosted runners" and the answer chose "all
+#   OSCILLA jobs": the PR moves the short jobs only (its body gives the measurement) and fork
+#   pull requests are kept off lundra by approval, not by routing them to hosted runners (R7).
+# - R3, R5, R6 unchanged (the coordinator files them as follow-ups).
+#
+# Findings (second round):
+# - R7 (P2, open, new): what Q119's question promised ("fork PRs stay on hosted runners") the
+#   PR replaces with the approval policy, which is a repository setting no check holds: a later
+#   change of it in the settings is seen by nobody. Follow-ups: ephemeral or per-runner-user
+#   runners on lundra (one job cannot then reach another runner's credentials or binaries), and
+#   a check of the approval policy (the dispatcher or the doctor reading the GET above); and
+#   Q119 or this PR's body says how forks are handled.
+#
+# Verdict: merge. No P0 or P1 is open; the change is bounded, gate needs every job, main-checks
+# mirrors ci.yml, no routed job needs sudo or a tool lundra lacks, and every test claim it
+# touches holds.
 
 schema: review-verdict/v1
 pr: 671
-verdict: changes-requested
-reviewer: independent reviewer subagent of claude-code session d5c540cb (orchestrate), built none of b23db38088ab941a49cf46ca0e93a0ce1a9bbc92
-content: 10eab3367f7cee364aae05ab06d153e9e340f9690e3bd350e7a96dd22cc6a181
+verdict: merge
+reviewer: independent reviewer subagent of claude-code session d5c540cb (orchestrate), built none of a6f9d18c9 (nor b23db38088ab941a49cf46ca0e93a0ce1a9bbc92)
+content: 7f57b4e942ddbcc7e702e76baf1cfba49ad52ffc483806bbbcb8eac479fd11f3
 findings:
-  - { id: R1, severity: P1, status: open, title: "public repo, fork approval only for first-time contributors: a fork PR runs its code (npm ci, queued-pr.sh, facts test) on persistent shared-user runners that also report gate; set the policy to all_external_contributors" }
-  - { id: R2, severity: P2, status: open, title: "changes (4 min) timed out on a cold lundra runner (setup-node 3 min 59 s, run 48996203716); a failed changes fails gate" }
+  - { id: R1, severity: P1, status: closed, title: "fork PR code on lundra's shared persistent runners; closed: approval policy all_external_contributors, verified by GET at the second round" }
+  - { id: R2, severity: P2, status: closed, title: "changes (4 min) timed out on a cold runner; closed by a6f9d18c, timeout-minutes 8 against a cold worst of about 6.5 min" }
   - { id: R3, severity: P2, status: open, title: "ci-bounded v3 says every runs-on is a versioned runner image; the self-hosted label set is not, and the checker does not see it" }
-  - { id: R4, severity: P2, status: open, title: "Q119, the owner decision the PR cites, is not recorded in the repository" }
+  - { id: R4, severity: P2, status: open, title: "Q119 recorded verbatim on PR #670 at f1c6df30, not yet on main; closes when #670 lands" }
   - { id: R5, severity: P3, status: open, title: "timeout-minutes does not bound the wait for a runner: lundra offline parks every gate up to 24 h" }
   - { id: R6, severity: P3, status: open, title: "lundra root fs 94 % full; Node pinned at the first cached 22.x" }
+  - { id: R7, severity: P2, status: open, title: "forks kept off lundra by an unchecked approval setting, not hosted routing as Q119 asked; follow-up: ephemeral or per-user runners and a policy check" }
