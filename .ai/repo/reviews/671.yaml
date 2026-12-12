@@ -1,0 +1,107 @@
+# Review verdict for pull request #671 (ci/oscilla-on-lundra): the short jobs of ci.yml
+# (changes, knowledge, fail-first, review-verdict, gate, flake-ledger) and of main-checks.yml
+# (knowledge, report) move from the hosted ubuntu-24.04 image to the self-hosted runners
+# [self-hosted, linux, oscilla] (lundra-oscilla-1..5, Unix user ghoscilla, no sudo) on lundra;
+# unit, the six browser legs and the visual gate stay hosted (Q119, cited by the PR).
+# Judged at b23db380 (06b590ba, b23db380 on base origin/main 5858f42c, which is the merge base),
+# 2026-12-12, in the reviewer's own worktree ~/dev/oscilla-wt/review/671-verdict.
+#
+# Reviewer: an independent reviewer subagent of claude-code session d5c540cb (orchestrate). It
+# wrote none of the change: `git log origin/main..b23db380` holds 06b590ba and b23db380 only.
+#
+# The digest: origin/main's scripts/review-verdict.mjs (identical to the head's, scripts/lib
+# too) --content --list --head b23db380 --base-branch origin/main:
+# 10eab336... over 3 guarded paths: .github/workflows/ci.yml, .github/workflows/main-checks.yml,
+# tests/unit/ci-workflows.test.mjs.
+#
+# What was checked, at b23db380 (Node 22.20.0):
+# - Bounded: every routed job keeps its timeout-minutes (changes 4, knowledge 15, fail-first
+#   15, review-verdict 10, gate 5, flake-ledger 5; main-checks knowledge 15, report 5); only
+#   runs-on lines changed. timeout-minutes bounds execution, not the wait for a runner (R5).
+# - gate.needs is unchanged and still lists every other job of ci.yml; flake-ledger's needs
+#   unchanged. main-checks' knowledge job equals ci.yml's, runs-on included, and unit stays
+#   hosted in both (tests/unit/main-checks.test.mjs passes).
+# - node --test tests/unit/ci-*.test.mjs tests/unit/main-checks.test.mjs: 79/79, exit 0. Every
+#   other unit suite that reads the two workflows (about, browser-shards, docs-derived,
+#   facts-majordomus, flake-ledger, knowledge-integrity, majordomus-pin-one-source,
+#   majordomus-pin, release-ci-receipt, release-publish, review-verdict, yaml-subset): 232/232,
+#   exit 0. The ci-workflows mutation now reads gate's new label; the claim it tests holds.
+# - Tools the routed jobs call, step by step (actions/checkout and actions/setup-node aside):
+#   changes: bash, git, node. knowledge: curl, gh (the API fallback), timeout, sleep,
+#   sha256sum, mkdir, tar (gzip), the x86_64-unknown-linux-gnu majordomus archive, node, jq.
+#   fail-first: npm ci (setup-node's npm cache: tar, zstd), bash eval of queued-pr.sh, gh, jq,
+#   sleep, git, sh, git archive | tar, mktemp (base-rule.sh), node. review-verdict: gh, jq,
+#   sleep, git, tar, mktemp, node. gate and both reports: jq. flake-ledger: node (fetch), tee,
+#   upload-artifact. No routed job calls sudo, apt or .github/scripts/ci-install.sh (those
+#   stay in the hosted browser and visual jobs). On lundra, as ghoscilla (`ssh lundra 'sudo -u
+#   ghoscilla bash -lc "command -v ..."'`): jq 1.7, gh 2.106.0, curl, unzip, python3,
+#   git 2.43.0, tar, sha256sum, timeout, mktemp, xz, zstd, gzip, tee, sleep, sh, bash all in
+#   /usr/bin; x86_64, glibc 2.39 (the pinned archive's target); `sudo -n true` refused as
+#   designed; Node 22.24.0 in every runner's _work/_tool. Nothing a routed job needs is missing.
+# - CI on the PR itself (pull_request runs the PR's workflow, so this PR already ran there):
+#   run 48996203716 at 06b590ba: `changes` was killed by its own limit ("The job has exceeded
+#   the maximum execution time of 4m0s") with actions/setup-node at 3 min 59 s on a cold tool
+#   cache; checkout took 1.8-2.1 min in knowledge and review-verdict. Run 48997645329 at
+#   b23db380, warm cache: changes 1 min 17 s (setup-node 21 s, checkout 47 s), fail-first 36 s,
+#   review-verdict 14 s (red: this verdict did not exist yet), the /lab/ roadmap step 72 s
+#   (hosted about 30 s), majordomus doctor 3 min 56 s (hosted 1 min 47 s to 2 min 07 s in
+#   three recent runs), knowledge green in 5 min 22 s of its 15.
+#
+# Findings:
+# - R1 (P1, open): a pull request from a fork runs its own code on persistent self-hosted
+#   runners that also report the required `gate`. The repository is public and its
+#   fork-pull-request approval policy is `first_time_contributors`
+#   (GET repos/korczis/oscilla/actions/permissions/fork-pr-contributor-approval), so only an
+#   author with nothing merged yet waits for approval; the PR body's "ochranu nese schvalování
+#   workflow z forků" holds for first-timers only. The routed jobs execute the PR's tree:
+#   fail-first's `npm ci` (lifecycle scripts of the PR's package.json and lockfile), the PR's
+#   .github/scripts/queued-pr.sh (eval'd) and base-rule.sh in fail-first and review-verdict,
+#   and knowledge's `node --test tests/unit/facts-majordomus.test.mjs`. The five runners are not
+#   ephemeral (.runner has no ephemeral flag) and share one Unix user, which owns every
+#   runner's bin, .path and .credentials: such a job can take a runner's registration or change
+#   what later jobs run, gate and review-verdict included, and so forge the required check, and
+#   it has a shell on lundra. Exposure today is latent (0 forks; all 643 pull requests are from
+#   korczis). Closed when the approval policy is `all_external_contributors` (one owner call:
+#   gh api -X PUT repos/korczis/oscilla/actions/permissions/fork-pr-contributor-approval
+#   -f approval_policy=all_external_contributors), confirmed by the GET above, and the PR body
+#   says so; or by ephemeral, per-job-isolated runners. The content does not change, so the
+#   reviewer closes it on that confirmation without a new digest.
+# - R2 (P2, open): `changes` (4 min) does not survive a cold runner on lundra: run 48996203716
+#   timed out in setup-node, and a failed `changes` fails `gate` (it is no path-gated skip).
+#   Any new runner, a wiped _work/_tool, or a Node 22 patch fetched under load repeats it. Raise
+#   its limit to cover a cold setup-node plus a full-history checkout on lundra at its usual
+#   load (16-28 on 8 cores), or seed the tool cache as part of runner provisioning and say so.
+# - R3 (P2, open): rule project.ci-bounded v3 says every job's runs-on names a versioned runner
+#   image (`ubuntu-24.04`), and the checker's `pinned` only refuses a `-latest` label, so eight
+#   jobs now run on an image that no commit pins (lundra's apt-managed jq, gh, git and glibc
+#   move without one) and nothing reports it. A rule version that names the allowed
+#   self-hosted label set, keeps browser suites off it, and a checker that refuses any other
+#   unversioned label would make the text true again.
+# - R4 (P2, open): Q119, the owner decision the PR cites, is not recorded in the repository
+#   (no .ai/repo/project/issues/Q119.yaml on main or in the PR; `git grep Q119 origin/main`
+#   finds no text). Record it with the question, the answer verbatim, the session and time.
+# - R5 (P3, open, a note): timeout-minutes does not bound the wait for a runner. With lundra
+#   offline every PR's required gate and every merge-queue entry waits for a self-hosted
+#   runner (GitHub's queue limit, 24 h) instead of failing; the PR names a revert as the way
+#   back. A probe of the five runners' status in the dispatcher would turn that into a signal.
+# - R6 (P3, open, a note): lundra's root file system is 94 % full (30 GB free); each runner's
+#   _work is about 1.4 GB with full history and fail-first's node_modules, and ghoscilla's home
+#   13 GB. setup-node also keeps Node at the first 22.x it cached (22.24.0) while the hosted
+#   image moves; the routed jobs do not depend on the patch level.
+#
+# Verdict: changes-requested until R1 is closed. The change is otherwise what it says: bounded,
+# gate needs every job, main-checks mirrors ci.yml, no routed job needs sudo or a tool lundra
+# lacks, and every test claim it touches still holds.
+
+schema: review-verdict/v1
+pr: 671
+verdict: changes-requested
+reviewer: independent reviewer subagent of claude-code session d5c540cb (orchestrate), built none of b23db38088ab941a49cf46ca0e93a0ce1a9bbc92
+content: 10eab3367f7cee364aae05ab06d153e9e340f9690e3bd350e7a96dd22cc6a181
+findings:
+  - { id: R1, severity: P1, status: open, title: "public repo, fork approval only for first-time contributors: a fork PR runs its code (npm ci, queued-pr.sh, facts test) on persistent shared-user runners that also report gate; set the policy to all_external_contributors" }
+  - { id: R2, severity: P2, status: open, title: "changes (4 min) timed out on a cold lundra runner (setup-node 3 min 59 s, run 48996203716); a failed changes fails gate" }
+  - { id: R3, severity: P2, status: open, title: "ci-bounded v3 says every runs-on is a versioned runner image; the self-hosted label set is not, and the checker does not see it" }
+  - { id: R4, severity: P2, status: open, title: "Q119, the owner decision the PR cites, is not recorded in the repository" }
+  - { id: R5, severity: P3, status: open, title: "timeout-minutes does not bound the wait for a runner: lundra offline parks every gate up to 24 h" }
+  - { id: R6, severity: P3, status: open, title: "lundra root fs 94 % full; Node pinned at the first cached 22.x" }
