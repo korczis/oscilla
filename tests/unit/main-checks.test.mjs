@@ -236,7 +236,7 @@ test('mutation: the Majordomus pin or a job budget differs from ci.yml', () => {
   const pinned = CI.match(/\n {6}MJ_VERSION: (\S+)\n/)[1];
   const version = mutate(CI, `      MJ_VERSION: ${pinned}\n`, `      MJ_VERSION: ${pinned}.1\n`);
   onlyProblem(version, MAIN, 'mirror: knowledge.env');
-  const budget = setBound(MAIN, '    name: unit, build, artifact rules\n    runs-on: ubuntu-24.04\n'
+  const budget = setBound(MAIN, '    name: unit, build, artifact rules\n    runs-on: [self-hosted, linux, oscilla]\n'
     + '    ', (n) => n + 20);
   onlyProblem(CI, budget, 'mirror: unit.timeout-minutes');
 });

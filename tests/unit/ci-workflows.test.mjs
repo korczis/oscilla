@@ -113,10 +113,10 @@ test('the browser suites are derived from package.json', () => {
 });
 
 test('mutation: a job without timeout-minutes', () => {
-  const head = '    name: unit, build, artifact rules\n    runs-on: ubuntu-24.04\n';
+  const head = '    name: unit, build, artifact rules\n    runs-on: [self-hosted, linux, oscilla]\n';
   const text = setBound(CI, `${head}    `, () => null);
   assert.deepEqual(rules(ci(text)), ['job-timeout@unit']);
-  const zero = setBound(CI, '    runs-on: ubuntu-24.04\n    ', () => 0, jobAt(CI, 'gate'));
+  const zero = setBound(CI, '    runs-on: [self-hosted, linux, oscilla]\n    ', () => 0, jobAt(CI, 'gate'));
   assert.deepEqual(rules(ci(zero)), ['job-timeout@gate']);
 });
 
@@ -271,10 +271,10 @@ test('mutation: an action on a branch, an image without a tag', () => {
 });
 
 test('mutation: a runner image that moves (runs-on ubuntu-latest) is refused', () => {
-  const head = '    name: unit, build, artifact rules\n    runs-on: ubuntu-24.04\n';
-  const latest = mutate(CI, head, head.replace('ubuntu-24.04', 'ubuntu-latest'));
+  const head = '    name: unit, build, artifact rules\n    runs-on: [self-hosted, linux, oscilla]\n';
+  const latest = mutate(CI, head, head.replace('[self-hosted, linux, oscilla]', 'ubuntu-latest'));
   assert.deepEqual(rules(ci(latest)), ['pinned@unit']);
-  const listed = mutate(CI, head, head.replace('ubuntu-24.04', '[self-hosted, ubuntu-latest]'));
+  const listed = mutate(CI, head, head.replace('[self-hosted, linux, oscilla]', '[self-hosted, ubuntu-latest]'));
   assert.deepEqual(rules(ci(listed)), ['pinned@unit']);
   const pages = mutate(PAGES, '    runs-on: ubuntu-24.04\n', '    runs-on: ubuntu-latest\n');
   const found = checkWorkflow('.github/workflows/pages.yml', pages, SUITES);

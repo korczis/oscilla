@@ -73,7 +73,7 @@ jobs:
     # skips under CI without them (a full checkout measured 4 s against 2 s shallow, in the
     # knowledge job).
     name: unit, build, artifact rules
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, oscilla]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -118,7 +118,7 @@ jobs:
     # base_ref and the classifier itself diffs HEAD^1..HEAD (ADR 0083): the command line is the
     # same on both events, so a base copy that knows only pull_request answers runtime=true.
     name: changes (does the pull request touch a runtime path)
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, oscilla]
     timeout-minutes: 4
     outputs:
       runtime: ${{ steps.classify.outputs.runtime }}
@@ -173,7 +173,7 @@ jobs:
     name: Browser leg 1 (${{ matrix.browser }})
     needs: changes
     if: needs.changes.outputs.runtime != 'false'
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, oscilla]
     # the sum of the step limits (15 + 13 + 70), rounded up (project.ci-bounded)
     timeout-minutes: 100
     strategy:
@@ -222,7 +222,7 @@ jobs:
     name: Browser leg 2 (${{ matrix.browser }})
     needs: changes
     if: needs.changes.outputs.runtime != 'false'
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, oscilla]
     # the sum of the step limits (15 + 13 + 70), rounded up (project.ci-bounded)
     timeout-minutes: 100
     strategy:
@@ -271,7 +271,7 @@ jobs:
     name: Visual regression gate
     needs: changes
     if: needs.changes.outputs.runtime != 'false'
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, oscilla]
     timeout-minutes: 10
     # The accepted linux-x64 values in tests/visual/baseline.json were measured in this image
     # (system-ui renders differently on a bare runner). Its tag must equal the lockfile's
@@ -317,7 +317,7 @@ jobs:
     # The download retries, so one transient asset error does not stall every merge. Full
     # history, because curated knowledge cites V1 commits and the ADR check reads every ref.
     name: .ai layer (majordomus doctor, the pinned release)
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, oscilla]
     timeout-minutes: 15
     env:
       MJ_VERSION: 1.0.1
@@ -387,7 +387,7 @@ jobs:
     # judges is the base branch's copy (.github/scripts/base-rule.sh), not the one this pull
     # request carries.
     name: fail-first (feat/fix tests fail without the change)
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, oscilla]
     timeout-minutes: 15
     permissions:
       contents: read
@@ -449,7 +449,7 @@ jobs:
     # as it is now and handed over in PR_JSON, not as an argument, so the base branch's copy is
     # called with the same command line whichever arguments it knows.
     name: review-verdict (guarded paths need a recorded review)
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, oscilla]
     timeout-minutes: 10
     permissions:
       contents: read
@@ -501,7 +501,7 @@ jobs:
     name: gate
     if: always()
     needs: [unit, knowledge, fail-first, review-verdict, changes, leg-1, leg-2, visual, flake-ledger]
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, oscilla]
     timeout-minutes: 5
     steps:
       - name: Every release-gate job passed, or was skipped for a non-runtime change
@@ -532,7 +532,7 @@ jobs:
     name: flake ledger (checks that passed only on a re-run)
     if: ${{ always() && fromJSON(github.run_attempt) > 1 }}
     needs: [unit, knowledge, fail-first, review-verdict, changes, leg-1, leg-2, visual]
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, oscilla]
     timeout-minutes: 5
     permissions:
       contents: read

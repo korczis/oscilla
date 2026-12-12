@@ -91,6 +91,28 @@ download() { timeout --kill-after=15s "$2" npx playwright install "$1"; }
 apt_install() { run_as_root "$1" apt-get install -y --no-install-recommends "${APT_PACKAGES[@]}"; }
 nothing() { :; }
 
+# A self-hosted runner (Q119: lundra, labels self-hosted/linux/oscilla) runs without sudo; its
+# system packages are provisioned once on the machine, so only the browser download runs here.
+# A missing library still fails the suite that needs it, loudly.
+if [ "${RUNNER_ENVIRONMENT:-github-hosted}" = "self-hosted" ]; then
+  case "${1:-}" in
+    browser)
+      attempt_twice "${2:?browser name} download" "$DOWNLOAD_S" "$DOWNLOAD_S" nothing \
+        download "$2"
+      exit 0
+      ;;
+    apt)
+      shift
+      for p in "$@"; do
+        dpkg -s "$p" > /dev/null 2>&1 \
+          || { printf '\n::error::%s is not provisioned on this self-hosted runner\n' "$p"; exit 1; }
+      done
+      log "apt: $* already provisioned on this self-hosted runner"
+      exit 0
+      ;;
+  esac
+fi
+
 case "${1:-}" in
   browser)
     b="${2:?browser name}"
