@@ -41,10 +41,6 @@
     },
     "tests/browser/v31-studio-runtime.cjs": {
       "timer-sleep": 1
-    },
-    "tests/browser/v31-studio-timeline.cjs": {
-      "timer-sleep": 16,
-      "counted-poll": 1
     }
   }
 }
