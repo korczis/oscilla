@@ -1,0 +1,27 @@
+id: G034
+milestone: M123
+serves:
+  - "component-system#one-implementation-per-family"
+title: "The census renders the pad family and checks that each enumerated skin still carries its marker"
+slug: census-pad-family-and-skin-markers
+priority: p3
+profile: implementation
+objective: "Review of #449 (verdict .ai/repo/reviews/449.yaml), findings F4 and F5. F4: the rendered half of G021's census has no pad role, so the pad surfaces' role=slider (synth.xy.pad, synth.pads.l.pad) are filed as slider debt under G023 although the pad has its model (ui/kinds/xy-pad.js) and G030 owns them; render data-ui-family=pad on every pad surface and skip slider roles inside it, as the knob does. F5: a skin marker is descriptive only; removing synth/view/knob.js's 'knob skin panel' marker passes (mutation M7). Once skins are enumerated, the census checks that every enumerated skin carries its marker."
+why: "Debt filed under the wrong family is paid by the wrong slice, and a marker nothing checks drifts."
+depends_on:
+  - "G021"
+  - "G030"
+scope:
+  - "tests/unit/ui-families.test.mjs"
+  - "tests/unit/ui-families-baseline.json"
+  - "src/js/ui/kinds/xy-pad.js"
+  - "tests/README.md"
+acceptance_criteria:
+  - "The pad surfaces render data-ui-family=pad and leave the slider debt of G023; the baseline falls accordingly."
+  - "Mutation M7 of the #449 review (the knob skin marker removed) fails the census."
+validation:
+  - "node --test tests/unit/ui-families.test.mjs"
+  - "node tests/browser/xy-pad.cjs"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-13
