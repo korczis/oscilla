@@ -9,18 +9,12 @@
       "timer-sleep": 52,
       "counted-poll": 6
     },
-    "tests/browser/fixtures/dsp-entry.js": {
-      "timer-sleep": 1
-    },
     "tests/browser/fixtures/sequencer-fixture.js": {
       "timer-sleep": 1,
       "counted-poll": 2
     },
     "tests/browser/live-smoke.cjs": {
       "timer-sleep": 1
-    },
-    "tests/browser/navigation.cjs": {
-      "timer-sleep": 3
     },
     "tests/browser/qa-regressions.cjs": {
       "counted-poll": 3,
@@ -35,12 +29,6 @@
     },
     "tests/browser/v31-studio-graph.cjs": {
       "timer-sleep": 23
-    },
-    "tests/browser/v31-studio-links.cjs": {
-      "timer-sleep": 1
-    },
-    "tests/browser/v31-studio-runtime.cjs": {
-      "timer-sleep": 1
     },
     "tests/browser/v31-studio-timeline.cjs": {
       "timer-sleep": 16,
