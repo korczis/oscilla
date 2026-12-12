@@ -73,7 +73,8 @@ jobs:
     # skips under CI without them (a full checkout measured 4 s against 2 s shallow, in the
     # knowledge job).
     name: unit, build, artifact rules
-    runs-on: ubuntu-24.04
+    # lundra's self-hosted runners (owner answer Q119)
+    runs-on: [self-hosted, linux, oscilla]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -175,7 +176,9 @@ jobs:
     name: Browser leg 1 (${{ matrix.browser }})
     needs: changes
     if: needs.changes.outputs.runtime != 'false'
-    runs-on: ubuntu-24.04
+    # lundra's self-hosted runners (owner answer Q119: every OSCILLA job there); the visual job
+    # stays hosted, since its accepted references were rendered in the hosted image
+    runs-on: [self-hosted, linux, oscilla]
     # the sum of the step limits (15 + 13 + 70), rounded up (project.ci-bounded)
     timeout-minutes: 100
     strategy:
@@ -196,6 +199,18 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: A private sound server path for this job on a self-hosted runner (Q119)
+        # lundra's runners share one user; each job keeps its PulseAudio to itself, and a
+        # Chromium or WebKit job reaches none, as on a hosted runner (Chromium's realtime clock
+        # stalls behind the null sink). The runner ends the job's daemon with the job.
+        if: runner.environment == 'self-hosted'
+        timeout-minutes: 1
+        run: |
+          mkdir -p "$RUNNER_TEMP/pulse"
+          echo "PULSE_RUNTIME_PATH=$RUNNER_TEMP/pulse" >> "$GITHUB_ENV"
+          if [ "$OSC_BROWSERS" != firefox ]; then
+            echo "PULSE_SERVER=unix:$RUNNER_TEMP/pulse/none" >> "$GITHUB_ENV"
+          fi
       - name: Install ${{ matrix.browser }}
         run: .github/scripts/ci-install.sh browser ${{ matrix.browser }}
         timeout-minutes: 15
@@ -204,8 +219,9 @@ jobs:
         timeout-minutes: 13
         run: |
           .github/scripts/ci-install.sh apt pulseaudio
-          pulseaudio --start --exit-idle-time=-1
-          pactl load-module module-null-sink sink_name=ci_null
+          pulseaudio --check || pulseaudio --start --exit-idle-time=-1
+          pactl list short sinks | grep -q ci_null \
+            || pactl load-module module-null-sink sink_name=ci_null
           pactl set-default-sink ci_null
       - name: Leg 1 of the browser's release-gate suites, file:// and /oscilla/
         # a leg measures 29-52 min one by one by the weights (shards.cjs --plan); its shared
@@ -224,7 +240,9 @@ jobs:
     name: Browser leg 2 (${{ matrix.browser }})
     needs: changes
     if: needs.changes.outputs.runtime != 'false'
-    runs-on: ubuntu-24.04
+    # lundra's self-hosted runners (owner answer Q119: every OSCILLA job there); the visual job
+    # stays hosted, since its accepted references were rendered in the hosted image
+    runs-on: [self-hosted, linux, oscilla]
     # the sum of the step limits (15 + 13 + 70), rounded up (project.ci-bounded)
     timeout-minutes: 100
     strategy:
@@ -245,6 +263,18 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: A private sound server path for this job on a self-hosted runner (Q119)
+        # lundra's runners share one user; each job keeps its PulseAudio to itself, and a
+        # Chromium or WebKit job reaches none, as on a hosted runner (Chromium's realtime clock
+        # stalls behind the null sink). The runner ends the job's daemon with the job.
+        if: runner.environment == 'self-hosted'
+        timeout-minutes: 1
+        run: |
+          mkdir -p "$RUNNER_TEMP/pulse"
+          echo "PULSE_RUNTIME_PATH=$RUNNER_TEMP/pulse" >> "$GITHUB_ENV"
+          if [ "$OSC_BROWSERS" != firefox ]; then
+            echo "PULSE_SERVER=unix:$RUNNER_TEMP/pulse/none" >> "$GITHUB_ENV"
+          fi
       - name: Install ${{ matrix.browser }}
         run: .github/scripts/ci-install.sh browser ${{ matrix.browser }}
         timeout-minutes: 15
@@ -253,8 +283,9 @@ jobs:
         timeout-minutes: 13
         run: |
           .github/scripts/ci-install.sh apt pulseaudio
-          pulseaudio --start --exit-idle-time=-1
-          pactl load-module module-null-sink sink_name=ci_null
+          pulseaudio --check || pulseaudio --start --exit-idle-time=-1
+          pactl list short sinks | grep -q ci_null \
+            || pactl load-module module-null-sink sink_name=ci_null
           pactl set-default-sink ci_null
       - name: Leg 2 of the browser's release-gate suites, file:// and /oscilla/
         # a leg measures 29-52 min one by one by the weights (shards.cjs --plan); its shared

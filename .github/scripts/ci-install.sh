@@ -17,7 +17,16 @@
 # (Acquire::*), and the retry of a timed-out apt run puts the runner's first mirror last, since a
 # throttled mirror stays throttled for the minutes that matter here; archives fetched by the first
 # attempt are kept and reused. Two failed attempts fail the step, so the job and `gate` fail.
+#
+# On a self-hosted runner (RUNNER_ENVIRONMENT=self-hosted: lundra's `oscilla` runners, owner
+# answer Q119) the runner user has no sudo and the system packages are installed once by hand
+# (playwright install-deps chromium firefox webkit, pulseaudio). There `browser` only downloads the
+# browser (bounded, retried, no sudo) and `apt` installs nothing: it checks that each package is
+# present and names the missing ones. A hosted runner behaves as before.
 set -euo pipefail
+
+SELF_HOSTED=0
+[ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] && SELF_HOSTED=1
 
 DEPS_FIRST_S=240   # over 4x the slowest normal install (54 s, apt and download together)
 DEPS_RETRY_S=300   # the retry, against the next mirror
@@ -80,8 +89,9 @@ attempt_twice() {
       return 1
     fi
     n=2 limit="$retry"
-    # a run cut off while dpkg was unpacking leaves packages half-configured
-    sudo dpkg --configure -a || true
+    # a run cut off while dpkg was unpacking leaves packages half-configured (a self-hosted
+    # runner runs no dpkg here and has no sudo)
+    [ "$SELF_HOSTED" = 1 ] || sudo dpkg --configure -a || true
     "$before_retry"
   done
 }
@@ -91,9 +101,26 @@ download() { timeout --kill-after=15s "$2" npx playwright install "$1"; }
 apt_install() { run_as_root "$1" apt-get install -y --no-install-recommends "${APT_PACKAGES[@]}"; }
 nothing() { :; }
 
+# present <package>...: every package is installed (self-hosted: nothing is installed here).
+present() {
+  local p missing=()
+  for p in "$@"; do dpkg -s "$p" > /dev/null 2>&1 || missing+=("$p"); done
+  if [ "${#missing[@]}" -gt 0 ]; then
+    printf '\n::error::self-hosted runner lacks %s; %s\n' "${missing[*]}" \
+      'install it on the host (the runner user has no sudo)'
+    return 1
+  fi
+  log "self-hosted runner: $* already installed"
+}
+
 case "${1:-}" in
   browser)
     b="${2:?browser name}"
+    if [ "$SELF_HOSTED" = 1 ]; then
+      log "self-hosted runner: system dependencies for $b are installed on the host"
+      attempt_twice "$b download" "$DOWNLOAD_S" "$DOWNLOAD_S" nothing download "$b"
+      exit 0
+    fi
     configure_apt
     attempt_twice "system dependencies for $b" "$DEPS_FIRST_S" "$DEPS_RETRY_S" demote_first_mirror \
       deps "$b"
@@ -102,6 +129,10 @@ case "${1:-}" in
   apt)
     shift
     APT_PACKAGES=("$@")
+    if [ "$SELF_HOSTED" = 1 ]; then
+      present "${APT_PACKAGES[@]}"
+      exit 0
+    fi
     configure_apt
     run_as_root 120 apt-get update -q
     attempt_twice "apt-get install ${APT_PACKAGES[*]}" "$DEPS_FIRST_S" "$DEPS_RETRY_S" \

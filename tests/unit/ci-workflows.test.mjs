@@ -12,6 +12,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync }
   from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -113,7 +114,8 @@ test('the browser suites are derived from package.json', () => {
 });
 
 test('mutation: a job without timeout-minutes', () => {
-  const head = '    name: unit, build, artifact rules\n    runs-on: ubuntu-24.04\n';
+  const head = '    name: unit, build, artifact rules\n    # lundra\'s self-hosted runners (owner '
+    + 'answer Q119)\n    runs-on: [self-hosted, linux, oscilla]\n';
   const text = setBound(CI, `${head}    `, () => null);
   assert.deepEqual(rules(ci(text)), ['job-timeout@unit']);
   const zero = setBound(CI, '    runs-on: [self-hosted, linux, oscilla]\n    ', () => 0,
@@ -141,6 +143,59 @@ test('mutation: a bare apt install, in a workflow and in a helper script', () =>
   assert.deepEqual(checkScript('.github/scripts/ci-install.sh', INSTALL), []);
   assert.deepEqual(checkScript('.github/scripts/ci-install.sh',
     INSTALL.replaceAll('timeout --kill-after', 'env')).map((v) => v.rule), ['install-wrapper']);
+});
+
+/**
+ * Runs ci-install.sh (or `script`, a variant of it) with stub npx, dpkg and sudo first on PATH, as
+ * a runner of `environment`; the stubs log their calls, and dpkg -s knows only pulseaudio.
+ */
+function runInstall(args, environment, script = INSTALL) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'ci-install-'));
+  try {
+    const bin = path.join(dir, 'bin');
+    mkdirSync(bin);
+    const calls = path.join(dir, 'calls');
+    const stub = (name, body) => writeFileSync(path.join(bin, name),
+      `#!/bin/sh\necho "${name} $*" >> "${calls}"\n${body}\n`, { mode: 0o755 });
+    stub('npx', 'exit 0');
+    stub('sudo', 'exit 1');
+    stub('dpkg', '[ "$1" = -s ] && [ "$2" = pulseaudio ] && exit 0; exit 1');
+    const file = path.join(dir, 'ci-install.sh');
+    writeFileSync(file, script);
+    const r = spawnSync('bash', [file, ...args], { encoding: 'utf8', env: { ...process.env,
+      PATH: `${bin}:${process.env.PATH}`, RUNNER_ENVIRONMENT: environment } });
+    let log = '';
+    try { log = readFileSync(calls, 'utf8'); } catch { /* no stub was called */ }
+    return { status: r.status, out: r.stdout + r.stderr, calls: log.trim().split('\n')
+      .filter(Boolean) };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('ci-install.sh on a self-hosted runner (Q119): no sudo, only the bounded browser download, '
+  + 'and apt only checks that a package is there', () => {
+  const browser = runInstall(['browser', 'webkit'], 'self-hosted');
+  assert.equal(browser.status, 0, browser.out);
+  assert.deepEqual(browser.calls, ['npx playwright install webkit']);
+  const present = runInstall(['apt', 'pulseaudio'], 'self-hosted');
+  assert.equal(present.status, 0, present.out);
+  assert.deepEqual(present.calls, ['dpkg -s pulseaudio']);
+  const missing = runInstall(['apt', 'pulseaudio', 'jq'], 'self-hosted');
+  assert.equal(missing.status, 1);
+  assert.match(missing.out, /::error::self-hosted runner lacks jq;/);
+  assert.ok(!missing.calls.some((c) => c.startsWith('sudo')), missing.calls.join('; '));
+  // a hosted runner still installs through sudo (the stub refuses, so the step fails)
+  const hosted = runInstall(['apt', 'pulseaudio'], 'github-hosted');
+  assert.notEqual(hosted.status, 0);
+  assert.ok(hosted.calls.some((c) => c.startsWith('sudo')), hosted.calls.join('; '));
+  // Mutation: without the self-hosted branch the runner user reaches sudo.
+  const unguarded = INSTALL.replace('[ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] && SELF_HOSTED=1',
+    ':');
+  assert.notEqual(unguarded, INSTALL);
+  const reached = runInstall(['browser', 'webkit'], 'self-hosted', unguarded);
+  assert.notEqual(reached.status, 0);
+  assert.ok(reached.calls.some((c) => c.startsWith('sudo')), reached.calls.join('; '));
 });
 
 test('mutation: an install, a download or a browser suite step without its own timeout', () => {
@@ -272,11 +327,12 @@ test('mutation: an action on a branch, an image without a tag', () => {
 });
 
 test('mutation: a runner image that moves (runs-on ubuntu-latest) is refused', () => {
-  const head = '    name: unit, build, artifact rules\n    runs-on: ubuntu-24.04\n';
+  // the visual job, the one ci.yml job left on a hosted image (Q119 moved the others to lundra)
+  const head = '    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n    # The accepted linux-x64';
   const latest = mutate(CI, head, head.replace('ubuntu-24.04', 'ubuntu-latest'));
-  assert.deepEqual(rules(ci(latest)), ['pinned@unit']);
+  assert.deepEqual(rules(ci(latest)), ['pinned@visual']);
   const listed = mutate(CI, head, head.replace('ubuntu-24.04', '[self-hosted, ubuntu-latest]'));
-  assert.deepEqual(rules(ci(listed)), ['pinned@unit']);
+  assert.deepEqual(rules(ci(listed)), ['pinned@visual']);
   const pages = mutate(PAGES, '    runs-on: ubuntu-24.04\n', '    runs-on: ubuntu-latest\n');
   const found = checkWorkflow('.github/workflows/pages.yml', pages, SUITES);
   assert.deepEqual(found.map((v) => v.rule), ['pinned'], 'pages.yml on ubuntu-latest');
