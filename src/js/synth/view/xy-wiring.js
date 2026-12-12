@@ -97,7 +97,7 @@
 // `xyl` module, which plays no notes; its X and Y reach its node through transport.live (on,
 // move, off; all-off on a release with no touch), and its typed normals carry them to the LPF
 // and HPF cutoffs. It releases through the same paths as pad R (padReleasePaths).
-//   padReleasePaths({ transport, app, owner, output, release }) -> { listenStop(), off() }
+//   padReleasePaths({ transport, app, output, release }) -> { listenStop(), off() }
 //   padTargets(model, panel, module = 'xyl') -> { x: [jack], y: [jack] }   what each output
 //     drives, normals and cables alike ('lpf.frequency'); muted edges left out
 //   mountPadL(host, { store, transport, panel, app, arm, say, jackName, mountPad })

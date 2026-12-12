@@ -69,7 +69,8 @@
 //              loud on the engine analyser, its gate open and its note held; its own release
 //              (the Enter keyup, wherever the focus is; the captured pointerup) closes the gate,
 //              holds nothing and silences; the Synth stays armed and Escape then brings the
-//              runtime census to 0
+//              runtime census to 0; U149: the same with the switch made by a real click on the
+//              navigation's Studio link, which takes the focus while the pad is still shown
 //   x-release-owner  (K167) a held pad is released when another workspace's player (the
 //              Pattern Sequencer) takes the audio owner: gate closed, no held note, the
 //              transport stopped; once that player stops, silent and census 0
@@ -743,9 +744,13 @@ function defineChecks() {
   // the pad's held note sounds on across places as a held key does (U133), and only its own
   // release ends it. The Synth stays armed across the switch; Escape then stops everything.
   def('x-release-leave', async ({ page }) => {
-    /** Switch to the Studio and wait until the pad is hidden and has lost the focus. */
-    const away = async (what) => {
-      await page.evaluate(() => window.OSCILLA.app.setWorkspace('studio'));
+    /** Switch to the Studio and wait until the pad is hidden and has lost the focus. `click`:
+     *  the user's own way, a real click on the navigation's Studio link, which takes the focus
+     *  on its mousedown while the pad is still shown (R1 of #662's review); otherwise the
+     *  switch itself (setWorkspace), which moves no focus before the pad is hidden. */
+    const away = async (what, { click = false } = {}) => {
+      if (click) await page.locator('[data-osc="nav.studio"]').click();
+      else await page.evaluate(() => window.OSCILLA.app.setWorkspace('studio'));
       await until(() => page.evaluate(() => {
         const s = document.querySelector('[data-xy-surface]');
         const r = s.getBoundingClientRect();
@@ -786,6 +791,12 @@ function defineChecks() {
     const keyUp = await ended('the Enter keyup after leaving');
     const back = () => page.evaluate(() => window.OSCILLA.app.setWorkspace('synth'));
     await back();
+    // U149: the same held Enter survives the navigation link's click, the user's own way.
+    await holdEnter(page, 'leave by the navigation, Enter');
+    const navLeft = await away('Enter held, the Studio link clicked', { click: true });
+    await page.keyboard.up('Enter'); // the focus is on the link (webkit: the body)
+    const navUp = await ended('the Enter keyup after the navigation click');
+    await back();
     const p = await padPoint(page, 5, 0.5);
     await page.mouse.move(p.x, p.y);
     await page.mouse.down();
@@ -797,7 +808,7 @@ function defineChecks() {
     await page.keyboard.press('Escape');
     const after = await releasedAll(page, 'Escape after leaving stops the armed Synth');
     return { ok: armed, detail: armed ? undefined : 'the Synth stays armed after leaving (Q114)',
-      keyLeft, keyUp, pointerLeft, pointerUp, after };
+      keyLeft, keyUp, navLeft, navUp, pointerLeft, pointerUp, after };
   });
 
   def('x-release-owner', async ({ page }) => {
