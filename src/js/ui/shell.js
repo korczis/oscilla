@@ -6,6 +6,8 @@
 // Pro admin dashboard's navbar and sidebar (the flowbite-pro reference, sections 2 to 5); the
 // dashboard's own sidebar.js is Pro source and stays out: everything here is OSCILLA's code.
 //
+// ui-family: app-shell model
+//
 // Hacking the navigation: a workspace is one row of WORKSPACE_REGISTRY (id, label, icon, group,
 // words, lang) and, for its icon, one <symbol id="i-ws-<id>"> of the sprite in src/index.html. The
 // order, the groups, the sidebar, the search, the URL route ids (ui/navigation.js), the
