@@ -148,6 +148,10 @@ export const RATCHET_COPY = Object.freeze({
     short: 'klávesy', counts: 'posluchače keydown a keyup mimo src/js/ui/keys/ (součet counts '
       + 'po souborech)',
     test: 'tests/unit/keys-registry.test.mjs', rule: null },
+  'tests/unit/panel-membership-baseline.json': { name: 'Druhé mechanismy viditelnosti panelů',
+    short: 'panely', counts: 'způsoby, jak o panelech místa rozhoduje něco jiného než řádek '
+      + 'registru shellu (délka seznamu mechanisms; prázdný a smí jen klesat)',
+    test: 'tests/unit/panel-membership.test.mjs', rule: null },
   'tests/unit/patch-contract-baseline.json': { name: 'Chybějící pole kontraktu patchů',
     short: 'kontrakt', counts: 'chybějící pole kontraktu portů a parametrů uzlů Studia (součet '
       + 'counts po polích)',
