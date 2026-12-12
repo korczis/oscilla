@@ -187,6 +187,8 @@ const CONTRACT = [
   ['status.lens', 'switch', 'button'], ['header.lens', 'switch', 'button'],
   ['lens', 'panel', 'section'],
   ['lens.subject', 'readout', 'p'], ['lens.view', 'choice', 'button'],
+  ['palette', 'panel', 'dialog'], ['palette.input', 'param', 'input'],
+  ['palette.list', 'choice', 'ul'],
   ['draft.notice', 'readout', 'div'], ['draft.reset', 'action', 'button'],
   ['draft.close', 'action', 'button'],
   ['about.workspaces', 'readout', 'ul'],
