@@ -160,6 +160,10 @@ export const RATCHET_COPY = Object.freeze({
     short: 'stropy', counts: 'součet bajtových stropů souborů src/js a src/index.html nad '
       + '40 000 B (caps); strop smí stoupnout jen se záznamem v seznamu raises',
     test: 'tests/unit/source-size-budget.test.mjs', rule: null },
+  'tests/unit/ui-families-baseline.json': { name: 'Druhé implementace rodin ovladačů',
+    short: 'rodiny ovladačů', counts: 'duplicitní implementace rodiny ovladačů ve zdrojích a '
+      + 'vykreslené prvky rodiny bez jejího modelu (pole total, jehož rovnost se součtem hlídá test)',
+    test: 'tests/unit/ui-families.test.mjs', rule: null },
   'tests/unit/ui-flowbite-pro-baseline.json': { name: 'Dluh migrace na Flowbite Pro',
     short: 'Flowbite', counts: 'nemigrované plochy, třídy osc-*, starý slovník a selektory '
       + 'starých stylů (pole debt; srovnatelné jen v rámci jedné verze měření)',

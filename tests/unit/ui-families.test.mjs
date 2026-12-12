@@ -47,6 +47,8 @@ test('the tree: every family problem is a listed duplicate and every listed one 
       'a new implementation of a control family: reuse its model, or mark it as a skin');
     assert.deepEqual(r.stale.map((d) => `${d.family} ${d.file} ${d.kind}`), [],
       'a duplicate that is gone: remove its baseline entry (the baseline only shrinks)');
+     assert.equal(baseline.total, baseline.duplicates.length + baseline.rendered.length,
+      'total is the duplicates and the rendered keys counted (scripts/facts.mjs baselineTotal)');
   });
 
 test('the table: nine families, each model named exists with its marker, each with its slice',

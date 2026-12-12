@@ -1,5 +1,6 @@
 {
   "note": "The duplicate control-family implementations of the source tree (plan issue G021, M123): each problem of scripts/ui-catalog/families.mjs that exists today, with the slice that removes it. tests/unit/ui-families.test.mjs fails on a problem not listed here and on an entry whose problem is gone, so this list only shrinks. Regenerate nothing by hand: remove an entry in the change that removes its duplicate.",
+  "total": 51,
   "duplicates": [
     {
       "family": "slider",

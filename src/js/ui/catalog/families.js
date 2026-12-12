@@ -27,7 +27,7 @@ export const FAMILIES = Object.freeze({
   switch: Object.freeze({ slice: 'G023', model: null,
     what: 'vypínač nebo skupina přepínačů s volbami' }),
   'patch-bay': Object.freeze({ slice: 'G024', model: 'src/js/ui/patch/patch-bay.js',
-    what: 'konektory a kabely mezi nimi' }),
+    what: 'konektory a kabely, které je propojují' }),
   keyboard: Object.freeze({ slice: 'G025', model: 'src/js/midi/keyboard.js',
     what: 'klávesy piana: rozložení kláves, držené noty, oktáva a dynamika' }),
   'app-shell': Object.freeze({ slice: 'G026', model: 'src/js/ui/shell.js',
