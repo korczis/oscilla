@@ -199,11 +199,16 @@ test('U139: Escape (stopAll) stops the sequence and the notes over it', () => {
   assert.equal(p.owner(), 'notes');
 });
 
-/** The bus module with its source rewritten by `edit`, imported from a scratch file. */
+/**
+ * The bus module with its source rewritten by `edit`, imported from a scratch file. Its relative
+ * imports (U144: './live-region.js') are pointed back at their files next to the bus.
+ */
 async function mutated(edit) {
   const src = readFileSync(BUS_FILE, 'utf8');
-  const out = edit(src);
-  assert.notEqual(out, src, 'the mutation applies');
+  const edited = edit(src);
+  assert.notEqual(edited, src, 'the mutation applies');
+  const out = edited.replace(/(from\s+')(\.\.?\/[^']+)(')/g, (m, a, rel, b) =>
+    a + pathToFileURL(path.join(path.dirname(BUS_FILE), rel)).href + b);
   const dir = mkdtempSync(path.join(os.tmpdir(), 'u139-bus-'));
   try {
     const f = path.join(dir, 'output-bus.mjs');
