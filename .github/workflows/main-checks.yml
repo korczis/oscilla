@@ -44,7 +44,7 @@ jobs:
     # skips under CI without them (a full checkout measured 4 s against 2 s shallow, in the
     # knowledge job).
     name: unit, build, artifact rules
-    runs-on: [self-hosted, linux, oscilla]
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -129,7 +129,7 @@ jobs:
 
   browser:
     name: Browser gate (${{ matrix.browser }})
-    runs-on: [self-hosted, linux, oscilla]
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false

@@ -245,7 +245,7 @@ test('a job ci.yml gains or loses is a disagreement', () => {
   const fewer = mutate(CI, `    name: Browser leg 2 (\${{ matrix.browser }})
     needs: changes
     if: ${RUNTIME_IF}
-    runs-on: [self-hosted, linux, oscilla]
+    runs-on: ubuntu-24.04
     # the sum of the step limits (15 + 13 + 70), rounded up (project.ci-bounded)
     timeout-minutes: 100
     strategy:
@@ -254,7 +254,7 @@ test('a job ci.yml gains or loses is a disagreement', () => {
         browser: [chromium, firefox, webkit]`, `    name: Browser leg 2 (\${{ matrix.browser }})
     needs: changes
     if: ${RUNTIME_IF}
-    runs-on: [self-hosted, linux, oscilla]
+    runs-on: ubuntu-24.04
     # the sum of the step limits (15 + 13 + 70), rounded up (project.ci-bounded)
     timeout-minutes: 100
     strategy:

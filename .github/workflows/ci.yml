@@ -73,7 +73,7 @@ jobs:
     # skips under CI without them (a full checkout measured 4 s against 2 s shallow, in the
     # knowledge job).
     name: unit, build, artifact rules
-    runs-on: [self-hosted, linux, oscilla]
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -173,7 +173,7 @@ jobs:
     name: Browser leg 1 (${{ matrix.browser }})
     needs: changes
     if: needs.changes.outputs.runtime != 'false'
-    runs-on: [self-hosted, linux, oscilla]
+    runs-on: ubuntu-24.04
     # the sum of the step limits (15 + 13 + 70), rounded up (project.ci-bounded)
     timeout-minutes: 100
     strategy:
@@ -222,7 +222,7 @@ jobs:
     name: Browser leg 2 (${{ matrix.browser }})
     needs: changes
     if: needs.changes.outputs.runtime != 'false'
-    runs-on: [self-hosted, linux, oscilla]
+    runs-on: ubuntu-24.04
     # the sum of the step limits (15 + 13 + 70), rounded up (project.ci-bounded)
     timeout-minutes: 100
     strategy:
@@ -271,7 +271,7 @@ jobs:
     name: Visual regression gate
     needs: changes
     if: needs.changes.outputs.runtime != 'false'
-    runs-on: [self-hosted, linux, oscilla]
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     # The accepted linux-x64 values in tests/visual/baseline.json were measured in this image
     # (system-ui renders differently on a bare runner). Its tag must equal the lockfile's
