@@ -1,0 +1,26 @@
+id: U153
+milestone: M124
+serves:
+  - "one-instrument#see-what-sounds"
+title: "A keyed XY-pad note ends when its keyup is lost with the window still focused"
+slug: xy-pad-keyed-note-ends-on-lost-keyup
+priority: p3
+profile: implementation
+objective: "Review of #672 (verdict .ai/repo/reviews/672.yaml), finding R2: a keyup lost while the window keeps focus (Cmd held on macOS, a native context menu) leaves a keyed pad note sounding until the next Enter keyup, Escape or Stop; U149 widened this to a shown pad whose focus left to nothing. End the note when the key state can no longer be trusted: a contextmenu event, a keydown of Meta while Enter holds, or a keydown of another key whose event reports Enter as not held."
+why: "A note that sounds after the hand has left the key is a stuck note, the instrument's worst failure."
+depends_on:
+  - "U149"
+scope:
+  - "src/js/ui/kinds/xy-pad.js"
+  - "tests/unit/xy-pad.test.mjs"
+  - "tests/browser/xy-pad.cjs"
+  - "tests/README.md"
+acceptance_criteria:
+  - "In chromium, firefox and webkit, a contextmenu event while Enter holds the pad ends the note."
+  - "A unit test of the kind's key state ends the note on a Meta keydown while Enter holds."
+validation:
+  - "node --test tests/unit/xy-pad.test.mjs"
+  - "node tests/browser/xy-pad.cjs"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-13
