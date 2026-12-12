@@ -29,10 +29,6 @@
     },
     "tests/browser/v31-studio-graph.cjs": {
       "timer-sleep": 23
-    },
-    "tests/browser/v31-studio-timeline.cjs": {
-      "timer-sleep": 16,
-      "counted-poll": 1
     }
   }
 }
