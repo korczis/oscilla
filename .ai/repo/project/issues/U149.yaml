@@ -6,7 +6,7 @@ title: "A held Enter on the XY pad survives the navigation's click, the user's o
 slug: "xy-pad-keyed-note-survives-nav-click"
 priority: p2
 profile: implementation
-objective: "U142 (PR #662) keeps a held pad note across a place change made by setWorkspace, but the independent review of #662 (finding R1, .ai/repo/reviews/662.yaml) measured that a real click on the navigation's Studio link ends an Enter-held note in chromium, firefox and webkit: the link takes the focus on its mousedown while the pad is still shown, so focusLeaveEnds({ inside: false, shown: true }) ends it ('blur'). A gate held by the Enter key is a held key (Q114 'Sound survives', U133): a focus leaving the pad's group keeps it, and the Enter keyup heard on the document ends it; a pointer's gate on a shown pad still ends on a blur."
+objective: "U142 (PR #662) keeps a held pad note across a place change made by setWorkspace, but the independent review of #662 (finding R1, .ai/repo/reviews/662.yaml) measured that a real click on the navigation's Studio link ends an Enter-held note in chromium, firefox and webkit: the link takes the focus on its mousedown while the pad is still shown, so focusLeaveEnds({ inside: false, shown: true }) ends it ('blur'). A gate held by the Enter key is a held key (Q114 'Sound survives', U133): a focus the user's place change takes from the shown pad (the navigation's link, or nothing, where WebKit puts a link's mousedown) keeps it, and the Enter keyup heard on the document ends it; a held Enter still ends when the focus goes to another control (K167, x-keys), and a pointer's gate on a shown pad still ends on a blur."
 why: "Review of #662, 2026-12-12 (R1, P2): U142's acceptance criterion holds as written (x-release-leave switched with setWorkspace), but the user changes place by the navigation; U142 is not done on #662 alone."
 scope:
   - "src/js/ui/kinds/xy-pad.js"
@@ -17,7 +17,7 @@ scope:
 depends_on: []
 acceptance_criteria:
   - "tests/browser/xy-pad.cjs x-release-leave holds Enter on the pad, clicks the navigation's Studio link (a real click, not setWorkspace) and reads the pad's gate open and its note held and loud in the Studio, then the Enter keyup closes the gate and silences, in chromium, firefox and webkit."
-  - "tests/unit/xy-pad.test.mjs: focusLeaveEnds({ inside: false, shown: true, keyed: true }) is false, and the mounted kind keeps an Enter-held gate through a shown pad's focusout until the document's Enter keyup, while a pointer's gate on a shown pad still ends with 'blur'."
+  - "tests/unit/xy-pad.test.mjs: focusLeaveEnds({ inside: false, shown: true, keyed: true, toPlace: true }) is false and with toPlace false is true; the mounted kind keeps an Enter-held gate through a shown pad's focusout to a navigation link or to nothing until the document's Enter keyup, while a focus to another control (K167) and a pointer's gate on a shown pad still end with 'blur'."
 validation:
   - "node --test tests/unit/xy-pad.test.mjs"
   - "node tests/browser/xy-pad.cjs --only x-release-leave"

@@ -28,8 +28,8 @@
 //   createTrail({ ms, max }) -> trail   pure: push(x, y, t), points(t) -> [{ x, y, age 0..1 }]
 //     (the last `ms` before t, at most `max`), clear(), size
 //   cursorPlace(x, y) -> { anchor, dx, dy }   where the readouts sit beside the point (0..1, y up)
-//   focusLeaveEnds({ inside, shown, keyed }) -> whether a focus leaving the pad's group ends
-//     its gate
+//   focusLeaveEnds({ inside, shown, keyed, toPlace }) -> whether a focus leaving the pad's
+//     group ends its gate
 //   mountXyPad(host, { label, description, cells, disabled, describedBy, readout,
 //     ...model options }) -> view: view.model, view.update(), view.destroy(), view.trail;
 //     cells: [{ label, root }] drawn along X; describedBy: ids of the consumer's own lines that
@@ -175,11 +175,18 @@ export function cursorPlace(x, y) {
  * surface that has no box any more (not `shown`: its place was left and hid it, the focus
  * fixup) is no user's move: the held note sounds on across places as a held key does, until
  * its own release (the captured pointerup, the Enter keyup, Escape, page hide). A gate held by
- * the Enter key (`keyed`, U149) is a held key too: a click on the navigation takes the focus
- * while the pad is still shown, and the key's own keyup, heard on the document, still ends it.
- * Any other focus move ends it ('blur').
+ * the Enter key (`keyed`, U149) also survives a focus the user's own place change takes while
+ * the pad is still shown (`toPlace`: the navigation's link, or nothing, where WebKit puts the
+ * focus of a link's mousedown); the key's keyup, heard on the document, still ends it. Any
+ * other focus move ends it ('blur'), a held Enter's too when the focus went to another control
+ * (K167).
  */
-export const focusLeaveEnds = ({ inside, shown, keyed = false }) => !inside && shown && !keyed;
+export const focusLeaveEnds = ({ inside, shown, keyed = false, toPlace = false }) =>
+  !inside && shown && !(keyed && toPlace);
+
+/** A focus target that belongs to a place change: none, or a navigation link (nav.*). */
+const placeTarget = (t) => !t || !!(typeof t.closest === 'function'
+  && t.closest('[data-osc^="nav."]'));
 
 const SLIDER = 'flex h-11 items-center justify-between gap-2 rounded-lg border border-solid '
   + 'border-gray-300 bg-gray-50 px-3 text-xs text-gray-900 focus:outline-none focus-visible:ring-2 '
@@ -485,7 +492,8 @@ export function mountXyPad(host, opts) {
     on(group, 'focusout', (e) => {
       const inside = group.contains(e.relatedTarget);
       const keyed = model.gated && keyGate;
-      if (focusLeaveEnds({ inside, shown: boxed(), keyed })) {
+      const toPlace = placeTarget(e.relatedTarget);
+      if (focusLeaveEnds({ inside, shown: boxed(), keyed, toPlace })) {
         model.end('blur');
       } else if (!inside && keyed && !keyUp) {
         // The focus left with the Enter key held (U142: the place hid the pad; U149: a click on
