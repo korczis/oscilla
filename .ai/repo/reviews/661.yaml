@@ -1,0 +1,84 @@
+# Review verdict for pull request #661 (fix/keys-never-rewrite-studio): a key never inserts the
+# Synth panel into the Studio document (U140, journey J1; the owner's Q117 of 2026-11-25 lets
+# U140 land on its own and gives the Synth visit's insert to U148). Judged at e54f464b
+# (5774bdb2, three test commits and three merges of origin/main, the last 5858f42c) on base
+# origin/main 5858f42c, 2026-12-12, in the reviewer's own detached worktree
+# ~/dev/oscilla-wt/review/pr661 (moved to review/661-verdict for the commit, the worktree guard).
+#
+# Reviewer: an independent reviewer subagent of claude-code session d5c540cb (orchestrate). It
+# built none of e54f464b (every commit in origin/main..e54f464b is the builder's session
+# 40c3f589) and shaped neither U140 nor Q117.
+#
+# The digest: origin/main's scripts/review-verdict.mjs --content --list --head e54f464b
+# --base-branch origin/main (the head's copy and scripts/lib are identical to main's):
+# 3130d390... over 2 guarded paths, src/js/synth/notes-sink.js and src/js/synth/ui.js. The
+# route (ui/studio/workspace/keys.js), midi/notes.js, midi/routes.js, the markup, the UI catalog
+# and the tests are not guarded paths; they were read as part of the change.
+#
+# What the change does:
+# - keys.js keysInstrument(): the Studio's note target, else synthSink() only where the
+#   document already holds the panel (holdsPanel), else null (the page's own engine voice); the
+#   insert branch (insertDecision(m).auto -> a key's note inserted the panel), its notice, its
+#   alert Zpět (alertUndo, KEYS_INSERT_TEXT) and the alert.undo button and catalog entry go.
+# - notes-sink.js (guarded): noteOn no longer calls ensurePanel(); without the panel's Keys
+#   module (present()) the note is refused with SYNTH_TEXT.notInserted, assertively, and plays
+#   nothing. ui.js (guarded) stops passing ensurePanel to createSynthNotes. The explicit Vložit
+#   (ensurePanel({ explicit: true })) stays the one insert; the Synth visit's own insert stays
+#   (Q117 -> U148), as the PR body discloses.
+#
+# How it was judged (Node 22.20.0, TMPDIR a fresh mktemp dir):
+# - build:check exit 0 (dist/index.html up to date, 3710824 bytes, source 8394e031b378).
+# - Related unit files (keys-never-edit-document, xy-default-patch, keys-routes, xy-wiring,
+#   midi/response-mode, midi/devices, ui-catalog, synth-open-leaves-studio-clean): 124/124.
+# - Full unit suite (node --test "tests/unit/**/*.test.mjs", GITHUB_BASE_REF=main): 6153 tests,
+#   6152 pass, 0 fail, 1 skipped, exit 0.
+# - Mutations against those files, each restored, tree clean after:
+#   N1 notes-sink's presence guard removed                      -> caught (1 fail)
+#   N2 noteOn inserts again (ensurePanel passed back, called
+#      when !present(): a key in the Synth rewrites the doc)    -> caught (1 fail)
+#   N3 keysInstrument always gives synthSink()                  -> caught (2 fail)
+#   N4 keysInstrument never gives synthSink() (panel held)      -> caught (1 fail)
+#   N5 the refusal said nothing (notInserted dropped)           -> caught (1 fail)
+#   The test file's own mutation (the pre-U140 insert branch through synthArm) passes as a
+#   harness check, so the first assertion is not vacuous.
+# - A browser probe of the reviewer's own (not part of the suite), chromium, file://,
+#   1536 x 1024, fresh page on #m=playground, KeyA held 600 ms:
+#     this head's dist:  6 nodes before and after, no panel, transport unarmed, 4 engine nodes
+#                        while held (kbdHeld C4), status "Nic nehraje" after; a later visit to
+#                        the Synth: 28 nodes (the Q117/U148 case, disclosed)
+#     main's dist:       6 -> 28 nodes, panel in, transport armed, "Zní: Synth" (the J1 bug)
+# - Browser suites: not run (the Mac's load was 30-68). The builder's runs (midi.cjs 472/472 in
+#   three engines, keys-never-edit-document 8/8 each; navigation.cjs chromium and webkit 26/26,
+#   firefox timed out; journeys.cjs chromium and webkit 38/38, firefox timed out; synth.cjs
+#   firefox s-mg red on main too) and CI decide them.
+#
+# Findings:
+# - S1 (P3, open): tests/browser/midi.cjs (~line 998) still filters toasts holding
+#   [data-osc="alert.undo"], an element this PR removes: dead code citing K247's insert.
+# - S2 (P3, open): the refusal is said assertively on every refused note-on (each key, each
+#   MIDI Note On of a phrase or chord) in a Synth without the panel; and it lost the second
+#   sentence ensurePanel gave on a user's document (SYNTH_TEXT.takes: which Master Output input
+#   Vložit would take). Neither changes what sounds; both are what a screen-reader user hears.
+# - S3 (P3, open, a note): a visit to the Synth still inserts the panel by itself and silences
+#   the Studio's Play on a fresh document (measured above). Out of U140's criterion; the owner's
+#   Q117 assigns it to U148, so J1 is closed only when U148 lands.
+# - S4 (P3, open, coordination): #662 also changes src/js/synth/ui.js. Whichever of the two
+#   lands second must merge main, and its verdict then goes stale by the README's table; the
+#   reviewer re-judges the moved digest (the hunks do not overlap: #661 drops ensurePanel from
+#   the createSynthNotes call, #662 removes synthLeave()).
+#
+# Verdict: merge. The guarded change is small and exact: a note never reaches an insert, and
+# the unit rig composes the real MIDI, Synth and keys parts over the reference template, so it
+# fails on every mutation tried, including the Synth-side insert U140's browser check would
+# miss on a fresh page (the visit has already inserted there).
+
+schema: review-verdict/v1
+pr: 661
+verdict: merge
+reviewer: "independent reviewer subagent of claude-code session d5c540cb (orchestrate), built none of e54f464bea217b4904d764f23106737928c97008"
+content: 3130d390f6f753aba8aa52aecb6393793eacf91bddd0a77d4bfb3345c47bfadb
+findings:
+  - { id: S1, severity: P3, status: open, title: "midi.cjs still filters toasts by the removed [data-osc=alert.undo]" }
+  - { id: S2, severity: P3, status: open, title: "notInserted is said assertively on every refused note-on and lost the takes() sentence a user's document got" }
+  - { id: S3, severity: P3, status: open, title: "the Synth visit still inserts the panel (Q117 -> U148); J1 closes only with U148" }
+  - { id: S4, severity: P3, status: open, title: "#662 also changes src/js/synth/ui.js: the second to land merges main and needs a re-judged verdict" }
