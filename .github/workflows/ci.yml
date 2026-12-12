@@ -119,7 +119,9 @@ jobs:
     # same on both events, so a base copy that knows only pull_request answers runtime=true.
     name: changes (does the pull request touch a runtime path)
     runs-on: [self-hosted, linux, oscilla]
-    timeout-minutes: 4
+    # 8, not 4: a self-hosted runner with an empty tool cache spent 3 min 59 s in setup-node
+    # (run 48996203716, #671 R2); a warm one takes about 1 min 17 s
+    timeout-minutes: 8
     outputs:
       runtime: ${{ steps.classify.outputs.runtime }}
     steps:
