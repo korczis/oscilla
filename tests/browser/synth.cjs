@@ -897,19 +897,29 @@ function defineChecks() {
     // overtook the notch opened the drag first, the late notch folded into the drag's gesture,
     // and the two entries were one (#490, CI WebKit). The wait used to read `!== w0 || true`,
     // true at once.
+    // E059b: the notch goes to the knob itself, as the burst above does. A page.mouse.wheel in CI
+    // WebKit scrolled the page as well: either the knob never got the notch (the wait below timed
+    // out, #667) or the page moved under the pointer and the drag missed the knob (one entry
+    // instead of two, #668). The knob is settled again after the notch, before the drag.
     const d0 = await depth();
     const n0 = (await pos()).now;
-    await settle('the notch');
-    await page.mouse.move(cx, cy);
-    await page.mouse.wheel(0, -100);
+    await knob.evaluate((k) => {
+      k.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, deltaMode: 0, bubbles: true,
+        cancelable: true }));
+    });
     await until(async () => (await pos()).now !== n0, { ms: 5000,
       what: 'the notch lands (the knob moves) before the drag' });
     const notch = (await pos()).now - n0; // one plain notch, in ARIA positions
+    await settle('the drag after the notch');
+    await page.mouse.move(cx, cy);
     await page.mouse.down();
     await page.mouse.move(cx, cy + 30, { steps: 3 });
     await page.mouse.up();
-    await until(async () => (await depth()) === d0 + 2, { ms: 5000,
-      what: 'the wheel burst and the drag are two undo entries' });
+    let seenDepth = d0;
+    await until(async () => (seenDepth = await depth()) === d0 + 2, { ms: 5000,
+      what: 'the wheel burst and the drag are two undo entries' }).catch((e) => {
+      throw new Error(`${e.message} (undo depth ${seenDepth}, expected ${d0 + 2})`);
+    });
     // K205: the pinch is judged once it has certainly been handled. A plain notch follows it as
     // a sentinel (wheel events reach the page in order): when the sentinel has landed, the knob
     // is exactly one notch past p0 and history one entry deeper, so the Ctrl+wheel before it
