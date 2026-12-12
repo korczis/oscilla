@@ -116,7 +116,8 @@ test('mutation: a job without timeout-minutes', () => {
   const head = '    name: unit, build, artifact rules\n    runs-on: ubuntu-24.04\n';
   const text = setBound(CI, `${head}    `, () => null);
   assert.deepEqual(rules(ci(text)), ['job-timeout@unit']);
-  const zero = setBound(CI, '    runs-on: ubuntu-24.04\n    ', () => 0, jobAt(CI, 'gate'));
+  const zero = setBound(CI, '    runs-on: [self-hosted, linux, oscilla]\n    ', () => 0,
+    jobAt(CI, 'gate'));
   assert.deepEqual(rules(ci(zero)), ['job-timeout@gate']);
 });
 
