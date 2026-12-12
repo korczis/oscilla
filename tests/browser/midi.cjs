@@ -995,7 +995,6 @@ async function seamNotes(browser, b, origin, url) {
       return { playing: o.labs.sequencer.editor.playing,
         owner: o.app.playback ? o.app.playback.owner : null,
         said: [...document.querySelectorAll('[data-osc="alerts"] .osc-toast')]
-          .filter((el) => !el.querySelector('[data-osc="alert.undo"]')) // the insert's (K247)
           .map((el) => el.textContent.replace(/\s+/g, ' ').trim()) };
     });
     await seam(page, 'message', SECOND, [0x90, 67, 100]);
