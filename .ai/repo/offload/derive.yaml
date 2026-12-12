@@ -1,0 +1,34 @@
+# The machines oscilla's build may run on instead of this Mac. The shared MacBook keeps a 35 GiB
+# disk floor and refuses builds below it, and a branch lands only with a rebuilt
+# dist/index.html (`npm run build`; CI's `build:check` compares it). `majordomus offload derive
+# <worktree>` sends the worktree's commits as a git bundle (tracked files only), waits its turn
+# in the host's FIFO queue, runs `remote.derive` in a worktree of its own and brings back the
+# tracked files it changed, staged. Nothing is committed or pushed.
+#
+# The queue and lock paths are the ones v6 and prismatic-majordomus declare, so every repository's
+# offloads to a host wait in one line and a host runs one at a time.
+schema: derive-offload/v1
+kind: derive-offload
+id: derive
+description: The machine that rebuilds oscilla's dist/index.html for a session.
+base: origin/main
+min_free_gib: 20
+queue:
+  directory: /tmp/offload-queue
+  lock: /tmp/offload-derive.lock
+  poll_seconds: 5
+  wait_max_seconds: 7200
+remote:
+  checkout: dev/oscilla
+  worktrees: dev/oscilla-wt
+  target: .cache/oscilla-offload-target
+  spool: /tmp
+  derive: scripts/offload/derive.sh
+  touch: [package.json]
+hosts:
+  # lundra: x86_64 Linux, 8 cores, 15 GB; GitHub over ssh, Node 22 under asdf (host-tools.txt).
+  # The second MacBook (3 GiB free) and the iMac (8 GiB free) were measured on 2026-12-08 and
+  # left out: neither has the free space, and neither has a checkout of oscilla.
+  - id: lundra
+    address: korczis@100.65.22.118
+    description: x86_64 Linux, 8 cores, 15 GB
