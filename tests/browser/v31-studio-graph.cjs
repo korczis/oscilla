@@ -2831,7 +2831,14 @@ function defineChecks() {
         };
         const toggleArm = async (label) => {
           const v0 = await read();
-          await page.click('[data-osc="keyboard.arm"]');
+          // U134: the switch stands in the status bar; on a phone it waits in its Akce menu,
+          // opened for the press and closed again if the press left it open.
+          const sw = page.locator('[data-osc="keyboard.arm"]');
+          const menu = '[data-osc="status.actionsMenu"]';
+          const inMenu = !(await sw.isVisible());
+          if (inMenu) await page.click(menu);
+          await sw.click();
+          if (inMenu && await sw.isVisible()) await page.click(menu);
           return settled(label, (v) => v.armed !== v0.armed && v.dock !== v0.dock);
         };
         const r = {};
