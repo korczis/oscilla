@@ -2102,8 +2102,13 @@ async function studioPlayPeak(page, what) {
     a.studioPlay();
     const buf = new Float32Array(e.analyser.fftSize);
     const w = { peak: 0 };
-    // The analyser's window lasts fftSize / sampleRate s; it is read in a fraction of that.
+    // The analyser's window lasts fftSize / sampleRate s; it is read in a fraction of that. A
+    // window is counted only once it lies wholly after Play: before that it still holds what
+    // sounded just before (the Synth's A, peak 0.07, read as the Studio's Play in CI).
+    const span = e.analyser.fftSize / e.ctx.sampleRate;
+    const from = e.ctx.currentTime + span;
     w.timer = setInterval(() => {
+      if (e.ctx.currentTime < from) return;
       e.analyser.getFloatTimeDomainData(buf);
       for (const x of buf) w.peak = Math.max(w.peak, Math.abs(x));
     }, (e.analyser.fftSize / e.ctx.sampleRate) * 250);
