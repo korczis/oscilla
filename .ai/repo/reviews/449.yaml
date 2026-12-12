@@ -1,53 +1,85 @@
 # Review verdict for pull request #449 (branch feat/g021-family-census): G021, one census of the UI
 # control families (M123, intent component-system), so a second knob, slider, switch, patch bay,
 # keyboard, app shell, envelope law, filter response or pad is found by a test, not by a reader.
-# Reviewed head 1f7664dd (21's merge of main 709e4e61, v3.24.2); base origin/main 709e4e61.
-# Reviewer: oscilla-a3 (claude-code 12f1e384). Disclosure: the reviewer built none of this change
-# (oscilla-21 did) and wrote only this file, in a detached review worktree at the reviewed head.
+# Round 3. Reviewed head e5b6d14f (after 5d98f68f, the merge of origin/main, and two fixes:
+# a06fc79a the derived total, its landing row and Czech copy; e5b6d14f four rendered keys main
+# added since the seed); base origin/main 5858f42c, which is the merge base (the branch is up to
+# date). Judged 2026-12-12 in a detached review worktree, ~/dev/oscilla-wt/review/449-verdict.
 #
-# The digest. origin/main's scripts/review-verdict.mjs --content --list --base-branch origin/main at
-# 1f7664dd (the branch's copy is identical to main's): 3f4207c0c002da4c30e5cd1820c7ef0d04408a1196221644
-# 63554165ab52ae24 over five guarded paths: .github/workflows/ci.yml, src/js/audio/envelope.js,
-# src/js/audio/filters.js, src/js/synth/view/face.js, src/js/synth/view/knob.js.
+# Reviewer: an independent reviewer subagent of claude-code session d5c540cb (orchestrate). It
+# built none of e5b6d14f and wrote only this file. The rounds before were oscilla-a3's (digests
+# 3f4207c0... and 49194f80...); this round replaces that stale record.
 #
-# What the guarded content changes. ci.yml: one comment, the studio job's step-bound sum 63 -> 78
-# (15 + 13 + 15 + 35, the #443 raise), under its 80-minute bound; no bound, step or pin changes.
-# envelope.js, filters.js, synth/view/knob.js: a "// ui-family: <id> model|skin" marker comment
-# only. face.js: the marker and data-ui-family="knob" on the knob's role element, an attribute no
-# code path reads for behaviour (the census and surface-census.cjs read it). No value, ARIA, audio
-# or scheduling line changes. Unguarded, read anyway: src/js/ui/catalog/families.js (the table,
-# pure constants), scripts/ui-catalog/families.mjs (the census: markers in the first 40 lines,
-# signatures on comment-stripped code, seven problem kinds), the markers and attributes in midi/,
-# charts/, ui/ and src/index.html, ui/synth/knob.js (header comment re-aligned plus its marker),
-# tests/unit/ui-families.test.mjs (the tree check, the table, the baseline's shape, eight mutation
-# tests), the 8 + 42 entry baseline, and the families check of tests/browser/surface-census.cjs.
-# tests/README.md, the merge's one hand resolution: the diff to main is exactly G021's two rows
-# (the surface-census row's families clause, the new ui-families row); main's U022 clause kept.
+# What changed since round 2. The previous digest 49194f80... is stale because main moved the
+# guarded files around the PR's edits, and because .github/workflows/ci.yml left the guarded set:
+# main now carries the studio job's 78-minute comment itself, so the PR no longer changes ci.yml.
+# The digest now (origin/main's scripts/review-verdict.mjs --content --list --head HEAD
+# --base-branch origin/main; the branch's copy is identical, the PR does not touch it):
+# 2bce377842b293264c829670f8eaae1cf936dae7b2e63529659a515b72131441 over four guarded paths,
+# src/js/audio/envelope.js, src/js/audio/filters.js, src/js/synth/view/face.js and
+# src/js/synth/view/knob.js.
 #
-# Evidence at 1f7664dd: npm test (node --test tests/unit, GITHUB_BASE_REF=main
-# GITHUB_EVENT_NAME=pull_request) 5019 pass, 0 fail, 1 skipped; fail-first (origin/main's
-# scripts/fail-first.mjs on the PR's title and body) proven by 1 of 1 file, every test of
-# ui-families.test.mjs fails on the base (assertion); node scripts/build.mjs reproduces the committed
-# dist/index.html byte for byte (no diff after the build). The browser half is 21's run
-# (surface-census.cjs 10/10 in chromium, firefox and webkit under file:// and http); the PR's CI
-# run is its gate.
+# The guarded content, read line by line in `git diff origin/main...HEAD`:
+# - envelope.js, filters.js, synth/view/knob.js: one "// ui-family: <id> model|skin <name>"
+#   comment line (plus a blank comment line) at the end of the header. No code line changes.
+# - face.js: the header marker "// ui-family: knob skin hardware", and data-ui-family="knob" added
+#   to the knob's role element in knobHtml. No code path reads data-ui-family for behaviour (grep:
+#   only the census, surface-census.cjs and the markup write or read it); value, ARIA, keys,
+#   audio and scheduling are untouched. Behaviour change: none beyond one attribute in the markup.
+# Unguarded, read: src/js/ui/catalog/families.js (the nine families, pure constants, Czech
+# `what`), scripts/ui-catalog/families.mjs (markers in the first 40 lines, signatures on
+# comment-stripped code, seven problem kinds), the markers and attributes in midi/, charts/, ui/,
+# src/index.html (data-ui-family="app-shell" on the banner, sidebar and page header) and
+# patch-bay.js, ui/synth/knob.js (its header realigned plus the model marker), scripts/landing/
+# copy.mjs (the ratchet's Czech row), tests/unit/ui-families.test.mjs, the baseline (9
+# duplicates, 46 rendered keys, total 55, held equal by the test), the families check of
+# tests/browser/surface-census.cjs and the two tests/README.md rows. e5b6d14f's diff is a sorted
+# rewrite of `rendered` plus four new keys (synth.pads.l.pad and synth.xy.pad role=slider, the
+# dual pad's role=switch, synth.arm), each with a why naming the landing after the seed.
 #
-# Round 2 at 9556147a (oscilla-21 merged main 3a3a5a58: #444 keys+pad, #490): the guarded edits are
-# byte for byte the ones judged at c081acd6 (the diff of the 5 guarded paths against each base is
-# identical); only main's context around them moved, so the digest is now 49194f80d541774076d6ed7e3c
-# 4433322eb84e0e30c6bdc248ea3c6520f8a44d. The ci.yml comment's 78 is right on main too: the studio
-# job's steps are bound 15, 13, 15 and 35 while main's own comment still says 20 = 63. The merge's one
-# conflict was unguarded (ui/kinds/xy-pad.js: main's trail and readout header plus the pad marker).
-# Evidence at 9556147a: npm test 5219 pass, 0 fail (GITHUB_BASE_REF=main GITHUB_EVENT_NAME=
-# pull_request); fail-first 1 of 1; 21's surface-census 10/10 in three engines over #444's XY view.
+# How it was judged (Node 22.20.0, node_modules linked, not committed):
+# - build:check exit 0: dist/index.html is up to date (3712457 bytes, v3.42.1, source d6011b4a3d2b).
+# - npm test (GITHUB_BASE_REF=main GITHUB_EVENT_NAME=pull_request) exit 0: 6162 tests, 6161 pass,
+#   0 fail, 1 skipped. Targeted: ui-families, facts, landing-lab, readme-landing-art,
+#   ui-catalog-czech, knowledge-integrity: 112/112.
+# - fail-first, origin/main's scripts/fail-first.mjs on the PR's title and body: exit 0, proven by
+#   1 of 1 file; all 11 tests of ui-families.test.mjs fail on the merge base (assertion).
+# - Source mutations on a scratch copy of src/js + scripts/ui-catalog + the test, each restored:
+#   M1  a new unmarked module defining SWEEP_DEG                  -> caught (unmarked)
+#   M2  the same module marked "knob model"                       -> caught (second-model)
+#   M3  ui/synth/knob.js's model marker removed                   -> caught (model-missing, unmarked)
+#   M4  envelope.js's marker removed (guarded)                    -> caught (model-missing, unmarked)
+#   M5  filters.js's marker removed (guarded)                     -> caught (model-missing, unmarked)
+#   M6  face.js's skin marker removed (guarded)                   -> caught (foreign-attr)
+#   M7  synth/view/knob.js's skin marker removed (guarded)        -> NOT caught (F5)
+#   M8  a chart marked "envelope skin" defining adsrEvents        -> caught (skin-logic)
+#   M9  a second biquadMagnitude                                  -> caught (unmarked)
+#   M10 a knob angle law under other names (ARC, knobAngle)       -> NOT caught (F2, known)
+#   M11 a baseline duplicate entry dropped                        -> caught (unmarked slider)
+#   M12 labs/dom.js's fill formula removed, its entry kept        -> caught (stale entry)
+#   M13 total off by one                                          -> caught
+# - Rendered half: surface-census.cjs in chromium from file:// on the head's dist: 10/10 (load 27
+#   at start, OSC_LOAD_MAX 40). Mutation R1: an <input type=range> and a <button role=switch>
+#   injected into a copy of dist's page header -> families fails with "slider rev.mut.range",
+#   "switch rev.mut.switch" (and the extra unmarked page.header), exit 1. Firefox, webkit and
+#   http were not run here; the builder's 10/10 in three engines and CI run 48997928491 (queued
+#   when this was written) decide them.
 #
-# Verdict: merge. F1 and F2 are follow-ups for G022-G030, not defects of this slice.
+# Findings: none blocks. F1 and F2 carry over from round 2 (still true at e5b6d14f); F4 and F5
+# are new; all are follow-ups for G022-G030, not defects of this slice.
+#
+# Verdict: merge. The guarded change is comment markers and one inert attribute; the census bites
+# on every problem kind it claims (M1-M6, M8, M9, M11-M13, R1) and its known blind spots are
+# recorded below.
+
 schema: review-verdict/v1
 pr: 449
 verdict: merge
-reviewer: oscilla-a3 (claude-code 12f1e384)
-content: 49194f80d541774076d6ed7e3c4433322eb84e0e30c6bdc248ea3c6520f8a44d
+reviewer: "independent reviewer subagent of claude-code session d5c540cb (orchestrate), built none of e5b6d14f6f275a4054c6e8f488720beb8b2d6354"
+content: 2bce377842b293264c829670f8eaae1cf936dae7b2e63529659a515b72131441
 findings:
-  - { id: F1, severity: P3, status: open, title: "the baseline refuses a stale entry but not a new one: a PR can add a duplicate and its baseline entry together; compare against the base branch's copy (as source-size-baseline's raises ledger does) in a G022-G030 slice" }
-  - { id: F2, severity: P3, status: open, title: "the signatures are name-based (SWEEP_DEG, isBlack, cablePath, adsrEvents ...): a re-implementation under other names escapes the source census and is caught only by the rendered data-ui-family half; widen per family as its slice chooses the model" }
-  - { id: F3, severity: P3, status: closed, title: "the merge's tests/README.md resolution keeps main's U022 clause and adds only G021's two rows (checked against origin/main)" }
+  - { id: F1, severity: P3, status: open, title: "the baseline refuses a stale entry but not a new one: a PR can add a duplicate and its baseline entry together (this branch grew rendered by four and duplicates by record-switch.js as main landed them); compare against the base branch's copy in a G022-G030 slice" }
+  - { id: F2, severity: P3, status: open, title: "the source signatures are name-based (SWEEP_DEG, isBlack, cablePath, adsrEvents ...): M10, a knob angle law under other names, escapes the source census; only the rendered half sees it" }
+  - { id: F3, severity: P3, status: closed, title: "round 2's tests/README.md resolution kept main's U022 clause; the diff to main is still exactly G021's two rows" }
+  - { id: F4, severity: P3, status: open, title: "the rendered half has no pad role: the pad surfaces' role=slider (synth.xy.pad, synth.pads.l.pad) are filed as slider debt under G023, though the pad has its model (ui/kinds/xy-pad.js) and G030 owns them; G030 should render data-ui-family=pad and skip slider roles inside it, as the knob does" }
+  - { id: F5, severity: P3, status: open, title: "a skin marker is descriptive only: removing synth/view/knob.js's 'knob skin panel' marker passes (M7), since the skin neither defines the value law nor writes data-ui-family; harmless today (it is then a consumer), worth a check when skins are enumerated" }
