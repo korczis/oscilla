@@ -320,7 +320,7 @@ function walkJudge(p) {
   const S = window.OSCILLA.studio;
   const shown = (el) => {
     const r = el && el.getClientRects().length ? el.getBoundingClientRect() : null;
-    return !!r && (r.width > 0 || r.height > 0);
+    return !!r && r.width > 0 && r.height > 0;
   };
   const open = (id) => !!(document.getElementById(id) || {}).open;
   const active = document.activeElement;

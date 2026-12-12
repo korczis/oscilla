@@ -348,10 +348,11 @@ const icon = (id) => svg('svg', { class: 'w-5 h-5', 'aria-hidden': 'true' },
   [svg('use', { href: `#${id}` })]);
 /** The selector of the elements carrying a catalogue hook (a declared one, never built here). */
 const hookSelector = (hook) => `[data-osc=${JSON.stringify(String(hook))}]`;
-/** Laid out with a box (an empty 0 x 0 container is not shown: nothing there takes focus). */
+/** Laid out with a box of some area (an empty container, 0 x 0 or a collapsed 0-high row such as
+ * the recovery notice with no draft, is not shown: nothing there is seen or takes focus). */
 const shownEl = (el) => {
   const r = el && el.getClientRects().length ? el.getBoundingClientRect() : null;
-  return !!r && (r.width > 0 || r.height > 0);
+  return !!r && r.width > 0 && r.height > 0;
 };
 /** The element of the first of `hooks` on the page, a shown one first. */
 function elementOf(doc, hooks) {
