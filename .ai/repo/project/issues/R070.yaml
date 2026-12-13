@@ -1,0 +1,22 @@
+id: R070
+milestone: M011
+serves:
+  - "release-provenance#gate-runs-every-suite"
+title: "Lundra keeps OSCILLA's short jobs inside their bounds, or they leave it"
+slug: lundra-short-jobs-capacity
+priority: p1
+profile: routine
+owner: "repository owner"
+objective: "Train #685's first run (49115997769, 2026-12-13 13:35Z) lost two lundra jobs with no defect in the change: 'changes' exceeded its 8-minute bound (it takes seconds on an idle runner) and the '.ai layer' runner 'lost communication with the server'. Lundra read at 13:55Z: load 80 on 8 cores, 12 GiB free of 454 (98 %), four rust-lld links of the ghrunner (prismatic-majordomus) runners at 10-14 % memory each, 53 ghrunner and 15 ghoscilla processes. The train's next run (49120400029, head 28a45f7e6) lost two more: the knowledge job's facts-majordomus test killed `majordomus plan roadmap --json` at its 180 s spawn limit (status null; it takes seconds on an idle machine) and review-verdict was cancelled. Q119 put OSCILLA's short jobs there (b23db3808) to leave the hosted queue; R065 and R066 already widened and fixed them. The remaining cause is lundra's capacity, which is the owner's: cap the other runners' concurrency on lundra, free its disk, or decide that the gate-path jobs (changes, gate, fail-first, review-verdict) go back to ubuntu-24.04. Meanwhile R071 (#686, train #685) moved the knowledge job back to ubuntu-24.04, narrowing Q119 a second time after b23db3808 (review of #685, R6): it returns to the shared hosted pool Q119 answered, and the owner may reverse it."
+why: "Every lost lundra job costs a pull request a full CI round under strict branch protection: about 70 minutes."
+scope:
+  - ".github/workflows/ci.yml"
+  - ".github/workflows/main-checks.yml"
+depends_on: ["Q119"]
+acceptance_criteria:
+  - "The owner's choice is recorded verbatim here, and ten consecutive OSCILLA runs lose no lundra job to a bound or a lost runner."
+validation:
+  - "manual"
+evidence_required:
+  - "owner_decision"
+created_at: 2026-12-13
