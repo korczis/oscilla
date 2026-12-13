@@ -466,6 +466,9 @@ const evaluateApp = (page, fn, arg) => page.evaluate(([src, a, untilMax]) => {
         await sleep(3);
       }
     };
+    // s seconds of audio on the current context's clock: what a check means by 'let it play',
+    // which a starved runner renders slower than real time; bounded by untilAudio's deadline.
+    const audioFor = (s) => untilAudio(window.OSCILLA.engine.ctx.currentTime + s);
     // Deadline-based teardown probe. Polls until the audio graph is empty or maxS of audio time
     // passed, and reports: after (audio time when the poll SAW it empty), stopAt (the latest
     // time a stop() takes effect on the audio clock for the oscillators live at t0 or started
@@ -552,7 +555,7 @@ async function runBrowser() {
       // stop (graceful), with silence after the release
       a.release = 30;
       a.play('hold');
-      await sleep(250);
+      await audioFor(0.25);
       let tS = e.ctx.currentTime;
       a.stop();
       out.stop = await gone(tS, 0.5);
@@ -560,7 +563,7 @@ async function runBrowser() {
       out.stopTail = T.stats(tS + 0.02 + 0.03 + 0.03, tS + 0.2).peak;
       // stopNow
       a.play('hold');
-      await sleep(200);
+      await audioFor(0.2);
       tS = e.ctx.currentTime;
       a.stopNow();
       out.stopNow = await gone(tS, 0.5);
@@ -583,10 +586,10 @@ async function runBrowser() {
       a.setPattern('tone');
       a.setContinuous(true);
       a.toggleLatch();
-      await sleep(200);
+      await audioFor(0.2);
       out.beforeSwitch = T.liveOscs();
       a.setMode('dual');
-      await sleep(300);
+      await audioFor(0.3);
       out.afterSwitch = { oscs: T.liveOscs(), type: e.voice && e.voice.plan.type, voices: e.voices.size };
       tS = e.ctx.currentTime;
       a.stop();
@@ -1054,12 +1057,12 @@ async function runBrowser() {
       a.safetyLimit = 5;
       const take = async (setup) => {
         setup();
-        await sleep(30);
+        await audioFor(0.03);
         a.play('hold');
         const t = e.voice.t0;
-        await sleep(450);
+        await audioFor(0.45);
         a.stopNow();
-        await sleep(80);
+        await audioFor(0.08);
         await T.waitRec(t + 0.45);
         return +T.stats(t, t + 0.45).peak.toFixed(4);
       };
@@ -1077,17 +1080,17 @@ async function runBrowser() {
       e.trim.disconnect();
       e.trim.connect(e.analyser);
       a.release = 3000;
-      await sleep(50);
+      await audioFor(0.05);
       const tR = e.ctx.currentTime;
       let maxVoices = 0;
       let maxOscs = 0;
       for (let i = 0; i < 20; i++) {
         a.play('hold');
-        await sleep(50);
+        await audioFor(0.05);
         a.stop();
         maxVoices = Math.max(maxVoices, e.voices.size);
         maxOscs = Math.max(maxOscs, T.liveOscs());
-        await sleep(50);
+        await audioFor(0.05);
         maxVoices = Math.max(maxVoices, e.voices.size);
         maxOscs = Math.max(maxOscs, T.liveOscs());
       }
@@ -1095,7 +1098,7 @@ async function runBrowser() {
       await T.waitRec(tE + 0.05);
       out.retrigger = { peak: +T.stats(tR, tE + 0.05).peak.toFixed(4), maxVoices, maxOscs };
       a.stopNow();
-      await sleep(100);
+      await audioFor(0.1);
       e.trim.disconnect();
       e.trim.connect(e.ceiling);
       a.release = 30;
@@ -1131,10 +1134,10 @@ async function runBrowser() {
       const measure = async (name, fn) => {
         const takes = [];
         for (let k = 0; k < 3; k++) {
-          await sleep(60);
+          await audioFor(0.06);
           const tA = e.ctx.currentTime;
           await fn();
-          await sleep(250);
+          await audioFor(0.25);
           const tB = e.ctx.currentTime;
           await T.waitRec(tB);
           const s = T.stats(tA, tB);
@@ -1143,20 +1146,20 @@ async function runBrowser() {
         const ratios = takes.map((x) => x.ratio).sort((p, q) => p - q);
         out[name] = { ratio: ratios[1], n: Math.min(...takes.map((x) => x.n)), takes };
       };
-      await measure('stop', async () => { a.play('hold'); await sleep(250); a.stop(); });
-      await measure('escape', async () => { a.play('hold'); await sleep(250); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
-      await measure('retrigger', async () => { a.play('hold'); await sleep(200); a.play('hold'); await sleep(200); a.stopNow(); });
+      await measure('stop', async () => { a.play('hold'); await audioFor(0.25); a.stop(); });
+      await measure('escape', async () => { a.play('hold'); await audioFor(0.25); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+      await measure('retrigger', async () => { a.play('hold'); await audioFor(0.2); a.play('hold'); await audioFor(0.2); a.stopNow(); });
       await measure('waveform', async () => {
-        a.play('hold'); await sleep(200);
-        a.setWaveform('triangle'); await sleep(200);
-        a.setWaveform('sine'); await sleep(200);
+        a.play('hold'); await audioFor(0.2);
+        a.setWaveform('triangle'); await audioFor(0.2);
+        a.setWaveform('sine'); await audioFor(0.2);
         a.stopNow();
       });
       a.attack = 500;
-      await measure('midAttackStop', async () => { a.play('hold'); await sleep(200); a.stop(); });
+      await measure('midAttackStop', async () => { a.play('hold'); await audioFor(0.2); a.stop(); });
       a.attack = 500; a.release = 3000;
       await measure('midAttackEscapeInRelease', async () => {
-        a.play('hold'); await sleep(200); a.stop(); await sleep(150);
+        a.play('hold'); await audioFor(0.2); a.stop(); await audioFor(0.15);
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
       });
       a.attack = 10; a.release = 300;
@@ -1192,13 +1195,13 @@ async function runBrowser() {
         T.params.length = 0;
         T.logParams = true;
         setup();
-        await sleep(5);
+        await audioFor(0.005);
         const ok = a.play(a.isProgrammed ? 'trigger' : 'hold');
-        await sleep(40);
+        await audioFor(0.04);
         const v = e.voice;
         if (v) plans.push([label, v.plan]);
         a.stopNow();
-        await sleep(30);
+        await audioFor(0.03);
         T.logParams = false;
         if (ok) runs++;
         for (const p of T.params) {
@@ -1280,9 +1283,9 @@ async function runBrowser() {
       const res = {};
       a.release = 3000;
       a.play('hold');
-      await sleep(300);
+      await audioFor(0.3);
       a.stop();
-      await sleep(100);
+      await audioFor(0.1);
       const tEsc = e.ctx.currentTime;
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
       res.escape = await gone(tEsc, 1);
@@ -1294,7 +1297,7 @@ async function runBrowser() {
       const revoke = async (start) => {
         a.setContinuous(true);
         await start();
-        await sleep(300);
+        await audioFor(0.3);
         const was = !!e.voice;
         const t = e.ctx.currentTime;
         a.setContinuous(false);
@@ -1304,7 +1307,7 @@ async function runBrowser() {
       };
       res.latch = await revoke(async () => { a.setMode('playground'); a.setPattern('tone'); a.toggleLatch(); });
       res.hold = await revoke(async () => { a.play('hold'); });
-      res.sweep = await revoke(async () => { a.setMode('sweep'); a.sweep.durationMs = 500; a.setSweepRepeat('continuous'); await sleep(20); a.trigger(); });
+      res.sweep = await revoke(async () => { a.setMode('sweep'); a.sweep.durationMs = 500; a.setSweepRepeat('continuous'); await audioFor(0.02); a.trigger(); });
       res.sweepRepeat = a.sweep.repeat;
       a.setMode('playground');
       return res;
@@ -1332,7 +1335,7 @@ async function runBrowser() {
       Object.assign(a.dual.b, { freq: 446, wave: 'sine', gain: 100, detune: 0 });
       a.dual.levelA = 80; a.dual.levelB = 80;
       a.setStereo(true);
-      await sleep(30);
+      await audioFor(0.03);
       a.play('hold');
       let t = e.voice.t0;
       await untilAudio(t + 1.3);
@@ -1346,10 +1349,10 @@ async function runBrowser() {
       out.stereo.crossL = db(out.stereo.L446 / out.stereo.L440);
       out.stereo.crossR = db(out.stereo.R440 / out.stereo.R446);
       // beating: 440 + 442 mono, RMS every 20 ms over 2 s
-      await sleep(100);
+      await audioFor(0.1);
       a.dual.b.freq = 442;
       a.setStereo(false);
-      await sleep(30);
+      await audioFor(0.03);
       a.play('hold');
       t = e.voice.t0;
       await untilAudio(t + 2.3);
@@ -1370,7 +1373,7 @@ async function runBrowser() {
       a.setMode('playground');
       a.setPattern('pulse');
       Object.assign(a.pp.pulse, { pulseMs: 150, pauseMs: 150, reps: 4 });
-      await sleep(30);
+      await audioFor(0.03);
       a.trigger();
       t = e.voice.t0;
       await untilAudio(t + 1.3);
@@ -1409,7 +1412,7 @@ async function runBrowser() {
       a.safetyLimit = 2;
       a.setPattern('finite');
       a.duration = 10000;
-      await sleep(30);
+      await audioFor(0.03);
       out.finiteText = a.transportText;
       for (const mode of ['trigger', 'hold']) {
         a.play(mode);
@@ -1419,7 +1422,7 @@ async function runBrowser() {
       }
       a.setMode('sweep');
       Object.assign(a.sweep, { start: 200, end: 2000, durationMs: 10000, repeat: 'once', direction: 'up' });
-      await sleep(30);
+      await audioFor(0.03);
       out.sweepText = a.transportText;
       a.trigger();
       let t = e.voice.t0;
@@ -1427,7 +1430,7 @@ async function runBrowser() {
       // continuous sweep, 20 ms passes: scheduled ahead in bounded slices and topped up
       a.setContinuous(true);
       Object.assign(a.sweep, { durationMs: 20, repeat: 'continuous' });
-      await sleep(30);
+      await audioFor(0.03);
       out.contText = a.transportText;
       T.params.length = 0;
       T.logParams = true;
@@ -1481,25 +1484,25 @@ async function runBrowser() {
       a.setContinuous(true);
       a.setFrequency(1000);
       a.toggleLatch();
-      await sleep(300);
+      await audioFor(0.3);
       a.setPattern('siren');
       Object.assign(a.pp.siren, { min: 300, max: 330, rate: 0.2 });
-      await sleep(600);
+      await audioFor(0.6);
       out.siren = { type: e.voice && e.voice.plan.type, hz: peakHz(), oscs: T.liveOscs() };
       a.setPattern('tone');
       a.setFrequency(440);
-      await sleep(400);
+      await audioFor(0.4);
       out.tone = { type: e.voice && e.voice.plan.type, hz: peakHz(), oscs: T.liveOscs() };
       // dual live update with large detune: one glide per oscillator, never above the clamp
       a.setMode('dual');
       Object.assign(a.dual.a, { freq: 1000, detune: 0 });
-      await sleep(300);
+      await audioFor(0.3);
       T.params.length = 0;
       T.logParams = true;
       Object.assign(a.dual.a, { freq: 2000, detune: -1200 });
-      await sleep(200);
+      await audioFor(0.2);
       Object.assign(a.dual.a, { freq: 20000, detune: 1200 });
-      await sleep(200);
+      await audioFor(0.2);
       T.logParams = false;
       const fr = T.params.filter((p) => p.type === 'Oscillator' && p.name === 'frequency');
       out.dual = {
@@ -1510,7 +1513,7 @@ async function runBrowser() {
       a.stopNow();
       a.setContinuous(false);
       a.setMode('playground');
-      await sleep(100);
+      await audioFor(0.1);
       // plans: FM never through zero, extremes listed in freqs, dual stores sounding frequency
       const env = { safeMax: 20000, continuous: false };
       const fm = O.buildPlan({ source: 'single', pattern: 'fm', frequency: 100, pp: { fm: { depthHz: 5000, modFreq: 5 } } }, env).plan;
@@ -1545,7 +1548,7 @@ async function runBrowser() {
       while (!(T.rec && T.rec.ready && T.rec.chunks.length > 2 && e.state === 'running') && Date.now() - start < 6000) await sleep(20);
       out.masterAtStart = +e.master.gain.value.toFixed(4);
       a.setGainPct(Math.round(Math.sqrt(0.08 / 0.25) * 100));
-      await sleep(150);
+      await audioFor(0.15);
       // suspended context the browser will not resume: status is honest and no RELEASING
       // appears on the wall clock
       await e.ctx.suspend();
@@ -1554,27 +1557,33 @@ async function runBrowser() {
       a.duration = 300;
       a.trigger();
       out.suspendedStatus = a.status;
-      await sleep(600);
+      // The audio clock is frozen here, so this window is wall time: the status is watched for
+      // 600 ms, twice the tone's 300 ms, and the first status other than SUSPENDED is kept.
       out.suspendedLater = a.status;
+      for (const w0 = Date.now(); Date.now() - w0 < 600 && out.suspendedLater === 'SUSPENDED';) {
+        await sleep(10);
+        out.suspendedLater = a.status;
+      }
       delete e.ctx.resume;
       await e.ctx.resume();
-      await sleep(50);
+      await audioFor(0.05);
       out.resumedStatus = a.status;
       a.stopNow();
-      await sleep(100);
+      await audioFor(0.1);
       // a context closed from outside is rebuilt on the next play
       const old = e.ctx;
       await old.close();
-      await sleep(100);
+      // closed: its clock stops, so wait (bounded) until the engine has discarded it
+      for (const w0 = Date.now(); e.ctx === old && Date.now() - w0 < 3000;) await sleep(10);
       out.afterClose = { ctx: !!e.ctx, voices: e.voices.size };
       a.setPattern('tone');
       const ok = a.play('hold');
       const t = Date.now();
       while (e.state !== 'running' && Date.now() - t < 3000) await sleep(20);
-      await sleep(200);
+      await audioFor(0.2);
       out.rebuilt = { ok, fresh: e.ctx !== old, state: e.state, voice: !!e.voice, status: a.status };
       a.stopNow();
-      await sleep(100);
+      await audioFor(0.1);
       out.rebuiltStop = { oscs: T.liveOscs(), nodes: e.activeNodeCount };
       return out;
     });
@@ -1602,7 +1611,9 @@ async function runBrowser() {
       await a.toggleMic();
       const s = T.streams[T.streams.length - 1];
       s.getTracks()[0].dispatchEvent(new Event('ended'));
-      await sleep(50);
+      for (const w0 = Date.now(); (a.micActive || e.mic) && Date.now() - w0 < 3000;) {
+        await sleep(10);
+      }
       out.endedClears = !a.micActive && !e.mic && s.getTracks().every((t) => t.readyState === 'ended');
       out.alerts = a.alerts.map((x) => x.title);
       // graph setup throws after permission: every track is stopped, the error is reported
@@ -1650,7 +1661,7 @@ async function runBrowser() {
       // The next sound after 250 ms of silence: the window before its onset and its first 6 ms.
       const next = async () => {
         tone();
-        await sleep(250);
+        await audioFor(0.25);
         a.play('hold');
         const t0 = e.voice.t0;
         await untilAudio(t0 + 0.1);
@@ -1831,10 +1842,10 @@ async function runBrowser() {
       const measure = async (name, fn) => {
         const takes = [];
         for (let k = 0; k < 3; k++) {
-          await sleep(60);
+          await audioFor(0.06);
           const tA = e.ctx.currentTime;
           const extra = await fn();
-          await sleep(250);
+          await audioFor(0.25);
           const tB = e.ctx.currentTime;
           await T.waitRec(tB);
           const s = T.stats(tA, tB);
@@ -1846,22 +1857,22 @@ async function runBrowser() {
       // ADSR (envelope.js through makeAdsrEnvelope), released in the middle of a 500 ms attack
       await measure('adsrMidAttackRelease', async () => {
         e.play(plan, { ...base, adsr: { a: 0.5, d: 0.2, s: 0.6, r: 0.05 }, envelope: V2.adsrEnvelope });
-        await sleep(200);
+        await audioFor(0.2);
         e.release();
       });
       // filter insert, updated live, then STOP
       await measure('filterInsertStop', async () => {
         e.play(plan, { ...base, inserts: [(ctx, track) => V2.createFilterStage(ctx, { type: 'lowpass', frequency: 2000 }, { track })] });
-        await sleep(150);
+        await audioFor(0.15);
         e.updateInserts([{ type: 'lowpass', frequency: 600 }]);
-        await sleep(150);
+        await audioFor(0.15);
         e.stopAll();
       });
       // additive PeriodicWave, then back to the sine with clearPeriodicWave (dip)
       await measure('periodicWaveClear', async () => {
         const wave = V2.buildPeriodicWave(e.ctx, [{ n: 1, gain: 1, phase: 0 }, { n: 2, gain: 0.3, phase: 0 }]).wave;
         e.play(plan, { ...base, periodicWave: wave });
-        await sleep(200);
+        await audioFor(0.2);
         const v = e.voice;
         const tClear = e.ctx.currentTime;
         const cleared = e.clearPeriodicWave();
@@ -1879,7 +1890,7 @@ async function runBrowser() {
         e.stopAll();
         return { cleared, type, dipEnded, swapAfterS };
       });
-      await sleep(200);
+      await audioFor(0.2);
       out.final = { oscs: T.liveOscs(), nodes: e.activeNodeCount, voices: e.voices.size };
       return out;
     });
