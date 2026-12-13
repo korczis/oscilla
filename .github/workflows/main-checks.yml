@@ -68,7 +68,11 @@ jobs:
     # ci.yml's knowledge job: the pinned `majordomus doctor`, same version and digest (held equal
     # to ci.yml's by tests/unit/majordomus-pin-one-source.test.mjs).
     name: .ai layer (majordomus doctor, the pinned release)
-    runs-on: [self-hosted, linux, oscilla]
+    # Hosted, not lundra (R071): on lundra, shared at loads of 70 to 89, `majordomus plan roadmap
+    # --json` outlived its 180 s spawn bound in two runs in a row (49120400029 and Main checks
+    # of 1845c21bd; 14 s on a developer Mac), after the doctor timeouts of R065, the locale of
+    # R066 and a lost runner (R070). The job waits beside the browser legs, off the critical path.
+    runs-on: ubuntu-24.04
     # 40, not 15 (R065): on lundra, which other work shares, the doctor step took 4 min at a
     # load of 16 and was still running at the 15-minute job bound at a load of 70 to 89 (runs
     # 49071190257 and Main checks of 895c4b941, every other check green); a hosted runner

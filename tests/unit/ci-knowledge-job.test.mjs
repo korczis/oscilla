@@ -285,3 +285,19 @@ test('the knowledge job runs doctor in C numbers on any runner locale', () => {
   assert.doesNotMatch(/^ {4}env:\n((?: {6}.*\n)+)/m.exec(bare)[1], /LC_ALL/,
     'the check reads the line it guards');
 });
+
+test('R071: the knowledge job runs on a hosted runner in both workflows', () => {
+  // On lundra, shared at loads of 70 to 89, `majordomus plan roadmap --json` outlived its 180 s
+  // spawn bound twice in a row (run 49120400029, Main checks of 1845c21bd) after R065, R066 and
+  // a lost runner (R070); the job runs where the pinned Majordomus was measured to fit.
+  const main = readFileSync(path.join(ROOT, '.github/workflows/main-checks.yml'), 'utf8');
+  const mainJob = main.slice(main.indexOf('\n  knowledge:\n') + 1)
+    .split(/\n {2}[a-z][\w-]*:\n/)[0];
+  const runsOn = (text) => /^ {4}runs-on: (.+)$/m.exec(text)?.[1];
+  for (const [file, text] of [['ci.yml', job('knowledge')], ['main-checks.yml', mainJob]]) {
+    assert.equal(runsOn(text), 'ubuntu-24.04', `${file}: the knowledge job runs hosted`);
+  }
+  const lundra = job('knowledge').replace(/^ {4}runs-on: .+$/m,
+    '    runs-on: [self-hosted, linux, oscilla]');
+  assert.notEqual(runsOn(lundra), 'ubuntu-24.04', 'the check reads the line it guards');
+});
