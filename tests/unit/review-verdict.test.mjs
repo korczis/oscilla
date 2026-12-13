@@ -171,6 +171,7 @@ test('the guarded paths are the rule\'s list', () => {
     'scripts/ci-workflow-rules.mjs', 'scripts/yaml-subset.mjs',
     'tests/unit/review-verdict.test.mjs', 'tests/unit/fail-first.test.mjs',
     'tests/unit/ci-workflows.test.mjs', 'tests/unit/ci-knowledge-job.test.mjs',
+    'tests/unit/ci-main-browser-gate.test.mjs',
     'tests/unit/yaml-subset.test.mjs', 'tests/unit/base-rule.test.mjs',
     'tests/unit/fixtures/git-repo.mjs']);
   for (const f of ['src/js/audio/voice.js', 'src/js/analysis/peak.js',
@@ -192,6 +193,19 @@ test('the guarded paths are the rule\'s list', () => {
   for (const f of GUARDED.filter((g) => !g.endsWith('*'))) {
     assert.ok(existsSync(path.join(ROOT, f)), `${f} exists`);
   }
+});
+
+// project.review-verdict v3 (R069): the test that holds the browser gate's bounds above the
+// longest measured chain is guarded like the knowledge job's, so lowering LONGEST_MEASURED_MIN
+// or the margin together with the workflow's bounds needs a reviewer's verdict.
+test('R069: a PR weakening the browser gate\'s margin test needs a verdict', (t) => {
+  const repo = fixture({ 'tests/unit/ci-main-browser-gate.test.mjs':
+    'export const LONGEST_MEASURED_MIN = 40;\n' });
+  t.after(() => repo.dispose());
+  const r = check(repo);
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /tests\/unit\/ci-main-browser-gate\.test\.mjs/);
+  assert.match(r.out, /REFUSED: \.ai\/repo\/reviews\/42\.yaml is not in the head commit/);
 });
 
 // The incidents the rule's rationale cites, by the src/js files their pull requests changed
