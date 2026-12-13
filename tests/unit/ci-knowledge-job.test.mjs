@@ -269,3 +269,19 @@ test('R065: the knowledge job keeps a margin over its steps on a loaded lundra',
   const tight = job('knowledge').replace(/^ {4}timeout-minutes: \d+$/m, '    timeout-minutes: 30');
   assert.match(marginProblems(tight).join(), /outlast the job's 30/, 'a job bound without margin');
 });
+
+test('the knowledge job runs doctor in C numbers on any runner locale', () => {
+  // Lundra's runners inherit LC_NUMERIC=hr_HR.UTF-8; the pinned Majordomus reads EPOCHREALTIME,
+  // whose separator follows the locale, and a comma there made doctor exit 1 at random (run
+  // 49098610686). The job's env pins the locale in both workflows.
+  const main = readFileSync(path.join(ROOT, '.github/workflows/main-checks.yml'), 'utf8');
+  const mainJob = main.slice(main.indexOf('\n  knowledge:\n') + 1)
+    .split(/\n {2}[a-z][\w-]*:\n/)[0];
+  for (const [file, text] of [['ci.yml', job('knowledge')], ['main-checks.yml', mainJob]]) {
+    const env = /^ {4}env:\n((?: {6}.*\n)+)/m.exec(text)?.[1] ?? '';
+    assert.match(env, /^ {6}LC_ALL: C\.UTF-8$/m, `${file}: the knowledge job sets LC_ALL`);
+  }
+  const bare = job('knowledge').replace(/^ {6}LC_ALL: .*\n/m, '');
+  assert.doesNotMatch(/^ {4}env:\n((?: {6}.*\n)+)/m.exec(bare)[1], /LC_ALL/,
+    'the check reads the line it guards');
+});

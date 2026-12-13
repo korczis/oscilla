@@ -76,6 +76,11 @@ jobs:
     # Off the critical path: the browser legs run beside it for about 45 minutes.
     timeout-minutes: 40
     env:
+      # C numbers: lundra's runners inherit LC_NUMERIC=hr_HR.UTF-8 from /etc/default/locale,
+      # and the pinned Majordomus's mj_ms strips only a '.' from EPOCHREALTIME, so bash read
+      # 1797158602,042 - 1797158028,099 as the comma operator and an octal 099 and doctor
+      # exited 1 with every check passing (run 49098610686, #662).
+      LC_ALL: C.UTF-8
       MJ_VERSION: 1.0.1
       MJ_TARGET: x86_64-unknown-linux-gnu
       MJ_SHA256: 524adfd3f2a3fdb3314f53f8c134e4050be5f9ebc31018b70fa9c7d5a940ae77
