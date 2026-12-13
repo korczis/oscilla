@@ -1,0 +1,21 @@
+id: R062
+milestone: M011
+serves:
+  - "release-provenance#gate-runs-every-suite"
+title: "Lundra's OSCILLA runners keep disk and toolchain in bounds"
+slug: lundra-runners-disk-and-node
+priority: p3
+profile: implementation
+objective: "Independent review of #671 (verdict .ai/repo/reviews/671.yaml, 2026-12-12), finding R6: lundra's disk was 94 % full with five _work trees of about 1.4 GB each, and setup-node keeps the first Node 22.x it cached while the hosted image moves on. A documented provisioning script prunes _work and the tool cache and states the Node line."
+why: "A full disk on the runner host stops every short job and with it gate."
+scope:
+  - "docs/"
+  - "scripts/"
+depends_on: ["Q119"]
+acceptance_criteria:
+  - "The provisioning and pruning steps are in the repository and a run of them on lundra is recorded with its before and after free space."
+validation:
+  - "npm run verify"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-12

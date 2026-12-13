@@ -5,18 +5,8 @@
       "timer-sleep": 55,
       "counted-poll": 1
     },
-    "tests/browser/fixtures/sequencer-fixture.js": {
-      "timer-sleep": 1,
-      "counted-poll": 2
-    },
     "tests/browser/live-smoke.cjs": {
       "timer-sleep": 1
-    },
-    "tests/browser/v3-ui.cjs": {
-      "raw-playwright": 1,
-      "unbounded-wait": 4,
-      "timer-sleep": 14,
-      "fixed-frame-window": 1
     }
   }
 }
