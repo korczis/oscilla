@@ -5,10 +5,6 @@
       "timer-sleep": 55,
       "counted-poll": 1
     },
-    "tests/browser/engine-v1port.cjs": {
-      "timer-sleep": 52,
-      "counted-poll": 6
-    },
     "tests/browser/fixtures/sequencer-fixture.js": {
       "timer-sleep": 1,
       "counted-poll": 2
