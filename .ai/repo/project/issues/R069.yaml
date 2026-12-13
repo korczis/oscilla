@@ -1,0 +1,21 @@
+id: R069
+milestone: M011
+serves:
+  - "release-provenance#gate-runs-every-suite"
+title: "The browser gate's margin test is guarded like the knowledge job's"
+slug: guard-browser-gate-margin-test
+priority: p3
+profile: implementation
+objective: "Review of #685, finding R3: tests/unit/ci-main-browser-gate.test.mjs (R067) is outside the review-verdict GUARDED list, so a later PR can lower LONGEST_MEASURED_MIN or the 1.2 factor together with the workflow's bounds without a reviewer's verdict, while tests/unit/ci-knowledge-job.test.mjs is guarded. Adding it takes a new version of rule project.review-verdict and its program's list."
+why: "A bound held by a test that can be weakened without review is held by nothing."
+scope:
+  - "scripts/review-verdict.mjs"
+  - ".ai/repo/rules/project/"
+  - "tests/unit/review-verdict.test.mjs"
+acceptance_criteria:
+  - "scripts/review-verdict.mjs lists tests/unit/ci-main-browser-gate.test.mjs as guarded, the rule's new version names it, and a unit test fails without it."
+validation:
+  - "npm run verify"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-13
