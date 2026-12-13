@@ -1,0 +1,24 @@
+id: Q118
+milestone: M011
+serves:
+  - "release-provenance#gate-runs-every-suite"
+title: "Owner decision: main drops the up-to-date requirement (strict off) behind the post-merge Main checks, and CI capacity grows by a paid plan"
+slug: "owner-decision-strict-off-and-ci-capacity"
+priority: p0
+profile: routine
+owner: "repository owner"
+objective: "Record the owner's answers of 2026-12-12 after seventeen days without a merge to main (last merge 5858f42c6, #660, 2026-11-25). Measured that day: the account's 20 concurrent hosted jobs were held by prismatic-majordomus (about eight queued `validate` runs of 25 jobs each), OSCILLA runs waited 30+ minutes before their first job, and branch protection on main was `strict: true`, so every merge made every other green pull request BEHIND and re-ran its full CI."
+why: "With strict on and a shared 20-job pool, landing is serial and N waiting pull requests cost about N squared CI rounds; the post-merge guard Main checks (E044, .github/workflows/main-checks.yml) already runs unit, doctor and the browser gate in three engines on every merge commit, which is what the owner's earlier decision of 2026-10-30 (strict off) relied on."
+current_state: "Decided by the owner on 2026-12-12 at about 15:45Z in Claude Code session d5c540cb-8337-40ff-b1c5-1dbb5588077f (/orchestrate) through AskUserQuestion. Verbatim: Question 1: \"CI is the real bottleneck: the whole account gets 20 concurrent GitHub Actions jobs. prismatic-majordomus currently has ~8 'validate' runs of 25 jobs each queued ahead of OSCILLA, so OSCILLA PRs sit 'queued' for 30+ min before a single job starts (now: 0 running, ~30 queued account-wide). Which capacity fix do you authorize?\" Options: \"Mesh self-hosted runners (Recommended)\", \"Throttle majordomus CI\", \"Upgrade GitHub plan\". Answer: \"Upgrade GitHub plan, a lundra neni v mesh a nic nedela?\" Question 2: \"Branch protection on main is 'strict: true': every merge makes every other green PR BEHIND, so each one reruns its full ~45 min CI (N PRs cost ~N² CI). Merge queue is not available on a user-owned repo. Turn strict off?\" Options: \"Off + post-merge guard (Recommended)\", \"Keep strict\", \"Move repo to an org\". Answer: \"Off + post-merge guard (Recommended)\". Follow-up measured in the same session: lundra (mesh node 25c9758f, the hub) is in the mesh and trusted; it runs two prismatic-majordomus runners, an algoglyph runner and a GitLab runner, at a load of about 16 on 8 cores, and runs nothing for OSCILLA. The plan upgrade and the protection change are owner actions (billing; branch protection)."
+scope:
+  - ".ai/repo/project/issues/Q118.yaml"
+depends_on: []
+acceptance_criteria:
+  - "The questions, their options and the owner's answers are quoted verbatim in this record with the session id and time."
+  - "GET repos/korczis/oscilla/branches/main/protection/required_status_checks reports strict false and contexts [gate]."
+  - "Main checks runs on every push to main and a red run names the merge commit that turned it red (E044)."
+validation:
+  - "manual"
+evidence_required:
+  - "owner_decision"
+created_at: 2026-12-12
