@@ -1,0 +1,22 @@
+id: R072
+milestone: M011
+serves:
+  - "release-provenance#gate-runs-every-suite"
+title: "The knowledge job's comments say lundra is its history, not its host"
+slug: knowledge-job-comments-hosted
+priority: p3
+profile: implementation
+objective: "Review of train #685 (R5): after R071 the knowledge job runs on ubuntu-24.04, but the LC_ALL note ('lundra's runners inherit...'), R065's '40, not 15 ... on lundra' and the R065 test's name 'on a loaded lundra' still read as if lundra were its host. They should say these bounds and the locale pin are a defence measured on lundra and kept for a self-hosted runner."
+why: "A comment that names the wrong host sends the next reader to the wrong machine."
+scope:
+  - ".github/workflows/ci.yml"
+  - ".github/workflows/main-checks.yml"
+  - "tests/unit/ci-knowledge-job.test.mjs"
+depends_on: []
+acceptance_criteria:
+  - "No comment or test name in the knowledge jobs or their test says the job runs on lundra; the R065 and R066 notes say what they defend against."
+validation:
+  - "npm run verify"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-13
