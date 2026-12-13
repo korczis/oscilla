@@ -10,6 +10,7 @@ objective: "Run 49071190257 (#662, 2026-12-13): the .ai layer job on lundra-osci
 why: "Since #671 (Q119) the short jobs run on lundra, which other work shares; a job with no margin turns host load into a red gate on a green change, and each red gate costs a full rerun under branch protection's strict mode."
 scope:
   - ".github/workflows/ci.yml"
+  - ".github/workflows/main-checks.yml"
   - "tests/unit/"
 depends_on: ["Q119"]
 acceptance_criteria:
