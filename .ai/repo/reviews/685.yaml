@@ -97,13 +97,53 @@
 # outside GUARDED, so it can be rewritten with its constant and message without a verdict.
 # #681's R1 and R2 (P3) stay carried. Verdict: merge. No P0 or P1.
 
+# Re-judged at 29db4e4a3 (2026-12-13, same reviewer, same worktree, read-only apart from this
+# file). Since b3be5e1a6: origin/main 1845c21bd (#662) merged at 28a45f7e6 (main changed none of
+# the 3 guarded files since d7b99722a; the merge base is now 1845c21bd); a fifth member, #686
+# (ci/knowledge-hosted, 1eee66e95, merged at 1f93ce542); #683's c3a12ec6e (merged at 29db4e4a3,
+# tests/browser/qa-regressions.cjs, unguarded). The digest, recomputed with origin/main's
+# program at 29db4e4a3: dc4de665... over the same 3 guarded paths. `git diff 1eee66e95 HEAD` on
+# them is empty: the guarded content is #681 + #682 (as judged above) + #686.
+#
+# #686 (both knowledge jobs: runs-on [self-hosted, linux, oscilla] -> ubuntu-24.04, a comment,
+# and the test "R071: the knowledge job runs on a hosted runner in both workflows"):
+# - The claim, read with gh: Main checks 49119835391 (1845c21bd), the .ai layer job failed in
+#   "The /lab/ milestone status is majordomus plan roadmap --json's" step with "spawnSync
+#   majordomus ETIMEDOUT" (job 151098371098 log); the train's run 49120400029, attempt 1, job
+#   151104166504 on lundra-oscilla-1, failed in the same step after 3 min 5 s (the 180 s spawn
+#   bound). Twice in a row on lundra holds.
+# - Nothing in the job assumes lundra: between 06b590bab^ (the last hosted version) and now the
+#   job's steps differ only in their bounds (15 -> 40 job, 5 -> 10 roadmap, doctor 20) and the
+#   LC_ALL env; checkout fetch-depth 0, curl, gh, sha256sum, tar, timeout, jq and $RUNNER_TEMP
+#   are on the ubuntu-24.04 image, the archive is x86_64 glibc, and the job never calls
+#   ci-install.sh. ubuntu-24.04 is a pinned image (ci-workflow-rules.mjs exit 0); the jobs that
+#   stay on lundra (changes, fail-first, review-verdict, gate, flake-ledger, report) are
+#   unchanged. The two knowledge jobs stay equal (main-checks.test.mjs).
+# - LC_ALL: harmless on hosted (C.UTF-8 is its default) and still the defence if the job moves
+#   back; the 40/10/20 bounds stay valid, generous for the about 2 min a hosted doctor takes.
+# - The test reads `^ {4}runs-on:` inside each knowledge job. In scratch copies (git archive of
+#   HEAD) it fails on 28a45f7e6's workflows (the only failure), on the lundra label in ci.yml
+#   only and in main-checks.yml only, on ubuntu-latest, and on a runs-on at 6 spaces; with
+#   main-checks' knowledge job renamed, its slice is the file header, runsOn is undefined and
+#   it fails (main-checks.test.mjs fails too), so it does not pass vacuously.
+# - c3a12ec6e (unguarded): the waits go through `until` with a named 5 s deadline
+#   (project.bounded-test-timing); not judged further here.
+# Checks at 29db4e4a3: scripts/ci-workflow-rules.mjs exit 0; node --test base-rule, ci-changes,
+# ci-gates-model, ci-knowledge-job, ci-main-browser-gate, ci-workflows, facts-majordomus,
+# main-checks, majordomus-pin-one-source, majordomus-pin, release-ci-receipt, review-verdict:
+# 163/163, exit 0 (Node 22.20.0).
+# New findings R5-R7 (P3); R1, R2, R4 stay closed, R3 open. Verdict: merge. No P0 or P1.
+
 schema: review-verdict/v1
 pr: 685
 verdict: merge
-reviewer: "independent reviewer subagent of Claude Code (Opus 5.5), built none of e7c01f2aa, 2c68a914f, 28ce3fe68 nor the train ba423ff26"
-content: b5f6435f7d97bd3112cadf35e7b8259508122b9b678b6a281e2c893cc0e6b39f
+reviewer: "independent reviewer subagent of Claude Code (Opus 5.5), built none of e7c01f2aa, 2c68a914f, 28ce3fe68, 1eee66e95 nor the train 29db4e4a3"
+content: dc4de66594da87c498430ef4f5065227f5466c2a807bd580b6661626829670ce
 findings:
   - { id: R1, severity: P2, status: closed, title: "the 61 min basis was the cut, not the chain (about 67 min); closed by 28ce3fe68: step 81 = 67 x 1.2, job 114" }
   - { id: R2, severity: P3, status: closed, title: "the step's older comment said the job bounds 90; rewritten in 28ce3fe68" }
   - { id: R3, severity: P3, status: open, title: "ci-main-browser-gate.test.mjs is not guarded; its constants can be weakened without a verdict" }
   - { id: R4, severity: P3, status: closed, title: "the old-definition rebuild relied on '$160' falling back to $1 + '60'; a function replacer in 28ce3fe68" }
+  - { id: R5, severity: P3, status: open, title: "after #686 the comments still name lundra as the job's host: the LC_ALL note, R065's '40, not 15 ... on lundra', and the R065 test 'on a loaded lundra'; say they are history and LC_ALL a defence" }
+  - { id: R6, severity: P3, status: open, title: "R071 narrows owner decision Q119 (every OSCILLA job on lundra) a second time after b23db3808; the job rejoins the shared 20-job hosted pool Q119 answered; record it against Q119" }
+  - { id: R7, severity: P3, status: open, title: "#686's branch is built on the train head 28a45f7e6, so PR #686 alone against main carries the whole train; it lands only through #685" }
