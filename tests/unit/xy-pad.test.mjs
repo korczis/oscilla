@@ -412,7 +412,7 @@ test('a document with an xy-pad is refused by name by a registry without the typ
 // ---------------------------------------------------------------- the pad kind's lost capture
 
 /** mountXyPad on a DOM just big enough: each selector one fake element, events recorded. */
-async function mountedPad() {
+async function mountedPad(extra = {}) {
   const { mountXyPad } = await import('../../src/js/ui/kinds/xy-pad.js');
   const el = () => {
     const on = new Map();
@@ -439,7 +439,7 @@ async function mountedPad() {
   const view = mountXyPad(host, { label: 'pad', description: 'd', cells: [{ label: '1' }],
     x: { key: 'x', label: 'X', type: 'integer', min: 0, max: 3, step: 1, default: 1 },
     y: { key: 'y', label: 'Y', type: 'number', min: 0, max: 1, default: 0 },
-    value: { x: 1, y: 0 }, onGate: (open, v, why) => gates.push([open, why]) });
+    value: { x: 1, y: 0 }, onGate: (open, v, why) => gates.push([open, why]), ...extra });
   const surface = host.querySelector('[data-xy-surface]');
   const restore = () => {
     view.destroy();
@@ -573,4 +573,135 @@ test('the kind: a pad hidden by a place change keeps a held Enter or pointer unt
   } finally {
     a.restore();
   }
+});
+
+// U154 (review R1 and R6 of #672): a held Enter whose focus a click took to the navigation or to
+// nothing outlives that click only when the click changed the place; a click on empty panel
+// space, a WebKit button click (focus to nothing) or the link of the place already shown ends it.
+test('placeKeepsKeyed: only a click that changes the place keeps a held Enter (U154)',
+  async () => {
+    const { placeKeepsKeyed } = await import('../../src/js/ui/kinds/xy-pad.js');
+    assert.equal(typeof placeKeepsKeyed, 'function');
+    assert.equal(placeKeepsKeyed({ from: 'synth', to: 'studio', shown: true }), true,
+      'the navigation changed the place; the pad may still be shown (a wide window)');
+    assert.equal(placeKeepsKeyed({ from: 'synth', to: 'synth', shown: true }), false,
+      'a click on empty space or on the link of the place shown');
+    assert.equal(placeKeepsKeyed({ from: 'synth', to: 'synth', shown: false }), false,
+      'the place reader decides, not the box');
+    assert.equal(placeKeepsKeyed({ shown: false }), true, 'no reader: the click hid the pad');
+    assert.equal(placeKeepsKeyed({ shown: true }), false, 'no reader: the pad still shown');
+  });
+
+/** A focus target with its own data-osc: closest() matches [data-osc^="…"] against it. */
+const marked = (osc) => ({ inPad: false, dataset: { osc },
+  closest(sel) {
+    const m = /^\[data-osc\^="([^"]+)"\]$/.exec(sel);
+    return m && osc.startsWith(m[1]) ? this : null;
+  } });
+
+test('the kind: a held Enter taken by a click sounds on only when the click changes the place '
+  + '(U154)', async () => {
+  let where = 'synth';
+  const a = await mountedPad({ place: () => where });
+  a.group.contains = (t) => !!t && t.inPad === true;
+  const win = globalThis.window;
+  const doc = globalThis.document;
+  const enter = () => a.group.fire('keydown', { key: 'Enter', target: a.surface });
+  /** Enter held, the focus taken by `to`, then the click (its handler sets `then`). */
+  const taken = (to, then) => {
+    a.gates.length = 0;
+    enter();
+    a.group.fire('focusout', { relatedTarget: to });
+    assert.equal(a.view.model.gated, true, 'the click decides, not the focus');
+    assert.ok(win.on.has('click'), 'the click is heard on the window');
+    where = then;
+    win.fire('click');
+    assert.equal(win.on.has('click'), false, 'heard once');
+  };
+  try {
+    // A click on empty panel space (and a WebKit button click): focus to nothing, no change.
+    taken(null, 'synth');
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'blur']], 'empty space ends it');
+    assert.equal(doc.on.has('keyup'), false, 'and its key listener goes with it');
+    // The navigation's link of the place already shown: no change, it ends.
+    taken(marked('nav.synth'), 'synth');
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'blur']], 'the link of this place');
+    // The navigation's link to another place (chromium, firefox: the link has the focus).
+    taken(marked('nav.studio'), 'studio');
+    assert.equal(a.view.model.gated, true, 'a place change keeps it (U149)');
+    doc.fire('keyup', { key: 'Enter' });
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'release']], 'its keyup ends it');
+    // The same link in WebKit, whose mousedown gives the focus to nothing.
+    where = 'synth';
+    taken(null, 'studio');
+    assert.equal(a.view.model.gated, true, 'a place change keeps it, focus to nothing too');
+    doc.fire('keyup', { key: 'Enter' });
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'release']]);
+    // Released before any click: the pending judgement goes with the gate.
+    where = 'synth';
+    a.gates.length = 0;
+    enter();
+    a.group.fire('focusout', { relatedTarget: null });
+    doc.fire('keyup', { key: 'Enter' });
+    assert.equal(win.on.has('click'), false, 'nothing waits for a click once released');
+  } finally {
+    a.restore();
+  }
+});
+
+test('the kind without a place reader: the click keeps a held Enter only when it hid the pad '
+  + '(U154)', async () => {
+  const a = await mountedPad();
+  let box = { left: 0, top: 0, width: 100, height: 100 };
+  a.surface.getBoundingClientRect = () => box;
+  a.group.contains = (t) => !!t && t.inPad === true;
+  const win = globalThis.window;
+  const enter = () => a.group.fire('keydown', { key: 'Enter', target: a.surface });
+  try {
+    enter();
+    a.group.fire('focusout', { relatedTarget: marked('nav.studio') });
+    box = { left: 0, top: 0, width: 0, height: 0 };
+    win.fire('click');
+    assert.equal(a.view.model.gated, true, 'the click hid the pad: it sounds on');
+    globalThis.document.fire('keyup', { key: 'Enter' });
+    box = { left: 0, top: 0, width: 100, height: 100 };
+    a.gates.length = 0;
+    enter();
+    a.group.fire('focusout', { relatedTarget: marked('nav.studio') });
+    win.fire('click');
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'blur']], 'still shown: it ends');
+  } finally {
+    a.restore();
+  }
+});
+
+test('a key\'s repeated activation of the navigation link of the place shown changes nothing '
+  + '(U154, R6 of #672)', async () => {
+  const { createOscillaUi } = await import('../../src/js/ui/app.js');
+  const ui = createOscillaUi({ storedAnalysisTab: null });
+  const calls = [];
+  const cmp = { workspace: 'studio', drawerOpen: false, navQuery: 'q', closeDrawer() {},
+    setWorkspace: (m, o) => calls.push([m, o]) };
+  const click = (mode, detail, pointerType = 'mouse') => {
+    let prevented = false;
+    ui.navItem(mode)['@click'].call(cmp, { button: 0, detail, pointerType,
+      preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  // A key's click, as each engine sends it (probed): WebKit and Chromium detail 0, Firefox
+  // detail 1 with no pointer type.
+  assert.equal(click('studio', 0, ''), true, 'the link\'s own navigation is still prevented');
+  click('studio', 1, '');
+  assert.deepEqual(calls, [], 'Enter (or its autorepeat) on the link of the place shown');
+  assert.equal(cmp.navQuery, 'q');
+  click('studio', 1);
+  assert.deepEqual(calls, [['studio', { focusHeading: false }]], 'a pointer\'s click still goes');
+  calls.length = 0;
+  click('synth', 0, '');
+  assert.deepEqual(calls, [['synth', { focusHeading: false }]], 'Enter on another place\'s link');
+  calls.length = 0;
+  cmp.drawerOpen = true;
+  click('studio', 0, '');
+  assert.deepEqual(calls, [['studio', { focusHeading: true }]],
+    'the phone\'s drawer closes over it');
 });

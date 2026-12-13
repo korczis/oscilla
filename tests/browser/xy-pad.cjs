@@ -71,6 +71,14 @@
 //              holds nothing and silences; the Synth stays armed and Escape then brings the
 //              runtime census to 0; U149: the same with the switch made by a real click on the
 //              navigation's Studio link, which takes the focus while the pad is still shown
+//   x-enter-place  (U154) a held Enter outlives the click that takes its focus only when that
+//              click changes the place: a click on empty page space (the page header: focus to
+//              nothing in every engine) ends it at once (gate closed, nothing held, silent);
+//              then in the Studio with the Synth's navigation link focused, its Enter switches
+//              to the Synth (setWorkspace counted once: the count sees a press) and the held
+//              key's autorepeat (keydown repeat:true) on that link calls setWorkspace no more
+//              (Firefox and WebKit activate a link on each repeat, Chromium does not); the
+//              navigation click to another place is x-release-leave's U149 leg
 //   x-release-owner  (K167) a held pad is released when another workspace's player (the
 //              Pattern Sequencer) takes the audio owner: gate closed, no held note, the
 //              transport stopped; once that player stops, silent and census 0
@@ -809,6 +817,60 @@ function defineChecks() {
     const after = await releasedAll(page, 'Escape after leaving stops the armed Synth');
     return { ok: armed, detail: armed ? undefined : 'the Synth stays armed after leaving (Q114)',
       keyLeft, keyUp, navLeft, navUp, pointerLeft, pointerUp, after };
+  });
+
+  // U154 (review R1 and R6 of #672): the U149 exemption is a place change's, not any click's.
+  def('x-enter-place', async ({ page }) => {
+    await holdEnter(page, 'empty space');
+    await page.locator('[data-osc="page.header"]').click(); // a gesture, on no control
+    let c = null;
+    await until(async () => {
+      c = await census(page);
+      return c.pressed === 'false' && c.held === 0;
+    }, { ms: SOUND_MS, what: 'a click on empty page space ends the held Enter' })
+      .catch((e) => { throw new Error(`${e.message}; census ${JSON.stringify(c)}`); });
+    const space = { ...c, rmsDb: Number((await silent(page, 'empty space: silent')).rmsDb
+      .toFixed(1)) };
+    await page.keyboard.up('Enter');
+    // The navigation link focused, Enter held on it: count the switches it asks for.
+    await page.evaluate(() => {
+      const app = window.OSCILLA.app;
+      app.setWorkspace('studio');
+      window.__oscSwitches = [];
+      const own = app.setWorkspace;
+      app.setWorkspace = function counted(...a) {
+        window.__oscSwitches.push(a[0]);
+        return own.apply(this, a);
+      };
+    });
+    const link = page.locator('[data-osc="nav.synth"]');
+    await until(() => page.evaluate(() => window.OSCILLA.app.workspace === 'studio'),
+      { ms: 5000, what: 'the Studio shown' });
+    await link.focus();
+    await page.keyboard.down('Enter');
+    const switched = () => page.evaluate(() => [...window.__oscSwitches]);
+    await until(async () => (await switched()).length === 1
+      && await page.evaluate(() => window.OSCILLA.app.workspace === 'synth'),
+    { ms: 5000, what: 'Enter on the Synth link switches once' });
+    const repeats = await page.evaluate(() => {
+      const seen = [];
+      const note = (e) => { if (e.key === 'Enter') seen.push(e.repeat); };
+      window.addEventListener('keydown', note, true);
+      window.__oscRepeats = { seen, off: () => window.removeEventListener('keydown', note, true) };
+      return true;
+    });
+    for (let i = 0; i < 3; i += 1) await page.keyboard.down('Enter'); // the autorepeat
+    const seen = await page.evaluate(() => {
+      window.__oscRepeats.off();
+      return window.__oscRepeats.seen;
+    });
+    await page.keyboard.up('Enter');
+    const after = await switched();
+    const focus = await page.evaluate(() => (document.activeElement || {}).dataset?.osc || null);
+    const ok = repeats && seen.length === 3 && seen.every((r) => r === true)
+      && after.length === 1;
+    return { ok, detail: ok ? undefined : 'a repeated Enter on the focused link switched again',
+      space, seen, after, focus };
   });
 
   def('x-release-owner', async ({ page }) => {

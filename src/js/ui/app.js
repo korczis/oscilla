@@ -563,6 +563,14 @@ export function createOscillaUi({ storedAnalysisTab = storageGet(ANALYSIS_TAB_KE
           // tab or window, as the browser does with any link.
           if (e.button > 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
           e.preventDefault();
+          // U154: a key's activation of the link to the place already shown changes nothing.
+          // A held Enter's autorepeat activates the focused link on every repeat in Firefox and
+          // WebKit (after a click on it while the XY pad's Enter is held), and each would mark
+          // the panels, emit the mode and scroll again. A key's click has no pointer: detail 0
+          // (WebKit, Chromium), or detail 1 with pointerType '' (Firefox). A pointer's click,
+          // and the phone's drawer, still go on.
+          const byKey = e.detail === 0 || e.pointerType === '';
+          if (byKey && this.workspace === mode && !this.drawerOpen) return;
           this.navQuery = '';
           // On a phone the drawer closes over the workspace chosen and focus moves to its
           // heading; on a desktop it stays on the link that was pressed.
