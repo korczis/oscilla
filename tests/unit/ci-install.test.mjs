@@ -32,6 +32,8 @@ const UBUNTU_DEB822 = 'Types: deb\nURIs: mirror+file:/etc/apt/apt-mirrors.txt\n'
   + 'Suites: noble noble-updates\nComponents: main universe\n';
 const SECURITY_LIST = 'deb http://security.ubuntu.com/ubuntu noble-security main\n';
 const MICROSOFT = 'deb [arch=amd64] https://packages.microsoft.com/ubuntu/24.04/prod noble main\n';
+const FOREIGN_DEB822 = 'Types: deb\nURIs: https://cli.github.com/packages\n'
+  + 'Suites: stable\nComponents: main\n';
 const COMMENTED = '# deb http://archive.ubuntu.com/ubuntu noble main\n'
   + 'deb https://apt.example.com/repo stable main\n';
 
@@ -41,8 +43,10 @@ test('ci-install sets aside every apt source that is not the Ubuntu archive', ()
     'security.list': SECURITY_LIST,
     'microsoft-prod.list': MICROSOFT,
     'third-party.list': COMMENTED,
+    'github-cli.sources': FOREIGN_DEB822,
   });
   assert.deepEqual(listing, [
+    'github-cli.sources.oscilla-disabled',
     'microsoft-prod.list.oscilla-disabled',
     'security.list',
     'third-party.list.oscilla-disabled',
@@ -52,7 +56,7 @@ test('ci-install sets aside every apt source that is not the Ubuntu archive', ()
   assert.match(out, /set aside third-party\.list/, 'a commented Ubuntu line does not keep it');
 });
 
-test('ci-install runs nothing when sourced, and sets sources aside before its first apt run', () => {
+test('ci-install runs nothing sourced, and sets sources aside before its first apt run', () => {
   const { listing } = dropIn({});
   assert.deepEqual(listing, [], 'an empty directory stays empty');
   const text = readFileSync(SCRIPT, 'utf8');
