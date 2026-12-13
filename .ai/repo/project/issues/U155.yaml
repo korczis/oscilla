@@ -1,0 +1,21 @@
+id: U155
+milestone: M124
+serves:
+  - "one-instrument#see-what-sounds"
+title: "The XY pad's unit stand-in answers closest() from its own data-osc"
+slug: xy-pad-unit-closest-honest
+priority: p3
+profile: implementation
+objective: "Review of #672 (U149), finding R5: in tests/unit/xy-pad.test.mjs the focused element's stand-in answers closest() from the selector's text, not from its own data-osc, so widening the exemption selector to '[data-osc^=\"nav.\"],[data-osc]' (mutation M7: a held Enter survives a focus to any marked control, K167 broken) passes all 252 unit tests; only the browser check x-keys would see it. Also finding R3: tests/README.md (unit/xy-pad.test.mjs and x-release-leave rows) and the header of xy-pad.js name U142 only, not U149."
+why: "A unit test whose fake cannot fail on the mutation it exists to catch guards nothing."
+scope:
+  - "tests/unit/xy-pad.test.mjs"
+  - "tests/README.md"
+  - "src/js/ui/kinds/xy-pad.js"
+acceptance_criteria:
+  - "The stand-in matches the selector against its own data-osc, and mutation M7 fails a unit test; tests/README.md and the xy-pad.js header name U149."
+validation:
+  - "npm run verify"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-13
