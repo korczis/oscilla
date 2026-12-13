@@ -26,9 +26,6 @@
       "unbounded-wait": 4,
       "timer-sleep": 14,
       "fixed-frame-window": 1
-    },
-    "tests/browser/v31-studio-graph.cjs": {
-      "timer-sleep": 23
     }
   }
 }
