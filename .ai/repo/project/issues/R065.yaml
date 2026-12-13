@@ -1,0 +1,23 @@
+id: R065
+milestone: M011
+serves:
+  - "release-provenance#gate-runs-every-suite"
+title: "The .ai layer job keeps a margin under lundra's load: its doctor step is bounded below the job and prints its duration"
+slug: ai-layer-margin-on-lundra
+priority: p1
+profile: implementation
+objective: "Run 49071190257 (#662, 2026-12-13): the .ai layer job on lundra-oscilla-2 started 05:21:27Z and was cancelled at 05:37:28Z by its 15-minute job timeout while majordomus doctor ran; every check of that run passed, and the gate failed on the cancelled job alone. The same job took 4 to 8 minutes on lundra in the six runs before it. Lundra's load average was 70 to 89 on 8 cores at 08:18Z. The same happened to Main checks of 895c4b941 (lundra-oscilla-1, 05:09 to 05:25Z). A hosted runner takes about 2 minutes for the step, lundra 4 to 10. Bound the doctor step by its own timeout under the job's, give the job a margin over its steps, and print the duration, so a slow host fails the step by name rather than the job by cancellation. No retry: the cause is a starved CPU, and a second run would double the time."
+why: "Since #671 (Q119) the short jobs run on lundra, which other work shares; a job with no margin turns host load into a red gate on a green change, and each red gate costs a full rerun under branch protection's strict mode."
+scope:
+  - ".github/workflows/ci.yml"
+  - ".github/workflows/main-checks.yml"
+  - "tests/unit/"
+depends_on: ["Q119"]
+acceptance_criteria:
+  - "The doctor step carries a timeout-minutes of its own, and the steps' bounds plus five minutes fit the job's, in ci.yml and main-checks.yml, guarded by a unit test proven against the definition that lost run 49071190257."
+  - "The step prints its duration, so a run shows how close it came to the bound."
+validation:
+  - "npm run verify"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-13
