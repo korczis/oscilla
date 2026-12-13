@@ -324,8 +324,11 @@
       "datetime": "2026-11-22T06:03:52+01:00"
     },
     {
+      "release": "3.43",
       "title": "Sonda nad každou plochou a zvuk, který přežije změnu místa",
-      "summary": "Sonda je list nad každou pracovní plochou, který ukazuje, co právě zní na výstupu: na tabletu a výš stojí v navigaci, na telefonu čeká v nabídce Akce stavového řádku a Escape ji zavře jako první; nové načtení vrátí nástroj, laboratoře, patch Synthu i sekvenci; zvuk hraje dál při přechodu mezi plochami, jen běžící měření se zastaví, a klávesy i MIDI hrají přes běžící sekvenci"
+      "summary": "Sonda je list nad každou pracovní plochou, který ukazuje, co právě zní na výstupu: na tabletu a výš stojí v navigaci, na telefonu čeká v nabídce Akce stavového řádku a Escape ji zavře jako první; nové načtení vrátí nástroj, laboratoře, patch Synthu i sekvenci; zvuk hraje dál při přechodu mezi plochami, jen běžící měření se zastaví, a klávesy i MIDI hrají přes běžící sekvenci",
+      "commit": "c388541",
+      "datetime": "2026-12-13T21:15:38+01:00"
     }
   ]
 }
