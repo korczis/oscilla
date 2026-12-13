@@ -486,13 +486,31 @@ test('a train\'s judgement of a member needs verdict merge and a reason, for tha
   assert.match(trainCheck(repo, prJson(t)).out, /members must be a list/);
 });
 
-test('a train member with no verdict file of its own (no guarded path) passes', (t) => {
+// R068: the reason given for a member without a verdict of its own is true. In a train that
+// changes a guarded path the train's verdict judges it (#682 changed a workflow and was told
+// it "changed no guarded path"); in one that changes none, none is needed.
+test('R068: a train member with no verdict of its own is judged by the train\'s verdict', (t) => {
   const { repo, digest } = train(t, {});
   repo.commit('train verdict', { [VERDICT_FILE]: trainVerdict(digest) });
   const r = trainCheck(repo, prJson(t));
   assert.equal(r.status, 0, r.out);
-  assert.match(r.out, /member #303: no verdict of its own/);
-  assert.match(r.out, /member #304: no verdict of its own/);
+  for (const n of [303, 304]) {
+    assert.match(r.out, new RegExp(`member #${n}: no verdict of its own; judged by the train's`
+      + ' verdict, which covers the 1 guarded path\\(s\\) the train changes'));
+  }
+  assert.doesNotMatch(r.out, /changed no guarded path/);
+});
+
+test('R068: in a train that changes no guarded path a member needs no verdict', (t) => {
+  const repo = fixture({ 'README.md': 'changed\n' });
+  t.after(() => repo.dispose());
+  const r = trainCheck(repo, prJson(t));
+  assert.equal(r.status, 0, r.out);
+  for (const n of [303, 304]) {
+    assert.match(r.out, new RegExp(`member #${n}: no verdict of its own, and none needed: the`
+      + ' train changes no guarded path'));
+  }
+  assert.match(r.out, /none of the 1 changed path\(s\) is guarded; no verdict needed/);
 });
 
 test('a train whose members\' own verdicts are all merge passes', (t) => {
