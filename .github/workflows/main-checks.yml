@@ -140,7 +140,8 @@ jobs:
   browser:
     name: Browser gate (${{ matrix.browser }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # Its steps' bounds (15 + 13 + 75 min) and 5 min for the unbounded ones (R067).
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
@@ -170,8 +171,11 @@ jobs:
         # past 15 min on a hosted runner (~20 min measured, run 41333897971). WebKit's chain with
         # merge train 3's journeys and suites: cross-links ends at 25.7 min (run 41582489422) and
         # the 30-minute bound ran out in first-screen; the job bounds 90 (webkit after the Pro shell ran test:browser to the 45-minute cut, #443).
+        # WebKit's chain took 44-61 min on main's last twelve runs (59 at 1159f1bd1); the 60-minute
+        # bound cut it at d7b99722a (run 49098561526), so the bound is the longest measured x 1.2
+        # (R067).
         run: mkdir -p logs && npm run test:browser 2>&1 | tee logs/browser-${{ matrix.browser }}.log
-        timeout-minutes: 60
+        timeout-minutes: 75
       - name: Upload the log on failure
         if: failure()
         uses: actions/upload-artifact@v7
