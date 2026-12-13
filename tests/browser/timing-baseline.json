@@ -16,11 +16,6 @@
     "tests/browser/live-smoke.cjs": {
       "timer-sleep": 1
     },
-    "tests/browser/qa-regressions.cjs": {
-      "counted-poll": 3,
-      "timer-sleep": 24,
-      "fixed-rate": 1
-    },
     "tests/browser/v3-ui.cjs": {
       "raw-playwright": 1,
       "unbounded-wait": 4,
