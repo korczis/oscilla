@@ -32,7 +32,7 @@ completed_event: sha256:d55210f2b556299e04cfe76acdc0dc8d706bc924c9a3a4920a054a41
 evidence:
   - covers: "verified"
     type: ci
-    command: "grep -rnE 'synthLeave|leave\(\)' src/js/synth; npm run verify; node tests/browser/synth.cjs (CI browser legs of #662)"
+    command: "grep -rnE 'synthLeave|leave[(][)]' src/js/synth; npm run verify; node tests/browser/synth.cjs (CI browser legs of #662)"
     result: "Landed by #662, main 1845c21bd, served by Pages (index.html commit 1845c21bd, Public smoke chromium/firefox/webkit green, run 49119835359): no synthLeave or sink leave() in src/js/synth and no comment that leaving disarms; #662's six browser legs green in three engines (run 49102517530, firefox leg 1 and webkit leg 2 green on re-run after a runner timeout); reviewer verdict .ai/repo/reviews/662.yaml."
     artifact: "https://github.com/korczis/oscilla/pull/662"
     commit: 1845c21bd7d3787a8432a3d37ce2e95a636213a5
