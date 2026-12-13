@@ -1,0 +1,21 @@
+id: R061
+milestone: M011
+serves:
+  - "release-provenance#gate-runs-every-suite"
+title: "A short job whose runner is offline fails within a bound instead of waiting a day in the queue"
+slug: offline-runner-fails-bounded
+priority: p3
+profile: implementation
+objective: "Independent review of #671 (verdict .ai/repo/reviews/671.yaml, 2026-12-12), finding R5: timeout-minutes does not bound the wait for a runner; with lundra offline every gate waits up to 24 h. A bounded watchdog (cadence or Main checks) reports a job of a pull request queued longer than a stated bound on the oscilla label and names the runner state."
+why: "Bound every waiter: a gate that hangs for a day is the stall this repository had for 17 days."
+scope:
+  - ".github/workflows/cadence.yml"
+  - "scripts/"
+depends_on: ["Q119"]
+acceptance_criteria:
+  - "A job queued on the oscilla label past the bound is reported with the runners' state, proven by a unit test of the classifier."
+validation:
+  - "npm run verify"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-12
