@@ -240,8 +240,11 @@ const H = {
     await page.evaluate(() => { window.__oscSamePage = true; });
     await page.reload({ waitUntil: 'load', timeout: 3000 }).catch(() => {});
     page.off('dialog', onDialog);
-    await sleep(150);
-    const stayed = await page.evaluate(() => window.__oscSamePage === true).catch(() => false);
+    // Settled when a document has loaded: the one that stayed (the flag is still set) or the
+    // new one (no flag). While the new document is coming in, evaluate fails: poll again.
+    const doc = await H.until(() => page.evaluate(() => (document.readyState === 'complete'
+      ? { same: window.__oscSamePage === true } : null)).catch(() => null), (v) => !!v, 5000);
+    const stayed = !!doc && doc.same;
     if (!stayed) await H.ready(page);
     return { dialog, stayed };
   },
@@ -262,8 +265,11 @@ const H = {
       await page.evaluate((d) => (d === 'back' ? window.history.back()
         : window.history.forward()), dir);
       await H.until(() => page.evaluate(() => window.location.href), (h) => h !== before);
+      // Settled when the application shows the workspace the address names; the frames then
+      // let the switch's $nextTick (enter, focus) run before the state is read.
+      await H.until(() => H.state(page), (s) => s.workspace === s.dataMode
+        && s.workspace === (H.params(s.hash).m || 'playground'));
       await H.frames(page, 4);
-      await sleep(100);
       return { ...(await H.state(page)), dialogs };
     } catch (e) {
       // Back left the application (no history entry of its own): say where it went.
@@ -1549,9 +1555,8 @@ function defineChecks() {
     const before = await H.state(page);
     await page.focus('.osc-skip');
     await page.keyboard.press('Enter');
-    await H.frames(page);
-    await sleep(150);
-    const after = await H.state(page);
+    // The skip link's act is the focus move; a fragment navigation would come with it.
+    const after = await H.until(() => H.state(page), (s) => s.focus === 'osc-main');
     await page.close();
     return { ...H.verdict({
       addressKept: after.hash === before.hash && after.workspace === 'measure',

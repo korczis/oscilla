@@ -1,0 +1,103 @@
+# Review verdict for pull request #662 (fix/synth-leave-followups): the Synth's leave code
+# without callers goes (U141); the XY pad's held note survives a place change (U142), both under
+# the owner's Q114 "Sound survives". Judged at ec232dde (749cc210 plus a merge of origin/main
+# 5858f42c) on base origin/main 5858f42c, 2026-12-12, in the reviewer's own detached worktree
+# ~/dev/oscilla-wt/review/pr662.
+#
+# Reviewer: an independent reviewer subagent of claude-code session d5c540cb (orchestrate). It
+# built none of ec232dde and shaped neither U141 nor U142; it read the issues from
+# origin/chore/plan-m124-followups (U141.yaml, U142.yaml are not on main yet).
+#
+# The digest: origin/main's scripts/review-verdict.mjs --content --list --head ec232dde
+# --base-branch origin/main (the head's copy and scripts/lib are identical to main's):
+# d8e337e5... over 4 guarded paths: src/js/synth/studio-sink.js, src/js/synth/ui.js,
+# src/js/synth/view/pads.js, src/js/synth/view/xy-wiring.js. src/js/ui/kinds/xy-pad.js (the
+# kind that carries the U142 behaviour) is not a guarded path; it was read as part of the change.
+#
+# What the change does:
+# - U141: synthLeave() (synth/ui.js) and the Studio sink's leave() (studio-sink.js) go; grep of
+#   src/js finds no caller of either (the bus's LEAVE_POLICY keeps the synth and studio rows
+#   since U133) and no comment saying that leaving the Synth disarms it. leave-policy.test.mjs
+#   gains a scan that refuses them back.
+# - U142: padReleasePaths (xy-wiring.js) no longer listens to the app root's `osc:ui` 'mode'
+#   event, so pad R and pad L release nothing on a workspace change; its `owner` parameter goes
+#   (mountPadL drops it too). The kind (xy-pad.js): focusLeaveEnds({ inside, shown }) keeps the
+#   gate on a focusout when the surface has no box (the browser's focus fixup after its place
+#   hid it); a gate Enter opened then listens for the Enter keyup on the document until the gate
+#   closes (the listener is dropped in update() whenever !model.gated, so destroy() and every
+#   other end remove it too). A shown pad's blur still ends the gate.
+#
+# How it was judged (Node 22.20.0, TMPDIR a fresh mktemp dir):
+# - build:check exit 0 (dist/index.html up to date, 3712236 bytes, source 2c4b3829ed7e).
+# - The five touched unit files (leave-policy, studio-sink, synth-dual-pads, xy-pad,
+#   xy-wiring): 83/83, exit 0.
+# - Full unit suite (node --test "tests/unit/**/*.test.mjs", GITHUB_BASE_REF=main): 6154 tests,
+#   6152 pass, 1 fail, 1 skipped. The failure is sequencer-editor.test.mjs "K001: natural end,
+#   looped passes, restarts and dispose..." at a 1-minute load of 30-68; the file is untouched
+#   by this PR and passed 30/30 twice in isolation right after. Environmental.
+# - Mutations against the five unit files, each restored (git checkout), tree clean after:
+#   M1 focusLeaveEnds ignores `shown` (!inside only)           -> caught (2 fail)
+#   M2 the document Enter keyup ends nothing                    -> caught (1 fail)
+#   M3 keyGate dropped (a pointer gate also waits for a key)    -> caught (1 fail)
+#   M4 keyUp not cleared when the gate closes                   -> caught (1 fail)
+#   M5 boxed() always true (a hidden pad counts as shown)       -> caught (1 fail)
+#   M6 the osc:ui 'mode' leave listener re-added               -> caught (3 fail)
+#   M7 the Studio sink's leave() re-added                       -> caught (2 fail)
+#   M8 synthLeave() re-added on the component                   -> caught (1 fail, the scan)
+# - A browser probe of the reviewer's own (not part of the suite), on this head's dist, file://,
+#   1536 x 1024, Enter held on pad R's surface until the gate opened, then the Studio opened:
+#                       chromium        firefox         webkit
+#   setWorkspace()      gate open,      gate open,      gate open,
+#                       2 notes held    2 notes held    2 notes held
+#   click nav.studio    gate closed,    gate closed,    gate closed,
+#                       0 held          0 held          0 held
+#   The programmatic switch reproduces x-release-leave's claim in all three engines. A user's
+#   click on the navigation link ends the note in all three (R1).
+# - Browser suites: not run (the Mac's load was 30-68). The builder's runs (xy-pad.cjs all three
+#   engines, failing on main's dist with "the pad's gate closed on leaving"; navigation.cjs
+#   three engines; synth.cjs red in firefox on s-mg and s-choices, the same signature on main in
+#   the same window) and CI decide them.
+#
+# Findings:
+# - R1 (P2, open): U142 holds only for a place change that moves no focus before the pad is
+#   hidden (setWorkspace, a hash or history change, a MIDI or link route). The navigation link,
+#   the way a user changes place, takes the focus on its mousedown while the pad is still shown,
+#   so focusLeaveEnds({ inside: false, shown: true }) ends the held Enter note ('blur') before
+#   the switch: measured above in chromium, firefox and webkit (webkit moves the focus to the
+#   body, the others to the link; both are a shown pad's blur). A pointer-held pad cannot reach
+#   the navigation with the same mouse; a second finger on a phone was not measured. The issue's
+#   acceptance criterion is met as written (x-release-leave switches with setWorkspace), and
+#   nothing regresses (main ended the note on every path), so this does not block the merge.
+#   Condition: U142 is not recorded as done on this PR alone; a follow-up issue (or a change
+#   here) makes the held pad survive the user's own place change, e.g. a keyed gate keeps its
+#   document keyup on any focus move out of the group (the Enter keyup still arrives at the
+#   document; window blur, page hide and Escape still end it), with x-release-leave driving the
+#   navigation click instead of setWorkspace.
+# - R2 (P3, open): the header of xy-wiring.js (line 100) still gives
+#   padReleasePaths({ transport, app, owner, output, release }); `owner` is gone.
+# - R3 (P3, open): U141's acceptance names tests/browser/synth.cjs passing in three engines; the
+#   builder's firefox leg was red (s-mg, s-choices) with the same signature on main's dist. The
+#   evidence for U141's done needs a green run (CI's or a quiet Mac's), not this PR body.
+# - R4 (P3, open, coordination): #661 also changes src/js/synth/ui.js. Whichever of the two
+#   lands second must merge main, and its verdict then goes stale by the README's table; the
+#   reviewer re-judges the moved digest (the two hunks do not overlap: #662 removes
+#   synthLeave(), #661 drops ensurePanel from the createSynthNotes call).
+# - R5 (P3, open, a note): on a touch device a pointer whose target is hidden may get a
+#   pointercancel (the kind ends the gate 'cancel'); x-release-leave's pointer leg is a desktop
+#   mouse, so the pointer half of U142 is proved for a mouse only.
+#
+# Verdict: merge. The guarded change is a clean removal (U141) and a narrow release-path change
+# (U142) whose unit tests catch every mutation tried; R1 is a gap in U142's reach, recorded as a
+# condition on closing U142, not a defect in what lands.
+
+schema: review-verdict/v1
+pr: 662
+verdict: merge
+reviewer: "independent reviewer subagent of claude-code session d5c540cb (orchestrate), built none of ec232ddeda4f11e6bc50a4c2c4e1fe4e203b5706"
+content: d8e337e56a2c61ce129502202703b7668b3e8c8c7593d5e13b6e88bd6542d47c
+findings:
+  - { id: R1, severity: P2, status: open, title: "a held Enter note still ends when the user clicks the navigation link (the shown pad's blur precedes the switch; chromium, firefox and webkit measured); only a focus-less switch keeps it. Condition: U142 not done on this PR alone" }
+  - { id: R2, severity: P3, status: open, title: "xy-wiring.js header still lists `owner` in padReleasePaths' signature" }
+  - { id: R3, severity: P3, status: open, title: "U141's synth.cjs three-engine criterion has no green firefox run yet (s-mg, s-choices red, same on main)" }
+  - { id: R4, severity: P3, status: open, title: "#661 also changes src/js/synth/ui.js: the second to land merges main and needs a re-judged verdict" }
+  - { id: R5, severity: P3, status: open, title: "the pointer half of U142 is proved with a desktop mouse only; a touch pointercancel on a hidden target is unmeasured" }
