@@ -171,6 +171,7 @@ test('the guarded paths are the rule\'s list', () => {
     'scripts/ci-workflow-rules.mjs', 'scripts/yaml-subset.mjs',
     'tests/unit/review-verdict.test.mjs', 'tests/unit/fail-first.test.mjs',
     'tests/unit/ci-workflows.test.mjs', 'tests/unit/ci-knowledge-job.test.mjs',
+    'tests/unit/ci-main-browser-gate.test.mjs',
     'tests/unit/yaml-subset.test.mjs', 'tests/unit/base-rule.test.mjs',
     'tests/unit/fixtures/git-repo.mjs']);
   for (const f of ['src/js/audio/voice.js', 'src/js/analysis/peak.js',
@@ -192,6 +193,19 @@ test('the guarded paths are the rule\'s list', () => {
   for (const f of GUARDED.filter((g) => !g.endsWith('*'))) {
     assert.ok(existsSync(path.join(ROOT, f)), `${f} exists`);
   }
+});
+
+// project.review-verdict v3 (R069): the test that holds the browser gate's bounds above the
+// longest measured chain is guarded like the knowledge job's, so lowering LONGEST_MEASURED_MIN
+// or the margin together with the workflow's bounds needs a reviewer's verdict.
+test('R069: a PR weakening the browser gate\'s margin test needs a verdict', (t) => {
+  const repo = fixture({ 'tests/unit/ci-main-browser-gate.test.mjs':
+    'export const LONGEST_MEASURED_MIN = 40;\n' });
+  t.after(() => repo.dispose());
+  const r = check(repo);
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /tests\/unit\/ci-main-browser-gate\.test\.mjs/);
+  assert.match(r.out, /REFUSED: \.ai\/repo\/reviews\/42\.yaml is not in the head commit/);
 });
 
 // The incidents the rule's rationale cites, by the src/js files their pull requests changed
@@ -486,13 +500,31 @@ test('a train\'s judgement of a member needs verdict merge and a reason, for tha
   assert.match(trainCheck(repo, prJson(t)).out, /members must be a list/);
 });
 
-test('a train member with no verdict file of its own (no guarded path) passes', (t) => {
+// R068: the reason given for a member without a verdict of its own is true. In a train that
+// changes a guarded path the train's verdict judges it (#682 changed a workflow and was told
+// it "changed no guarded path"); in one that changes none, none is needed.
+test('R068: a train member with no verdict of its own is judged by the train\'s verdict', (t) => {
   const { repo, digest } = train(t, {});
   repo.commit('train verdict', { [VERDICT_FILE]: trainVerdict(digest) });
   const r = trainCheck(repo, prJson(t));
   assert.equal(r.status, 0, r.out);
-  assert.match(r.out, /member #303: no verdict of its own/);
-  assert.match(r.out, /member #304: no verdict of its own/);
+  for (const n of [303, 304]) {
+    assert.match(r.out, new RegExp(`member #${n}: no verdict of its own; judged by the train's`
+      + ' verdict, which covers the 1 guarded path\\(s\\) the train changes'));
+  }
+  assert.doesNotMatch(r.out, /changed no guarded path/);
+});
+
+test('R068: in a train that changes no guarded path a member needs no verdict', (t) => {
+  const repo = fixture({ 'README.md': 'changed\n' });
+  t.after(() => repo.dispose());
+  const r = trainCheck(repo, prJson(t));
+  assert.equal(r.status, 0, r.out);
+  for (const n of [303, 304]) {
+    assert.match(r.out, new RegExp(`member #${n}: no verdict of its own, and none needed: the`
+      + ' train changes no guarded path'));
+  }
+  assert.match(r.out, /none of the 1 changed path\(s\) is guarded; no verdict needed/);
 });
 
 test('a train whose members\' own verdicts are all merge passes', (t) => {
