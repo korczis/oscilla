@@ -131,7 +131,8 @@
 # kind is narrow, does what U149 asks (a real navigation click keeps a held Enter in the three
 # engines, its keyup ends it), K167's focus-to-a-control path and every pointer blur still end,
 # fail-first holds on the new merge base, and nine of ten mutations are caught by the units
-# (the tenth by the browser's x-keys). R1-R3, R5 and R6 are reach and documentation notes.
+# (the tenth, by reading, only by the browser's x-keys; not run mutated). R1-R3, R5 and R6 are
+# reach and documentation notes.
 
 schema: review-verdict/v1
 pr: 672
