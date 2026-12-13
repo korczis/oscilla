@@ -73,14 +73,16 @@ jobs:
     # of 1845c21bd; 14 s on a developer Mac), after the doctor timeouts of R065, the locale of
     # R066 and a lost runner (R070). The job waits beside the browser legs, off the critical path.
     runs-on: ubuntu-24.04
-    # 40, not 15 (R065): on lundra, which other work shares, the doctor step took 4 min at a
-    # load of 16 and was still running at the 15-minute job bound at a load of 70 to 89 (runs
-    # 49071190257 and Main checks of 895c4b941, every other check green); a hosted runner
-    # takes 2. Its rerun lost the roadmap step at that step's 5-minute bound (07:22 to 07:27Z).
+    # 40, not 15 (R065): measured on lundra, the job's host until R071 and kept as the bound
+    # for a shared self-hosted runner: there the doctor step took 4 min at a load of 16 and
+    # was still running at the 15-minute job bound at a load of 70 to 89 (runs 49071190257
+    # and Main checks of 895c4b941, every other check green); a hosted runner takes 2.
+    # Its rerun lost the roadmap step at that step's 5-minute bound (07:22 to 07:27Z).
     # Off the critical path: the browser legs run beside it for about 45 minutes.
     timeout-minutes: 40
     env:
-      # C numbers: lundra's runners inherit LC_NUMERIC=hr_HR.UTF-8 from /etc/default/locale,
+      # C numbers whatever the runner's locale (R066): a defence kept from lundra, the job's
+      # host until R071, whose runners inherit LC_NUMERIC=hr_HR.UTF-8 from /etc/default/locale,
       # and the pinned Majordomus's mj_ms strips only a '.' from EPOCHREALTIME, so bash read
       # 1797158602,042 - 1797158028,099 as the comma operator and an octal 099 and doctor
       # exited 1 with every check passing (run 49098610686, #662).

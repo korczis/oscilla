@@ -221,7 +221,8 @@ test('the policy declares every hook the verdict excuses, and the knowledge bloc
 
 /**
  * R065: the bounds of a knowledge job's text, as problems ([] when it keeps its margin). The
- * job runs on lundra, which other work shares: at a load of 70 to 89 the doctor step outlived
+ * margin was measured on lundra, the job's host until R071 and the model of a shared
+ * self-hosted runner: at a load of 70 to 89 the doctor step outlived
  * the 15-minute job bound while every other check passed (run 49071190257, Main checks of
  * 895c4b941). The doctor step carries its own bound and prints its duration, and the steps'
  * bounds plus five minutes for the unbounded ones (checkout, setup-node, their post steps:
@@ -247,7 +248,7 @@ export function marginProblems(text) {
   return problems;
 }
 
-test('R065: the knowledge job keeps a margin over its steps on a loaded lundra', () => {
+test('R065: the knowledge job keeps a margin over its steps for a loaded shared runner', () => {
   const main = readFileSync(path.join(ROOT, '.github/workflows/main-checks.yml'), 'utf8');
   const mainJob = main.slice(main.indexOf('\n  knowledge:\n') + 1)
     .split(/\n {2}[a-z][\w-]*:\n/)[0];
@@ -271,7 +272,8 @@ test('R065: the knowledge job keeps a margin over its steps on a loaded lundra',
 });
 
 test('the knowledge job runs doctor in C numbers on any runner locale', () => {
-  // Lundra's runners inherit LC_NUMERIC=hr_HR.UTF-8; the pinned Majordomus reads EPOCHREALTIME,
+  // A defence for any runner (R066): lundra's runners, the job's host until R071, inherit
+  // LC_NUMERIC=hr_HR.UTF-8; the pinned Majordomus reads EPOCHREALTIME,
   // whose separator follows the locale, and a comma there made doctor exit 1 at random (run
   // 49098610686). The job's env pins the locale in both workflows.
   const main = readFileSync(path.join(ROOT, '.github/workflows/main-checks.yml'), 'utf8');

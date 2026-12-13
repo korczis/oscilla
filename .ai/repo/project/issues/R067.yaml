@@ -19,3 +19,18 @@ validation:
 evidence_required:
   - "tests_pass"
 created_at: 2026-12-13
+started_at: 2026-12-13T19:04:58Z
+started_event: sha256:9946e5a892fab9176e1d7e5290cdda8f17f80f1ff7b94a4b125e249731d484f4
+updated_at: 2026-12-13T19:05:52Z
+verified_at: 2026-12-13T19:05:13Z
+verified_event: sha256:b88a0a7c2fb8ff14528d0223161b0d225ef1f58e0a3c3cb6088c8ad112b5b381
+completed_at: 2026-12-13T19:05:52Z
+completed_event: sha256:827961c79219cd0efb153f0acc0feb9d89e6e79e3a7148b64d21c7dd951e6524
+evidence:
+  - covers: "tests_pass"
+    type: ci
+    command: "node --test tests/unit/ci-main-browser-gate.test.mjs; Main checks on main 0e30c12a4"
+    result: "Landed by train #685 (#682), main 0e30c12a4, served by Pages (index.html commit 0e30c12a4). Main checks run 49140829958 on 0e30c12a4 passed every job; Browser gate (webkit) took 45.75 min (18:12:18 to 18:58:03Z) under the 81-min step and 114-min job bounds; tests/unit/ci-main-browser-gate.test.mjs passes on main and fails on the 60/90 definition; reviewer verdict .ai/repo/reviews/685.yaml."
+    artifact: "https://github.com/korczis/oscilla/actions/runs/49140829958"
+    commit: 0e30c12a43524449f4b02da984faad91272dae2c
+    recorded_at: 2026-12-13T19:05:41Z
