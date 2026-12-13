@@ -1,7 +1,8 @@
 // R067: main's browser gate keeps a margin over the longest chain it has measured. WebKit's
-// `npm run test:browser` took 44-61 min on main's last twelve Main checks runs, and the
+// `npm run test:browser` took 44-60 min on main's last twelve Main checks runs, and the
 // 60-minute step bound cut it at d7b99722a (run 49098561526): main read red with every suite
-// passing so far. The step bound is the longest measured chain x 1.2, and the job's bound covers
+// passing so far. The two suites left at the cut (journeys, iphone) take 5.2-6.5 min, so that
+// chain is about 67 min. The step bound is the longest chain x 1.2, and the job's bound covers
 // every step's bound plus 5 min for the unbounded ones (checkout, setup-node, npm ci, upload).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,8 +12,9 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-// The longest WebKit chain main has measured, in minutes (run 49098561526, cut at 60).
-export const LONGEST_MEASURED_MIN = 61;
+// The longest WebKit chain main has measured, in minutes: run 49098561526 was cut at 60 with
+// journeys and iphone (5.2 min in run 49091918866, 6.5 in 48999351509) still to run.
+export const LONGEST_MEASURED_MIN = 67;
 
 // The browser job's text: from `  browser:` to the next job at two spaces.
 export function browserJob(workflow) {
@@ -51,9 +53,9 @@ test('R067: main\'s browser gate keeps a margin over its longest measured chain'
   // Proven against the definition that lost run 49098561526: a 60-minute step in a 90-minute job.
   const before = job
     .replace(/^ {4}timeout-minutes: \d+$/m, '    timeout-minutes: 90')
-    .replace(/(npm run test:browser[^\n]*\n {8}timeout-minutes: )\d+/, '$160');
+    .replace(/(npm run test:browser[^\n]*\n {8}timeout-minutes: )\d+/, (_, head) => `${head}60`);
   assert.deepEqual(gateMarginProblems(before), [
-    'the test:browser step\'s 60 min bound is under 74 (the longest measured 61 min x 1.2)',
+    'the test:browser step\'s 60 min bound is under 81 (the longest measured 67 min x 1.2)',
     'the steps\' bounds (88 min) and 5 min for the unbounded steps outlast the job\'s 90',
   ]);
   const tight = job.replace(/^ {4}timeout-minutes: \d+$/m, '    timeout-minutes: 100');
