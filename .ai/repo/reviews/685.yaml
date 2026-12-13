@@ -68,13 +68,42 @@
 # level, keep project.ci-bounded, and their tests fail on the old definitions and on every
 # regression tried.
 
+# Re-judged at ba423ff26 (2026-12-13, same reviewer, same worktree, read-only apart from this
+# file). After the first verdict (582ad75f8, digest e5f6afb8...) the builder acted on R1, R2 and
+# R4 in #682 at 28ce3fe68 (ci/main-browser-gate-margin), merged into the train at 266e9198b,
+# with records commit 8116bc90d (R067) merged at ba423ff26. The digest, recomputed with
+# origin/main's program at ba423ff26: b5f6435f... over the same 3 guarded paths.
+# `git diff 28ce3fe68 HEAD` on the guarded paths holds only #681's lines (unchanged), so the
+# merges add nothing of their own. What moved (`git diff 582ad75f8 HEAD`):
+# - main-checks.yml: step 75 -> 81, job 110 -> 114, job comment "15 + 13 + 81". 67 x 1.2 =
+#   80.4 -> 81; 15 + 13 + 81 + 5 = 114 = the job, so the job still honours its steps. Both keys
+#   at the same levels (4 and 8 spaces). The step comment now says 44-60 min, 58.5 at
+#   1159f1bd1, the cut at d7b99722a with journeys and iphone (5.2-6.5 min) still to run, about
+#   67 in all: the figures read for R1. 67 is consistent with scaling the two suites by the cut
+#   run's slowdown over 1159f1bd1 (app 11.4/11.0, link-integrity 13.6/12.4: about 67.0-67.4).
+#   The stale "the job bounds 90" sentence is gone, the #443 history kept.
+# - the test: LONGEST_MEASURED_MIN 61 -> 67 with its source runs; the old-definition rebuild is
+#   a function replacer; the expected message is "under 81 (the longest measured 67 min x 1.2)".
+# - R067 and tests/README.md say the same 67/81 (unguarded).
+# Checks at ba423ff26: scripts/ci-workflow-rules.mjs exit 0; node --test ci-knowledge-job,
+# ci-main-browser-gate, ci-workflows, main-checks: 57/57, exit 0; added lines at most 98
+# characters. Mutations in scratch copies (git archive of HEAD), each failing the R067 test:
+# origin/main's workflows (the knowledge test fails too); 90/60; the first #682's 110/75; step
+# 80; job 113; step bound at 10 spaces; job bound at 6 spaces; Firefox step 14; the constant
+# lowered to 61 together with 110/75 (the hard-coded expected message catches it). Unmodified:
+# 11/11.
+# Status: R1 closed (bounds re-derived from the projected chain at the stated 1.2x), R2 closed
+# (sentence rewritten), R4 closed (function replacer). R3 stays open: the test file is still
+# outside GUARDED, so it can be rewritten with its constant and message without a verdict.
+# #681's R1 and R2 (P3) stay carried. Verdict: merge. No P0 or P1.
+
 schema: review-verdict/v1
 pr: 685
 verdict: merge
-reviewer: "independent reviewer subagent of Claude Code (Opus 5.5), built none of e7c01f2aa, 2c68a914f nor the train 9e52a893b"
-content: e5f6afb86a4fbdf38e3aa3f8f36ec8d4746ada9660e267f69404e97c4bacfe04
+reviewer: "independent reviewer subagent of Claude Code (Opus 5.5), built none of e7c01f2aa, 2c68a914f, 28ce3fe68 nor the train ba423ff26"
+content: b5f6435f7d97bd3112cadf35e7b8259508122b9b678b6a281e2c893cc0e6b39f
 findings:
-  - { id: R1, severity: P2, status: open, title: "the 61 min basis is the cut, not the chain; projected full chain about 66-67 min, so 75 is about 1.12x, not 1.2x (81/114 would be)" }
-  - { id: R2, severity: P3, status: open, title: "the step's older comment still says the job bounds 90, now 110" }
+  - { id: R1, severity: P2, status: closed, title: "the 61 min basis was the cut, not the chain (about 67 min); closed by 28ce3fe68: step 81 = 67 x 1.2, job 114" }
+  - { id: R2, severity: P3, status: closed, title: "the step's older comment said the job bounds 90; rewritten in 28ce3fe68" }
   - { id: R3, severity: P3, status: open, title: "ci-main-browser-gate.test.mjs is not guarded; its constants can be weakened without a verdict" }
-  - { id: R4, severity: P3, status: open, title: "the old-definition reconstruction relies on '$160' falling back to $1 + '60'" }
+  - { id: R4, severity: P3, status: closed, title: "the old-definition rebuild relied on '$160' falling back to $1 + '60'; a function replacer in 28ce3fe68" }
