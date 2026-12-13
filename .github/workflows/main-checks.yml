@@ -68,7 +68,11 @@ jobs:
     # ci.yml's knowledge job: the pinned `majordomus doctor`, same version and digest (held equal
     # to ci.yml's by tests/unit/majordomus-pin-one-source.test.mjs).
     name: .ai layer (majordomus doctor, the pinned release)
-    runs-on: [self-hosted, linux, oscilla]
+    # Hosted, not lundra (R071): on lundra, shared at loads of 70 to 89, `majordomus plan roadmap
+    # --json` outlived its 180 s spawn bound in two runs in a row (49120400029 and Main checks
+    # of 1845c21bd; 14 s on a developer Mac), after the doctor timeouts of R065, the locale of
+    # R066 and a lost runner (R070). The job waits beside the browser legs, off the critical path.
+    runs-on: ubuntu-24.04
     # 40, not 15 (R065): on lundra, which other work shares, the doctor step took 4 min at a
     # load of 16 and was still running at the 15-minute job bound at a load of 70 to 89 (runs
     # 49071190257 and Main checks of 895c4b941, every other check green); a hosted runner
@@ -76,6 +80,11 @@ jobs:
     # Off the critical path: the browser legs run beside it for about 45 minutes.
     timeout-minutes: 40
     env:
+      # C numbers: lundra's runners inherit LC_NUMERIC=hr_HR.UTF-8 from /etc/default/locale,
+      # and the pinned Majordomus's mj_ms strips only a '.' from EPOCHREALTIME, so bash read
+      # 1797158602,042 - 1797158028,099 as the comma operator and an octal 099 and doctor
+      # exited 1 with every check passing (run 49098610686, #662).
+      LC_ALL: C.UTF-8
       MJ_VERSION: 1.0.1
       MJ_TARGET: x86_64-unknown-linux-gnu
       MJ_SHA256: 524adfd3f2a3fdb3314f53f8c134e4050be5f9ebc31018b70fa9c7d5a940ae77
@@ -140,7 +149,8 @@ jobs:
   browser:
     name: Browser gate (${{ matrix.browser }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # Its steps' bounds (15 + 13 + 81 min) and 5 min for the unbounded ones (R067).
+    timeout-minutes: 114
     strategy:
       fail-fast: false
       matrix:
@@ -169,9 +179,13 @@ jobs:
         # The train's browser suites (cross-links, first-screen, surface-census) take the chain
         # past 15 min on a hosted runner (~20 min measured, run 41333897971). WebKit's chain with
         # merge train 3's journeys and suites: cross-links ends at 25.7 min (run 41582489422) and
-        # the 30-minute bound ran out in first-screen; the job bounds 90 (webkit after the Pro shell ran test:browser to the 45-minute cut, #443).
+        # the 30-minute bound ran out in first-screen; WebKit after the Pro shell ran test:browser
+        # to the 45-minute cut (#443). WebKit's chain took 44-60 min on main's last twelve runs
+        # (58.5 at 1159f1bd1); the 60-minute bound cut it at d7b99722a (run 49098561526) with
+        # journeys and iphone (5.2-6.5 min) still to run, about 67 min in all, so the bound is
+        # 67 x 1.2 (R067).
         run: mkdir -p logs && npm run test:browser 2>&1 | tee logs/browser-${{ matrix.browser }}.log
-        timeout-minutes: 60
+        timeout-minutes: 81
       - name: Upload the log on failure
         if: failure()
         uses: actions/upload-artifact@v7

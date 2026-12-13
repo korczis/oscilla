@@ -1,0 +1,77 @@
+# Review verdict for pull request #681 (ci/knowledge-c-locale): the `knowledge` job (".ai layer
+# (majordomus doctor, the pinned release)") of ci.yml and main-checks.yml gets `LC_ALL: C.UTF-8`
+# in its job env with a comment, and tests/unit/ci-knowledge-job.test.mjs adds "the knowledge
+# job runs doctor in C numbers on any runner locale".
+# Judged at 5097dc8d6 on merge base 5cc7b1fb1 (origin/main d7b99722a has not touched .github/
+# or the test since), 2026-12-13, in the builder's worktree ~/dev/oscilla-wt/ci/knowledge-c-locale,
+# read-only apart from this file.
+#
+# Reviewer: an independent reviewer subagent of claude-code session d5c540cb (orchestrate). It
+# wrote none of the change: `git log origin/main..5097dc8d6` holds 5097dc8d6 only.
+#
+# The digest: origin/main's scripts/review-verdict.mjs (identical to the head's, with
+# fail-first.mjs and yaml-subset.mjs) --content --list --head HEAD --base-branch origin/main:
+# fc1d522a... over 3 guarded paths: .github/workflows/ci.yml, .github/workflows/main-checks.yml,
+# tests/unit/ci-knowledge-job.test.mjs.
+#
+# What was checked (Node 22.20.0):
+# - Root cause, read in the pinned 1.0.1 (~/.local/share/majordomus/versions/1.0.1): common.sh
+#   mj_ms is `t="${EPOCHREALTIME/./}"; printf '%s' "${t%???}"` (only a '.' removed), and
+#   doctor.sh line 94, mj_report_budget, computes `$(( $(mj_ms) - $2 ))`. With a comma the
+#   expression is `a,042 - b,099`: the comma operator, and a leading-zero fraction read as octal,
+#   which fails only when it holds an 8 or 9 (otherwise it yields a wrong elapsed, an INFO line).
+#   Nothing else in doctor does arithmetic on mj_ms; the launcher is a bash script that keeps the
+#   environment (no env -i, no locale reset).
+# - Reproduced on lundra, read-only (bash 5.2.21, glibc): LANG=en_US.UTF-8 LC_NUMERIC=hr_HR.UTF-8
+#   gives EPOCHREALTIME 1797159781,840843; adding LC_ALL=C.UTF-8 gives 1797159781.845431;
+#   `$(( 1797158602,042 - 1797158028,099 ))` under the first gives the exact error of the run,
+#   exit 1. /etc/default/locale sets LC_NUMERIC="hr_HR.UTF-8"; locale -a lists C.utf8. The
+#   ghoscilla runner listeners' /proc environ is not readable to this account; the failing job's
+#   log (job 151031311971, lundra-oscilla-3, 2 REST reads) carries the comma error at doctor.sh
+#   line 94, "majordomus doctor: 575 s", "exited 1", and no FAIL but the 4 git-hook wiring entries
+#   the verdict excepts: the comma proves the job ran with a comma-decimal numeric locale.
+# - Reach and side effects: job-level env reaches every step's process, so the doctor step's
+#   bash and the bash launcher see LC_ALL, which outranks LC_NUMERIC. Pinned doctor 1.0.1 run
+#   here twice on this tree, LANG=en_US.UTF-8 LC_NUMERIC=hr_HR.UTF-8 with and without
+#   LC_ALL=C.UTF-8: exit 0 both, 4790 JSON lines both, doctor-verdict.jq exit 0 both (macOS bash
+#   5.3 only shows the comma under LC_ALL=hr_HR, not under LC_NUMERIC alone, so the Mac does not
+#   reproduce the crash; lundra does). The roadmap step's node --test
+#   tests/unit/facts-majordomus.test.mjs under LC_ALL=C.UTF-8 with the pinned 1.0.1 on PATH: 3/3.
+#   Node's ICU default locale stays en-US under C.UTF-8. git, jq, curl, sha256sum, tar are
+#   unaffected in what the job reads (C gives English messages); C.UTF-8 is also what hosted
+#   ubuntu runners use, where this job used to run.
+# - Bounded (project.ci-bounded v3): no bound, step or network call changes;
+#   scripts/ci-workflow-rules.mjs exits 0. Parity: the two knowledge env blocks are identical
+#   (diffed), and tests/unit/main-checks.test.mjs already mirrors knowledge.env.
+# - New lines: the longest is 96 characters. The comments match the code and the log.
+# - The test fails on the old definition: a scratch copy with origin/main's ci.yml and
+#   main-checks.yml fails it ("ci.yml: the knowledge job sets LC_ALL"). It catches, each in a
+#   scratch copy never committed: the line dropped from ci.yml only; from main-checks.yml only;
+#   main-checks' value changed to hr_HR.UTF-8; the line moved from the job env to a step env.
+#   Unmodified copy passes.
+# - node --test tests/unit/ci-knowledge-job.test.mjs tests/unit/main-checks.test.mjs
+#   tests/unit/ci-workflows.test.mjs tests/unit/majordomus-pin-one-source.test.mjs
+#   tests/unit/majordomus-pin.test.mjs: 64/64, exit 0.
+#
+# Findings:
+# - R1 (P3, open): the fix is per job. The defect itself (mj_ms strips only '.') stays in the
+#   pinned Majordomus, and every other job on lundra's runners still inherits the hr_HR numeric
+#   locale. The PR body says the mj_ms bug is reported to Majordomus separately but cites no
+#   issue; record it, and drop the pin when a fixed release is pinned or keep it as defence.
+# - R2 (P3, open): wording. "inherit ... from /etc/default/locale": the file holds the value
+#   (read), but how it reaches the runner services (pam_env, the runner's .env) is not shown;
+#   the comma in the log is the proof. "with every check passing": the 4 git-hook wiring FAILs
+#   the verdict excepts were there; "every check the verdict counts" would be exact.
+#
+# Verdict: merge. No P0 or P1; the root cause is right and reproduced, the setting reaches the
+# doctor step and changes nothing else the job relies on, parity and bounds hold, and the new
+# test fails on the old definition and on each regression tried.
+
+schema: review-verdict/v1
+pr: 681
+verdict: merge
+reviewer: "independent reviewer subagent of claude-code session d5c540cb (orchestrate)"
+content: fc1d522adeea7f1365f331ece271357ba6de9415acf6d3328649690f8b56ca4c
+findings:
+  - { id: R1, severity: P3, status: open, title: "per-job fix; mj_ms strips only '.' in the pinned Majordomus and other lundra jobs keep hr_HR numerics; cite the upstream report" }
+  - { id: R2, severity: P3, status: open, title: "comment wording: the inheritance path from /etc/default/locale is unshown, and 4 excepted wiring FAILs were present" }
