@@ -112,16 +112,20 @@ async function readUntil(read, want, { ms = 5000, what }) {
 
 /**
  * Whether `ws` is the shown workspace and the page's finite animations (the theme's colour
- * transitions, a panel's fade) have finished: what a geometry or colour read judges. Reading a
- * computed style first starts any transition a just-made change has queued.
+ * transitions, a panel's fade) have finished: what a geometry or colour read judges. A layout
+ * read recomputes every element's style, and two rendering updates later every transition a
+ * just-made change queued is running and listed: a computed style of the root alone left
+ * WebKit's descendants unrestyled, so their transitions were not listed yet and the contrast
+ * check read #osc-mic-toggle mid-transition (3.51:1, train #685, run 49120400029).
  */
 function workspaceSettled(page, ws) {
-  return page.evaluate((m) => {
-    void getComputedStyle(document.documentElement).color;
-    return (m == null || document.querySelector('#osc-app').dataset.mode === m)
+  return page.evaluate((m) => new Promise((done) => {
+    void document.body.offsetHeight;
+    requestAnimationFrame(() => requestAnimationFrame(() => done(
+      (m == null || document.querySelector('#osc-app').dataset.mode === m)
       && document.getAnimations().every((a) => a.playState !== 'running'
-        || a.effect.getComputedTiming().endTime === Infinity);
-  }, ws);
+        || a.effect.getComputedTiming().endTime === Infinity))));
+  }), ws);
 }
 const INERT_ALLOWANCE = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests', 'unit',
   'no-inert-surfaces-allowance.json'), 'utf8'));
@@ -351,7 +355,33 @@ async function stopAll(page) {
   return r.n;
 }
 
-function contrastOf(page, selector, pseudoBg) {
+/**
+ * Whether the colours `selector` shows have stopped moving: after a layout read restyles every
+ * element and one rendering update, no finite animation runs on it, on an ancestor or on the
+ * element its background is read from. A colour read mid-transition is neither theme's colour
+ * (#osc-mic-toggle read 3.51:1 in WebKit, train #685, run 49120400029; 5.4:1 at rest).
+ */
+function coloursAtRest(page, selector, pseudoBg) {
+  return page.evaluate(({ selector, pseudoBg }) => new Promise((done) => {
+    const el = document.querySelector(selector);
+    if (!el) { done(true); return; }
+    void document.body.offsetHeight;
+    requestAnimationFrame(() => {
+      const from = [el, pseudoBg && document.querySelector(pseudoBg)].filter(Boolean);
+      done(document.getAnimations().every((a) => a.playState !== 'running'
+        || a.effect.getComputedTiming().endTime === Infinity
+        || !from.some((n) => a.effect.target && a.effect.target.contains(n))));
+    });
+  }), { selector, pseudoBg });
+}
+
+async function contrastOf(page, selector, pseudoBg) {
+  await until(() => coloursAtRest(page, selector, pseudoBg), { ms: 5000,
+    what: `contrast: the colours of ${selector} have stopped moving` });
+  return contrastNow(page, selector, pseudoBg);
+}
+
+function contrastNow(page, selector, pseudoBg) {
   return page.evaluate(({ selector, pseudoBg }) => {
     const el = document.querySelector(selector);
     if (!el) return null;
