@@ -25,4 +25,18 @@ validation:
 evidence_required:
   - "verified"
 created_at: 2026-11-05
-updated_at: 2026-11-05
+updated_at: 2026-12-13T11:54:32Z
+started_at: 2026-12-13T11:53:39Z
+started_event: sha256:8afc856203d0e2cfd49c1dcc148e29d75f60acce195fc7100b570fb667350616
+verified_at: 2026-12-13T11:54:00Z
+verified_event: sha256:913f49d7c7a330bc800223cc39859d49779eb5a821adb72f35c03de91920ea1e
+completed_at: 2026-12-13T11:54:32Z
+completed_event: sha256:4ec9c5b4f2a53bac46e28db3a741be454f49cc550f16f4c6144f89ec71092eeb
+evidence:
+  - covers: "verified"
+    type: ci
+    command: "node --test tests/unit/browser-suite-contract.test.mjs tests/unit/browser-timing.test.mjs; node tests/browser/v3-ui.cjs (CI browser legs of train #680)"
+    result: "Landed by #677 in train #680, main d7b99722a, served by Pages: PENDING = {} and asserted empty, timing-baseline.json has no v3-ui.cjs row, 59/59 unit; train #680's six browser legs (chromium, firefox, webkit, file and /oscilla/) green; locally v3-ui 38/38 in three engines under the load gate (#677 body)."
+    artifact: "https://github.com/korczis/oscilla/pull/680"
+    commit: d7b99722a7615f04c5371f2fd5048adbd64ebdd2
+    recorded_at: 2026-12-13T11:54:22Z

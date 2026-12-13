@@ -319,7 +319,11 @@ jobs:
     # The download retries, so one transient asset error does not stall every merge. Full
     # history, because curated knowledge cites V1 commits and the ADR check reads every ref.
     name: .ai layer (majordomus doctor, the pinned release)
-    runs-on: [self-hosted, linux, oscilla]
+    # Hosted, not lundra (R071): on lundra, shared at loads of 70 to 89, `majordomus plan roadmap
+    # --json` outlived its 180 s spawn bound in two runs in a row (49120400029 and Main checks
+    # of 1845c21bd; 14 s on a developer Mac), after the doctor timeouts of R065, the locale of
+    # R066 and a lost runner (R070). The job waits beside the browser legs, off the critical path.
+    runs-on: ubuntu-24.04
     # 40, not 15 (R065): on lundra, which other work shares, the doctor step took 4 min at a
     # load of 16 and was still running at the 15-minute job bound at a load of 70 to 89 (runs
     # 49071190257 and Main checks of 895c4b941, every other check green); a hosted runner
@@ -327,6 +331,11 @@ jobs:
     # Off the critical path: the browser legs run beside it for about 45 minutes.
     timeout-minutes: 40
     env:
+      # C numbers: lundra's runners inherit LC_NUMERIC=hr_HR.UTF-8 from /etc/default/locale,
+      # and the pinned Majordomus's mj_ms strips only a '.' from EPOCHREALTIME, so bash read
+      # 1797158602,042 - 1797158028,099 as the comma operator and an octal 099 and doctor
+      # exited 1 with every check passing (run 49098610686, #662).
+      LC_ALL: C.UTF-8
       MJ_VERSION: 1.0.1
       MJ_TARGET: x86_64-unknown-linux-gnu
       MJ_SHA256: 524adfd3f2a3fdb3314f53f8c134e4050be5f9ebc31018b70fa9c7d5a940ae77

@@ -1,0 +1,149 @@
+# Review verdict for pull request #685 (train/2026-12-13b, "chore(train): vlak 2026-12-13b, #681,
+# #682, #683, #684"): the train's own verdict on its guarded content, which comes from two
+# members: #681 (ci/knowledge-c-locale, e7c01f2aa) and #682 (ci/main-browser-gate-margin,
+# 2c68a914f). #683 (tests/browser/, timing-baseline.json, tests/README.md) and #684 (plan
+# records) change no guarded path. Judged at 9e52a893b on base origin/main d7b99722a (the merge
+# base), 2026-12-13, in the train worktree ~/dev/oscilla-wt/train/2026-12-13b, read-only apart
+# from this file.
+#
+# Reviewer: an independent reviewer subagent of Claude Code (Opus 5.5) dispatched to review the
+# train. It wrote none of the members (`git log origin/main..origin/ci/main-browser-gate-margin`
+# holds 2c68a914f only) and none of the train's merges.
+#
+# The digest: origin/main's scripts/review-verdict.mjs --content --list --head HEAD
+# --base-branch origin/main at 9e52a893b: e5f6afb8... over 3 guarded paths,
+# .github/workflows/ci.yml, .github/workflows/main-checks.yml,
+# tests/unit/ci-knowledge-job.test.mjs. `git diff origin/<member> HEAD` on the guarded paths
+# leaves exactly the other member's hunks, so the merges add nothing of their own: ci.yml and
+# the test are #681's as 681.yaml judged them; main-checks.yml is #681's knowledge env plus
+# #682's browser bounds, in separate hunks. #682 has no verdict of its own; it is judged here.
+#
+# #681 (LC_ALL: C.UTF-8 in the knowledge job env of both workflows): 681.yaml's analysis holds
+# for the same content (root cause, reach, parity, bounds). Re-checked here on the combined
+# tree: LC_ALL sits at 6 spaces under the job's `env:` in both files; the test fails on
+# origin/main's workflows and when the line is dropped from main-checks.yml alone. Its R1 and
+# R2 (P3, open) are carried, not repeated below.
+#
+# #682 (main-checks.yml browser job 90 -> 110 min, test:browser step 60 -> 75 min):
+# - The claim, read with gh (Main checks, the 12 runs 45524138771..49098561526, `jobs`): the
+#   WebKit test:browser step took 43.5, 45.2, 45.0, 46.0, 46.6, 46.0, 45.2, 58.5 (1159f1bd1),
+#   46.1, 47.2, 48.4 and 60.2 min (d7b99722a). The log of job 151031165302 (run 49098561526)
+#   says "has timed out after 60 minutes", at 11:59:09, 11 s into journeys.cjs, with no FAIL
+#   line before it. "44-61, 59 at 1159f1bd1" is that range rounded; the cut is right.
+# - YAML levels: `timeout-minutes: 110` is at 4 spaces (job), `timeout-minutes: 75` at 8 under
+#   the test:browser step; the step bounds 15 (install) + 13 (Firefox audio, skipped on WebKit)
+#   + 75 = 103, plus 5 for checkout, setup-node, npm ci and the upload = 108 <= 110, so the job
+#   can honour its steps, and the upload-on-failure step still runs after a step cut.
+#   ubuntu-24.04 hosted runners allow 360 min. scripts/ci-workflow-rules.mjs exits 0.
+# - The test fails on the old definition and on each regression tried, each in a scratch copy
+#   (git archive of HEAD, never the worktree): origin/main's workflows; the bounds put back to
+#   90/60; the step at 73 (< ceil(61 x 1.2) = 74); the job at 107 (< 108); the step bound
+#   indented to 10 spaces; the job bound indented to 6 spaces; the Firefox step raised to 20.
+#   Unmodified copy: 11/11. The regexes read the 4-space job bound and the 8-space step bounds
+#   only, and the "no step runs test:browser" and empty-job branches are exercised.
+# - node --test tests/unit/ci-knowledge-job.test.mjs tests/unit/ci-main-browser-gate.test.mjs
+#   tests/unit/ci-workflows.test.mjs tests/unit/main-checks.test.mjs: 57/57, exit 0 (Node
+#   22.20.0). The new test is picked up by npm test's tests/unit/**/*.test.mjs glob. Added lines
+#   are at most 99 characters.
+#
+# Findings:
+# - R1 (P2, open): 61 is where the step was cut, not the length of the chain, so "the longest
+#   measured x 1.2" applies 1.2 to a lower bound. journeys + iphone, the two suites left at the
+#   cut, took 5.2 min (run 49091918866, 5cc7b1fb1) and 6.5 min (48999351509, 1159f1bd1); the
+#   cut run ran every suite 1.1-1.4x slower than 5cc7b1fb1's (app 11.4 vs 9.2, link-integrity
+#   13.6 vs 8.9), which puts the full chain at about 66-67 min. 75 is about 1.12x that; 1.2x
+#   would be 81 with the job at 15 + 13 + 81 + 5 = 114. Not blocking: 75 clears the
+#   projection by about 8 min and the job honours it. Re-derive from the first complete run
+#   (R067's second criterion produces one) or raise the bounds, and say the 61 is censored.
+# - R2 (P3, open): the step's older comment still says "the job bounds 90 (webkit after ...
+#   #443)", contradicted by the job's own `timeout-minutes: 110` and its new comment.
+# - R3 (P3, open): tests/unit/ci-main-browser-gate.test.mjs is not in GUARDED (nor is
+#   main-checks.test.mjs), so a later PR can lower LONGEST_MEASURED_MIN or the 1.2 without a
+#   verdict while ci-knowledge-job.test.mjs is guarded. A rule version would close it.
+# - R4 (P3, open): the test rebuilds the 60-minute step with the replacement '$160', which works
+#   only because $16 does not exist and JS falls back to $1 + '60' (as #680's R4); a function
+#   replacer would say it.
+#
+# Verdict: merge. No P0 or P1; both changes do what their records say, sit at the right YAML
+# level, keep project.ci-bounded, and their tests fail on the old definitions and on every
+# regression tried.
+
+# Re-judged at ba423ff26 (2026-12-13, same reviewer, same worktree, read-only apart from this
+# file). After the first verdict (582ad75f8, digest e5f6afb8...) the builder acted on R1, R2 and
+# R4 in #682 at 28ce3fe68 (ci/main-browser-gate-margin), merged into the train at 266e9198b,
+# with records commit 8116bc90d (R067) merged at ba423ff26. The digest, recomputed with
+# origin/main's program at ba423ff26: b5f6435f... over the same 3 guarded paths.
+# `git diff 28ce3fe68 HEAD` on the guarded paths holds only #681's lines (unchanged), so the
+# merges add nothing of their own. What moved (`git diff 582ad75f8 HEAD`):
+# - main-checks.yml: step 75 -> 81, job 110 -> 114, job comment "15 + 13 + 81". 67 x 1.2 =
+#   80.4 -> 81; 15 + 13 + 81 + 5 = 114 = the job, so the job still honours its steps. Both keys
+#   at the same levels (4 and 8 spaces). The step comment now says 44-60 min, 58.5 at
+#   1159f1bd1, the cut at d7b99722a with journeys and iphone (5.2-6.5 min) still to run, about
+#   67 in all: the figures read for R1. 67 is consistent with scaling the two suites by the cut
+#   run's slowdown over 1159f1bd1 (app 11.4/11.0, link-integrity 13.6/12.4: about 67.0-67.4).
+#   The stale "the job bounds 90" sentence is gone, the #443 history kept.
+# - the test: LONGEST_MEASURED_MIN 61 -> 67 with its source runs; the old-definition rebuild is
+#   a function replacer; the expected message is "under 81 (the longest measured 67 min x 1.2)".
+# - R067 and tests/README.md say the same 67/81 (unguarded).
+# Checks at ba423ff26: scripts/ci-workflow-rules.mjs exit 0; node --test ci-knowledge-job,
+# ci-main-browser-gate, ci-workflows, main-checks: 57/57, exit 0; added lines at most 98
+# characters. Mutations in scratch copies (git archive of HEAD), each failing the R067 test:
+# origin/main's workflows (the knowledge test fails too); 90/60; the first #682's 110/75; step
+# 80; job 113; step bound at 10 spaces; job bound at 6 spaces; Firefox step 14; the constant
+# lowered to 61 together with 110/75 (the hard-coded expected message catches it). Unmodified:
+# 11/11.
+# Status: R1 closed (bounds re-derived from the projected chain at the stated 1.2x), R2 closed
+# (sentence rewritten), R4 closed (function replacer). R3 stays open: the test file is still
+# outside GUARDED, so it can be rewritten with its constant and message without a verdict.
+# #681's R1 and R2 (P3) stay carried. Verdict: merge. No P0 or P1.
+
+# Re-judged at 29db4e4a3 (2026-12-13, same reviewer, same worktree, read-only apart from this
+# file). Since b3be5e1a6: origin/main 1845c21bd (#662) merged at 28a45f7e6 (main changed none of
+# the 3 guarded files since d7b99722a; the merge base is now 1845c21bd); a fifth member, #686
+# (ci/knowledge-hosted, 1eee66e95, merged at 1f93ce542); #683's c3a12ec6e (merged at 29db4e4a3,
+# tests/browser/qa-regressions.cjs, unguarded). The digest, recomputed with origin/main's
+# program at 29db4e4a3: dc4de665... over the same 3 guarded paths. `git diff 1eee66e95 HEAD` on
+# them is empty: the guarded content is #681 + #682 (as judged above) + #686.
+#
+# #686 (both knowledge jobs: runs-on [self-hosted, linux, oscilla] -> ubuntu-24.04, a comment,
+# and the test "R071: the knowledge job runs on a hosted runner in both workflows"):
+# - The claim, read with gh: Main checks 49119835391 (1845c21bd), the .ai layer job failed in
+#   "The /lab/ milestone status is majordomus plan roadmap --json's" step with "spawnSync
+#   majordomus ETIMEDOUT" (job 151098371098 log); the train's run 49120400029, attempt 1, job
+#   151104166504 on lundra-oscilla-1, failed in the same step after 3 min 5 s (the 180 s spawn
+#   bound). Twice in a row on lundra holds.
+# - Nothing in the job assumes lundra: between 06b590bab^ (the last hosted version) and now the
+#   job's steps differ only in their bounds (15 -> 40 job, 5 -> 10 roadmap, doctor 20) and the
+#   LC_ALL env; checkout fetch-depth 0, curl, gh, sha256sum, tar, timeout, jq and $RUNNER_TEMP
+#   are on the ubuntu-24.04 image, the archive is x86_64 glibc, and the job never calls
+#   ci-install.sh. ubuntu-24.04 is a pinned image (ci-workflow-rules.mjs exit 0); the jobs that
+#   stay on lundra (changes, fail-first, review-verdict, gate, flake-ledger, report) are
+#   unchanged. The two knowledge jobs stay equal (main-checks.test.mjs).
+# - LC_ALL: harmless on hosted (C.UTF-8 is its default) and still the defence if the job moves
+#   back; the 40/10/20 bounds stay valid, generous for the about 2 min a hosted doctor takes.
+# - The test reads `^ {4}runs-on:` inside each knowledge job. In scratch copies (git archive of
+#   HEAD) it fails on 28a45f7e6's workflows (the only failure), on the lundra label in ci.yml
+#   only and in main-checks.yml only, on ubuntu-latest, and on a runs-on at 6 spaces; with
+#   main-checks' knowledge job renamed, its slice is the file header, runsOn is undefined and
+#   it fails (main-checks.test.mjs fails too), so it does not pass vacuously.
+# - c3a12ec6e (unguarded): the waits go through `until` with a named 5 s deadline
+#   (project.bounded-test-timing); not judged further here.
+# Checks at 29db4e4a3: scripts/ci-workflow-rules.mjs exit 0; node --test base-rule, ci-changes,
+# ci-gates-model, ci-knowledge-job, ci-main-browser-gate, ci-workflows, facts-majordomus,
+# main-checks, majordomus-pin-one-source, majordomus-pin, release-ci-receipt, review-verdict:
+# 163/163, exit 0 (Node 22.20.0).
+# New findings R5-R7 (P3); R1, R2, R4 stay closed, R3 open. Verdict: merge. No P0 or P1.
+
+schema: review-verdict/v1
+pr: 685
+verdict: merge
+reviewer: "independent reviewer subagent of Claude Code (Opus 5.5), built none of e7c01f2aa, 2c68a914f, 28ce3fe68, 1eee66e95 nor the train 29db4e4a3"
+content: dc4de66594da87c498430ef4f5065227f5466c2a807bd580b6661626829670ce
+findings:
+  - { id: R1, severity: P2, status: closed, title: "the 61 min basis was the cut, not the chain (about 67 min); closed by 28ce3fe68: step 81 = 67 x 1.2, job 114" }
+  - { id: R2, severity: P3, status: closed, title: "the step's older comment said the job bounds 90; rewritten in 28ce3fe68" }
+  - { id: R3, severity: P3, status: open, title: "ci-main-browser-gate.test.mjs is not guarded; its constants can be weakened without a verdict" }
+  - { id: R4, severity: P3, status: closed, title: "the old-definition rebuild relied on '$160' falling back to $1 + '60'; a function replacer in 28ce3fe68" }
+  - { id: R5, severity: P3, status: open, title: "after #686 the comments still name lundra as the job's host: the LC_ALL note, R065's '40, not 15 ... on lundra', and the R065 test 'on a loaded lundra'; say they are history and LC_ALL a defence" }
+  - { id: R6, severity: P3, status: open, title: "R071 narrows owner decision Q119 (every OSCILLA job on lundra) a second time after b23db3808; the job rejoins the shared 20-job hosted pool Q119 answered; record it against Q119" }
+  - { id: R7, severity: P3, status: open, title: "#686's branch is built on the train head 28a45f7e6, so PR #686 alone against main carries the whole train; it lands only through #685" }
