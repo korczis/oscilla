@@ -19,3 +19,18 @@ validation:
 evidence_required:
   - "tests_pass"
 created_at: 2026-12-13
+started_at: 2026-12-13T23:59:08Z
+started_event: sha256:c5eff96fb24ceec3626d2d2d39500c56a35c089641c761c621ee91b02ca8be16
+updated_at: 2026-12-13T23:59:45Z
+verified_at: 2026-12-13T23:59:23Z
+verified_event: sha256:7d9e1ba6934f08816f9269cf68668219d8b7684bfae58fe92cf2c01e87cc7fcb
+completed_at: 2026-12-13T23:59:45Z
+completed_event: sha256:d8217228e6a19012faf769fd490f5a0e38ff53528563dd824efda73c886a918e
+evidence:
+  - covers: "tests_pass"
+    type: ci
+    command: "node --test tests/unit/review-verdict.test.mjs; npm run verify"
+    result: "Landed by train #690 (#687), main 000a7bb5d, released as v3.43.0 and served by Pages (Public smoke chromium/firefox/webkit green, run 49177783492). scripts/review-verdict.mjs GUARDED lists tests/unit/ci-main-browser-gate.test.mjs, rule project.review-verdict v3 names it, and the R069 unit test fails without the entry (shown by the builder and by the reviewer's mutation); reviewer verdict .ai/repo/reviews/690.yaml."
+    artifact: "https://github.com/korczis/oscilla/pull/690"
+    commit: 000a7bb5dbf1db1cf604e1396a2bd5a188c22ff7
+    recorded_at: 2026-12-13T23:59:38Z
