@@ -75,7 +75,9 @@
 //              pointer, firefox skips it) a touch held across the place change sounds on in the
 //              Studio one second of the audio clock later, and its own pointercancel (CDP
 //              touchCancel) on the hidden pad ends it: gate closed, nothing held, silent; the
-//              Synth stays armed and Escape then brings the runtime census to 0
+//              gate is open as the pointercancel reaches the page and closed as it leaves it,
+//              before Chromium's lostpointercapture (U157); the Synth stays armed and Escape
+//              then brings the runtime census to 0
 //   x-enter-place  (U154) a held Enter outlives the click that takes its focus only when that
 //              click changes the place: a click on empty page space (the page header: focus to
 //              nothing in every engine) ends it at once (gate closed, nothing held, silent);
@@ -843,13 +845,49 @@ function defineChecks() {
     await until(async () => (await census(page)).pressed === 'true', { ms: SOUND_MS,
       what: 'the pad\'s gate is open for the touch' });
     const left = await away(page, 'the touch held');
+    // U157 (review F2 of #705): which event closed the gate. Chromium follows the cancel with
+    // lostpointercapture, which the pad also reads as a cancel, so the gate closing proves the
+    // pointercancel handler only when it is closed as that event leaves the page: a window
+    // listener in the capture phase reads the gate before the pad's handlers, one in the
+    // bubble phase after them (model.end updates aria-pressed synchronously).
+    await page.evaluate(() => {
+      const log = [];
+      const gate = () => {
+        const s = document.querySelector('[data-xy-surface]');
+        return s ? s.getAttribute('aria-pressed') : null;
+      };
+      const offs = [];
+      for (const type of ['pointercancel', 'lostpointercapture']) {
+        const before = (e) => log.push({ type: e.type, phase: 'before', gate: gate() });
+        const after = (e) => log.push({ type: e.type, phase: 'after', gate: gate() });
+        window.addEventListener(type, before, true);
+        window.addEventListener(type, after, false);
+        offs.push(() => {
+          window.removeEventListener(type, before, true);
+          window.removeEventListener(type, after, false);
+        });
+      }
+      window.__oscCancelLog = { log, off: () => offs.forEach((f) => f()) };
+    });
     await hold.cancel();
     const cancelled = await ended(page, 'the touch\'s pointercancel after leaving');
+    const events = await page.evaluate(() => {
+      window.__oscCancelLog.off();
+      return window.__oscCancelLog.log;
+    });
+    const first = events[0] || null;
+    const byCancel = !!first && first.type === 'pointercancel' && first.phase === 'before'
+      && first.gate === 'true'
+      && events.some((e) => e.type === 'pointercancel' && e.phase === 'after'
+        && e.gate === 'false');
     const armed = await page.evaluate(() => !!window.OSCILLA.app.synth.armed);
     await page.keyboard.press('Escape');
     const after = await releasedAll(page, 'Escape after the cancel');
-    return { ok: armed, detail: armed ? undefined : 'the Synth stays armed after the cancel',
-      touch: browserName === 'chromium' ? 'cdp' : 'dispatch', left, cancelled, after };
+    const why = !byCancel ? 'the pointercancel did not close the gate as it left the page '
+      + '(another event did, or none reached it)'
+      : !armed ? 'the Synth stays armed after the cancel' : undefined;
+    return { ok: byCancel && armed, detail: why,
+      touch: browserName === 'chromium' ? 'cdp' : 'dispatch', events, left, cancelled, after };
   });
 
   // U154 (review R1 and R6 of #672): the U149 exemption is a place change's, not any click's.
