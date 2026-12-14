@@ -12,7 +12,10 @@
 //   - an empty or unknown browser or origin list (exit 2), and any unknown engine name: a
 //     suite that launches nothing printed ALL PASS, and one mapped every unknown name to
 //     Chromium (#147);
-//   - a selected browser that ran 0 checks (exit 1);
+//   - a selected browser that ran 0 checks (exit 1), unless the run is narrowed to named
+//     checks (`--only`) and that browser skipped them with its reasons (E081: Firefox holds no
+//     touch, so `--only x-touch` runs nothing there and says why); one that ran nothing and
+//     skipped nothing still fails;
 //   - an engine launched outside the selection, an engine launched before ready() resolved,
 //     and a selected browser whose own engine was never launched (its checks ran on another);
 //   - under CI, a skip that tests/README.md does not list with a reason;
@@ -280,6 +283,9 @@ function createRun({
   env = process.env,
   readme = README,
   log = console.log,
+  // The suite runs only the checks named by `--only` (E081): a browser whose every named check
+  // skipped itself with a reason then passes on its skips.
+  narrowed = false,
   // eslint-disable-next-line global-require
   playwright = () => require('playwright'),
 } = {}) {
@@ -370,6 +376,8 @@ function createRun({
     verdict(code) {
       const problems = state.failed.slice();
       for (const [browser, n] of counts) {
+        if (n === 0 && narrowed
+          && skips.some((s) => legBrowser(s.leg, browsers) === browser)) continue;
         if (n === 0) {
           problems.push(`${RULE}: [${name}] ${browser} ran 0 checks; a leg that checks nothing `
             + 'cannot pass');
@@ -387,7 +395,7 @@ function createRun({
 // Open the suite's run for this process: parse the selection (exit 2 on a refusal) and hold
 // the exit code to the verdict.
 function open({ name, browsers, origins, defaultBrowsers, knownOrigins, defaultOrigins,
-  env = process.env, playwright } = {}) {
+  env = process.env, playwright, argv = process.argv } = {}) {
   let run;
   try {
     const selected = select({ flag: browsers, env, envName: 'OSC_BROWSERS',
@@ -397,6 +405,7 @@ function open({ name, browsers, origins, defaultBrowsers, knownOrigins, defaultO
         known: knownOrigins || KNOWN_ORIGINS, what: 'origin', fallback: defaultOrigins })
       : null;
     run = createRun({ name, browsers: selected, origins: selectedOrigins, env,
+      narrowed: argv.some((x) => x === '--only' || String(x).startsWith('--only=')),
       ...(playwright ? { playwright: () => playwright } : {}) });
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;

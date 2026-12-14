@@ -214,7 +214,8 @@ function withoutSelection(merged, given) {
   if (!('OSC_STRICT_SKIPS' in given)) delete out.OSC_STRICT_SKIPS; // set by release:prepare
   return out;
 }
-const child = (script, env = {}) => spawnSync(process.execPath, ['-e', script], {
+const child = (script, env = {}, args = []) => spawnSync(process.execPath,
+  ['-e', script, ...(args.length ? ['--', ...args] : [])], {
   cwd: ROOT,
   encoding: 'utf8',
   timeout: 60000,
@@ -449,6 +450,53 @@ test('under CI a skip that the README does not list fails; a listed one is recor
       assert.equal(run.verdict(0).code, 1, 'an undeclared skip fails the run even if caught');
     }
   });
+});
+
+test('E081: a run narrowed by --only passes a browser that skipped every named check', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'osc-suite-'));
+  const readme = path.join(dir, 'README.md');
+  writeFileSync(readme, SKIPS_README);
+  try {
+    const browsers = ['chromium', 'firefox'];
+    for (const env of [{}, { GITHUB_ACTIONS: 'true' }]) {
+      const run = await started({ browsers, env, readme, narrowed: true });
+      run.tally('chromium/file/phone');
+      run.skip('firefox/file/phone', 'listed', 'the browser has no such device');
+      assert.deepEqual(run.verdict(0), { code: 0, problems: [] }, JSON.stringify(env));
+      assert.equal(run.verdict(1).code, 1, 'a failing exit code is kept');
+    }
+    // Narrowed, a browser that ran nothing and skipped nothing still fails.
+    const empty = await started({ browsers, env: {}, readme, narrowed: true });
+    empty.tally('chromium');
+    assert.equal(empty.verdict(0).code, 1);
+    assert.match(empty.verdict(0).problems[0], /firefox ran 0 checks/);
+    // Another browser's skip does not excuse it.
+    empty.skip('chromium/file', 'listed', 'the browser has no such device');
+    assert.match(empty.verdict(0).problems[0], /firefox ran 0 checks/);
+    // A full run (not narrowed) whose browser only skipped still fails, as before.
+    const full = await started({ browsers, env: {}, readme });
+    full.tally('chromium');
+    full.skip('firefox/file/phone', 'listed', 'the browser has no such device');
+    assert.match(full.verdict(0).problems[0], /firefox ran 0 checks/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('E081: open() narrows the run when the suite was asked for --only', () => {
+  const narrowed = child(PROBE("await run.playwright.chromium.launch(); run.tally('chromium'); "
+    + "run.skip('firefox/file/phone', 'x-touch', 'no held touch'); process.exit(0);"),
+  { OSC_BROWSERS: 'chromium,firefox' }, ['--only', 'x-touch']);
+  assert.equal(narrowed.status, 0, narrowed.stderr);
+  assert.match(narrowed.stdout, /SKIP \[firefox\/file\/phone\] probe:x-touch: no held touch/);
+  const nothing = child(PROBE("await run.playwright.chromium.launch(); run.tally('chromium');"),
+    { OSC_BROWSERS: 'chromium,firefox' }, ['--only', 'x-touch']);
+  assert.equal(nothing.status, 1);
+  assert.match(nothing.stderr, /FAIL project\.suite-harness: \[probe\] firefox ran 0 checks/);
+  const whole = child(PROBE("await run.playwright.chromium.launch(); run.tally('chromium'); "
+    + "run.skip('firefox/file/phone', 'x-touch', 'no held touch'); process.exit(0);"),
+  { OSC_BROWSERS: 'chromium,firefox' });
+  assert.equal(whole.status, 1, 'without --only a browser that only skipped still fails');
 });
 
 test('outside CI a skip is printed and allowed, and it never counts as a check', () => {
