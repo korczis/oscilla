@@ -1,0 +1,21 @@
+id: U157
+milestone: M124
+serves:
+  - "one-instrument#see-what-sounds"
+title: "The XY pad's pointercancel handler is proved in chromium too, and WebKit's own cancel of a hidden captured pad is observed"
+slug: xy-pad-cancel-proof-engines
+priority: p3
+profile: implementation
+objective: "Review of train #705 (verdict .ai/repo/reviews/705.yaml), findings F2 and F3 on U152's x-cancel-leave check in tests/browser/xy-pad.cjs. F2: in chromium the browser's own lostpointercapture ends the held note even with the pad's pointercancel handler removed, so only the webkit leg proves the handler. F3: the webkit leg dispatches pointercancel at the pad's surface itself; whether WebKit delivers a real cancel to a hidden captured element is not observed. Make the chromium leg fail without the pointercancel handler (e.g. hold the capture so lostpointercapture does not fire first, or assert which handler ended the note through the pad's trace), and record what WebKit does with a real touch cancel on a hidden pad, testing it if Playwright can produce one."
+why: "A check one engine passes without the code it names proves that code in the other engines only."
+scope:
+  - "tests/browser/xy-pad.cjs"
+depends_on: []
+acceptance_criteria:
+  - "With the pad's pointercancel handler removed, x-cancel-leave fails in chromium and in webkit."
+  - "What WebKit does with a real cancel of a hidden captured pad is stated in this issue's current_state, with the run that showed it."
+validation:
+  - "node tests/browser/xy-pad.cjs"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-14

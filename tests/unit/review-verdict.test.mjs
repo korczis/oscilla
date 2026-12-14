@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gitRepo } from './fixtures/git-repo.mjs';
-import { GUARDED, guardedOf, isGuarded, memberGuardedPaths, verdictProblems }
+import { GUARDED, guardedOf, isGuarded, judgingList, memberGuardedPaths, verdictProblems }
   from '../../scripts/review-verdict.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -22,7 +22,10 @@ const PR = 42;
 const VERDICT_FILE = `.ai/repo/reviews/${PR}.yaml`;
 
 const ENV = { ...process.env };
-for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete ENV[k];
+// (REVIEW_VERDICT_RUNS_AS too: base-rule.sh sets it, a test sets it where it means to)
+for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'REVIEW_VERDICT_RUNS_AS']) {
+  delete ENV[k];
+}
 
 function script(repo, ...args) {
   return run(SCRIPT, repo, ...args);
@@ -917,3 +920,29 @@ test('a feature train titled as one feat is judged by its member table too', (t)
   const plain = prJson(t, { title: 'fix(audio): x', headRefName: 'fix/x', body: 'see #303' });
   assert.equal(trainCheck(repo, plain).status, 0);
 });
+
+test('R075: a copy base-rule.sh runs judges with its own list, whatever --base-branch says',
+  (t) => {
+    const { repo, head } = guardingHead(t);
+    // run directly, the copy at the head reads main's list (R074) ...
+    assert.deepEqual(judgingList(repo.dir, { baseBranch: 'main' }).guarded,
+      guardedOf(repo.git('show', 'main:scripts/review-verdict.mjs')));
+    // ... and told it runs as a ref's copy, it is that copy: its own list, named on stderr
+    const as = judgingList(repo.dir, { baseBranch: 'main', runsAs: 'origin/main (0123456789ab)' });
+    assert.deepEqual(as.guarded, GUARDED);
+    assert.equal(as.ref, null);
+    assert.match(as.note, /guarded list of origin\/main \(0123456789ab\)'s scripts\/review-/);
+    assert.match(as.note, /the copy that runs \(\.github\/scripts\/base-rule\.sh\)/);
+    // --own-list still says so when both are given
+    assert.match(judgingList(repo.dir, { baseBranch: 'main', runsAs: 'x', ownList: true }).note,
+      /this copy of the program \(--own-list\)/);
+    // the CLI reads the variable: the head copy, said to run as main's, judges with its own
+    // list (docs/limits.md guarded too), not main's
+    const r = spawnSync(process.execPath, [head, '--repo', repo.dir, '--content', '--list',
+      '--base-branch', 'main'], { encoding: 'utf8',
+      env: { ...ENV, REVIEW_VERDICT_RUNS_AS: 'main (fixture)' } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(r.stdout.split('\n').filter((l) => l.startsWith('  ')),
+      ['  docs/limits.md', `  ${ENGINE}`]);
+    assert.match(r.stderr, /guarded list of main \(fixture\)'s scripts\/review-verdict\.mjs/);
+  });
