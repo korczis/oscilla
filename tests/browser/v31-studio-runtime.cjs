@@ -858,7 +858,12 @@ function defineChecks() {
       if (window.OSCILLA.app.theme !== x) window.OSCILLA.app.toggleTheme();
     }, t);
     await theme('light');
-    await sleep(250); // the controls' 0.12 s colour transitions
+    // The controls' 0.12 s colour transitions: wait until the light theme is applied and no
+    // finite animation (a transition; a looping animation never ends) is still running.
+    await until(() => page.evaluate(() => window.OSCILLA.app.theme === 'light'
+      && document.getAnimations().every((a) => a.playState !== 'running'
+        || a.effect.getComputedTiming().endTime === Infinity)),
+    { ms: 5000, what: 'the light theme applied and its colour transitions finished' });
     const light = await measure();
     await page.screenshot({ path: path.join(OUT, `trace-light-${browserName}.png`) });
     await theme('dark');

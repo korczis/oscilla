@@ -265,13 +265,13 @@ const H = {
   port: (node, dir, port) => `.osc-sg-node[data-node-id="${node}"] .osc-sg-port[data-dir="${dir}"]`
     + `[data-port="${port}"] .osc-sg-glyph`,
   nodeTitle: (node) => `.osc-sg-node[data-node-id="${node}"] .osc-sg-title`,
+  /** Press at a, move to b and release; the caller polls the state the gesture commits. */
   drag: async (page, a, b, steps = 12) => {
     await page.mouse.move(a.x, a.y);
     await page.mouse.down();
     await page.mouse.move(a.x + (b.x - a.x) / steps, a.y + (b.y - a.y) / steps);
     await page.mouse.move(b.x, b.y, { steps });
     await page.mouse.up();
-    await sleep(60);
   },
   /** Press at a and move to b without releasing (no settling sleep: the caller polls). */
   stroke: async (page, a, b, steps = 12) => {
@@ -446,7 +446,8 @@ function defineChecks() {
     await step(() => page.click('[data-osc="studio.inspector.savePatch"]'));
     await page.fill('[data-osc="studio.patch.name"]', 'Audit');
     await page.click('[data-osc="studio.patch.save"]');
-    await sleep(150);
+    await until(() => page.evaluate(() => !document.querySelector('#osc-dlg-studio-patch[open]')),
+      { ms: 5000, what: 'controls-labelled: the first Audit patch is saved, its dialog closed' });
     // The same name again: the explicit replace confirmation (§155).
     await page.click('[data-osc="studio.inspector.savePatch"]');
     await page.fill('[data-osc="studio.patch.name"]', 'Audit');
@@ -467,17 +468,24 @@ function defineChecks() {
     await step(() => page.click('[data-osc="studio.copyLink"]'));
     await close();
     await page.click('[data-osc="studio.save"]');
-    await sleep(150);
+    await until(() => page.evaluate(() => /^Saved (?!patch )/.test(window.OSCILLA.app.studio.live)),
+      { ms: 5000, what: 'controls-labelled: the project save is announced' });
     await step(() => page.click('[data-osc="studio.open"]'));
-    await sleep(150);
+    // The library fills its list after an asynchronous read: its row buttons are audited too.
+    await until(() => page.evaluate(() => !!document.querySelector('#osc-dlg-studio-library[open] '
+      + '[data-osc="studio.saved.list"] .osc-sp-row[data-kind="project"]')),
+    { ms: 5000, what: 'controls-labelled: the library lists the saved project' });
     await collect();
     await close();
-    // Phone: the subview tabs.
+    // Phone: the subview tabs, shown below the breakpoint and hidden above it.
+    const tabsShown = (want, what) => until(() => page.evaluate((w) => [...document
+      .querySelectorAll('[data-osc="studio.subview"]')].every((t) => (t.getClientRects().length
+      > 0) === w), want), { ms: 5000, what });
     await page.setViewportSize({ width: 375, height: 812 });
-    await sleep(150);
+    await tabsShown(true, 'controls-labelled: the subview tabs at 375 px');
     await collect();
     await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(150);
+    await tabsShown(false, 'controls-labelled: the subview tabs hidden again at 1536 px');
     const all = [...seen.values()];
     const never = all.filter((c) => !c.visible).map((c) => c.osc);
     const unnamed = all.filter((c) => c.unnamed).map((c) => c.osc);
@@ -538,7 +546,8 @@ function defineChecks() {
     const vp = await H.center(page, '.osc-sg-viewport');
     const drop = { x: vp.x - vp.w / 4, y: vp.y + vp.h / 4 };
     await H.drag(page, item, drop, 16);
-    const m2 = await H.model(page);
+    const m2 = await H.settle(() => H.model(page), (m) => m.nodes.length === n0 + 2,
+      'library-add: the dropped Pan node');
     const pan = m2.nodes.at(-1);
     const dropLogical = await page.evaluate((p) => window.OSCILLA.studio.editor.clientToGraph(p.x,
       p.y), drop);
@@ -576,10 +585,13 @@ function defineChecks() {
     const a = await H.center(page, H.nodeTitle('lfo-1'));
     const zoom = (await page.evaluate(() => window.OSCILLA.studio.editor.getView())).zoom;
     await H.drag(page, a, { x: a.x - 80, y: a.y + 40 }, 40);
-    const after = (await H.model(page)).nodes.find((n) => n.id === 'lfo-1');
-    const d1 = await page.evaluate(() => document.querySelector(
-      '.osc-sg-edge[data-edge-id="edge-4"] .osc-sg-edge-line').getAttribute('d'));
-    const depth1 = await H.undoDepth(page);
+    const moved = await H.settle(async () => ({
+      after: (await H.model(page)).nodes.find((n) => n.id === 'lfo-1'),
+      d1: await page.evaluate(() => document.querySelector(
+        '.osc-sg-edge[data-edge-id="edge-4"] .osc-sg-edge-line').getAttribute('d')),
+      depth1: await H.undoDepth(page),
+    }), (v) => v.depth1 === depth0 + 1 && v.d1 !== d0, 'node-drag: the move commits');
+    const { after, d1, depth1 } = moved;
     const expectX = Math.round((before.x - 80 / zoom) / 8) * 8;
     const expectY = Math.round((before.y + 40 / zoom) / 8) * 8;
     await page.keyboard.press(`${MOD}+z`);
@@ -614,10 +626,11 @@ function defineChecks() {
       banner: document.querySelector('[data-osc="studio.graph.banner"]').textContent,
     }), id);
     await page.mouse.up();
-    await sleep(80);
-    const m = await H.model(page);
+    const m = await H.settle(() => H.model(page), (x) => x.edges.some((e) => e.to.node === id),
+      'cable-connect: the released cable is an edge');
     const edge = m.edges.find((e) => e.to.node === id);
-    const live = await H.live(page);
+    const live = await H.settle(() => H.live(page),
+      (l) => l.includes('Connected Envelope 1 to Scope 1'), 'cable-connect: it is announced');
     return { ...H.verdict({
       edge: !!edge && edge.from.node === 'env-1' && edge.from.port === 'audio',
       feedback: during.compatible && during.dimmed > 0 && during.preview,
@@ -635,6 +648,8 @@ function defineChecks() {
     const a = await H.center(page, H.port('osc-1', 'out', 'audio'));
     const b = await H.center(page, H.port('filter-1', 'in', 'Q'));
     await H.drag(page, a, b);
+    await H.settle(() => H.live(page), (l) => l.some((t) => t.startsWith('Connection rejected:')),
+      'cable-reject: the type refusal is announced');
     const m1 = await H.model(page);
     // Feedback: Mixer → Gain, then Gain → Mixer by drag.
     const ids = await page.evaluate(() => {
@@ -652,8 +667,9 @@ function defineChecks() {
     const e1 = (await H.model(page)).edges.length;
     await H.drag(page, await H.center(page, H.port(ids.gain, 'out', 'audio')),
       await H.center(page, H.port(ids.mix, 'in', 'in2')));
+    const live = await H.settle(() => H.live(page), (l) => l.some((t) => t.startsWith(FEEDBACK)),
+      'cable-reject: the feedback refusal is announced');
     const m2 = await H.model(page);
-    const live = await H.live(page);
     return { ...H.verdict({
       typeRefused: m1.edges.length === e0,
       typeReason: live.some((t) => t.startsWith('Connection rejected: Audio output cannot connect '
@@ -675,8 +691,8 @@ function defineChecks() {
       '[data-osc="studio.add.item"]')].map((b) => b.dataset.type));
     await page.fill('[data-osc="studio.add.search"]', 'gain');
     await page.press('[data-osc="studio.add.search"]', 'Enter');
-    await sleep(80);
-    const m1 = await H.model(page);
+    const m1 = await H.settle(() => H.model(page), (m) => m.nodes.length === m0.nodes.length + 1,
+      'cable-to-blank: Enter adds the Gain');
     const gain = m1.nodes.at(-1);
     const edge = m1.edges.find((e) => e.to.node === gain.id);
     const depth1 = await H.undoDepth(page);
@@ -986,7 +1002,8 @@ function defineChecks() {
     await H.drag(page, { x: lfo.left - 12, y: Math.max(lfo.bottom, spec.bottom) + 14 },
       { x: spec.left + 30, y: lfo.top + 20 });
     await page.keyboard.up('Shift');
-    const s2 = await H.sel(page);
+    const s2 = await H.settle(() => H.sel(page), (s) => s.nodes.includes('lfo-1')
+      && s.nodes.includes('spectrum-1'), 'multi-select: the rectangle selects');
     const m0 = await H.model(page);
     // Copy, paste, duplicate (osc-1 + env-1 with their internal edge).
     await page.click(H.nodeTitle('osc-1'));
@@ -1028,9 +1045,9 @@ function defineChecks() {
       .getBoundingClientRect().toJSON());
     const blank = { x: vp.left + 20, y: vp.bottom - 20 };
     await H.drag(page, blank, { x: blank.x + 60, y: blank.y - 30 });
-    const v1 = await page.evaluate(() => window.OSCILLA.studio.editor.getView());
     const target = { x: vp.left + vp.width / 2, y: vp.top + vp.height / 2 };
     const getView = () => page.evaluate(() => window.OSCILLA.studio.editor.getView());
+    const v1 = await H.settle(getView, (v) => v.panX !== v0.panX, 'blank drag pans');
     await page.mouse.move(target.x, target.y);
     // K007: a plain wheel pans by its deltas and keeps the zoom.
     await page.mouse.wheel(30, 40);
@@ -1069,7 +1086,9 @@ function defineChecks() {
     await page.click(H.nodeTitle('master-1'));
     await page.keyboard.press('f');
     const v5 = await page.evaluate(() => window.OSCILLA.studio.editor.getView());
-    await sleep(350); // the VIEW_SET commit is debounced (UI bookkeeping only)
+    // The VIEW_SET commit is debounced (UI bookkeeping only): the model holds the framed view.
+    await H.settle(() => H.model(page), (m) => m.view.zoom === v5.zoom && m.view.panX === v5.panX
+      && m.view.panY === v5.panY, 'pan-zoom-frame: the framed view is committed');
     const dirty = await page.evaluate(() => window.OSCILLA.studio.dirty);
     const depth1 = await H.undoDepth(page);
     const zoomText = await page.evaluate(() => document.querySelector(
@@ -1209,8 +1228,8 @@ function defineChecks() {
     });
     await H.drag(page, { x: slider.left + slider.width * 0.2, y: slider.top + slider.height / 2 },
       { x: slider.left + slider.width * 0.7, y: slider.top + slider.height / 2 }, 20);
-    await sleep(80);
-    const depth1 = await H.undoDepth(page);
+    const depth1 = await H.settle(() => H.undoDepth(page), (d) => d > depth0,
+      'inspector: the slider drag commits');
     const q = (await H.model(page)).nodes.find((n) => n.id === 'filter-1').params.Q;
     // K232 (clip-targets.js laneMap): a low-pass Q lane plays, each point mapped to the
     // biquad's dB Q, so Filter 1 (low-pass) offers AUTOMATE on Q with no reason against it; as
@@ -1421,13 +1440,14 @@ function defineChecks() {
     const meterIndex = list.indexOf('Meter 1 / Audio input');
     for (let i = 0; i < meterIndex; i++) await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
-    await sleep(80);
-    const m = await H.model(page);
+    const conn = await H.settle(async () => ({ m: await H.model(page),
+      back: await page.evaluate(() => {
+        const n = document.activeElement.closest && document.activeElement.closest('.osc-sg-node');
+        return n ? n.dataset.nodeId : document.activeElement.tagName;
+      }) }), (v) => v.back === 'filter-1' && v.m.edges.some((e) => e.from.node === 'filter-1'
+      && e.to.node === id), 'keyboard-connect: the edge, focus back on Filter 1');
+    const { m, back } = conn;
     const edge = m.edges.find((e) => e.from.node === 'filter-1' && e.to.node === id);
-    const back = await page.evaluate(() => {
-      const n = document.activeElement.closest && document.activeElement.closest('.osc-sg-node');
-      return n ? n.dataset.nodeId : document.activeElement.tagName;
-    });
     // Arrows nudge the selection; Shift x4; one history entry per key sequence.
     const x0 = m.nodes.find((n) => n.id === 'filter-1').x;
     const depth0 = await H.undoDepth(page);
@@ -1910,7 +1930,10 @@ function defineChecks() {
       await page.keyboard.press('Enter');
       await page.waitForSelector('#osc-dlg-studio-connect:not([open])',
         { timeout: 30000, state: 'attached' });
-      await sleep(80);
+      await H.settle(async () => ({ f: await focusAt(page),
+        e: (await H.model(page)).edges.length }), (v) => v.e === e0 + 1 && v.f.shown
+        && v.f.pane === 'inspector', 'inspector-phone-focus: Connect lands focus in the Inspector');
+      // Judged a few frames later still, so a focus that moves on afterwards is caught.
       await H.frames(page, 3);
       const afterConnect = await focusAt(page);
       const e1 = (await H.model(page)).edges.length;
@@ -1919,7 +1942,8 @@ function defineChecks() {
       await page.keyboard.press('Enter');
       await page.waitForSelector('#osc-dlg-studio-connect[open]', { timeout: 30000 });
       await page.keyboard.press('Escape');
-      await sleep(80);
+      await H.settle(() => focusAt(page), (f) => f.shown && f.pane === 'inspector',
+        'inspector-phone-focus: Escape returns focus to the Inspector');
       await H.frames(page, 3);
       const afterCancel = await focusAt(page);
       // U7: Delete from the Inspector.
@@ -2273,10 +2297,13 @@ function defineChecks() {
       s.dispatch({ type: 'EDGE_ADD', from: { node: 'env-1', port: 'audio' },
         to: { node: g.created.nodes[0], port: 'audio' } });
     });
-    await sleep(250);
-    const rt = await page.evaluate(() => window.OSCILLA.studio.runtime.debugInfo());
-    const time = await page.evaluate(() => document.querySelector('[data-osc="studio.time"]')
-      .textContent);
+    const edited = await H.settle(async () => ({
+      rt: await page.evaluate(() => window.OSCILLA.studio.runtime.debugInfo()),
+      time: await page.evaluate(() => document.querySelector('[data-osc="studio.time"]')
+        .textContent),
+    }), (v) => v.rt.modelNodeCount === 7 && v.rt.compiledRevision !== null
+      && v.time !== '00:00.000', 'play-stop: the edits reach the runtime, the clock runs');
+    const { rt, time } = edited;
     await page.click('[data-osc="studio.stop"]');
     const off = await H.until(() => H.counts(page), (c) => !c.playing && c.engineNodes === 0
       && c.engineSources === 0 && c.runtimeNodes === 0, 3000);
@@ -2284,7 +2311,8 @@ function defineChecks() {
     await page.evaluate(() => window.OSCILLA.app.studioPlay());
     await H.until(() => H.counts(page), (c) => c.playing, 3000);
     await page.evaluate(() => { window.OSCILLA.app.setWorkspace('playground'); });
-    await sleep(150);
+    await until(() => page.evaluate(() => document.querySelector('#osc-app').dataset.mode
+      === 'playground'), { ms: 5000, what: 'play-stop: the Playground is the workspace' });
     // The instrument's own Play (Podržet a hrát / Spustit). The status bar's Play is not it any
     // more: it stops whatever sounds, the Studio transport included (U127, Q114).
     await page.evaluate(() => window.OSCILLA.app.statusPlayInstrument());
@@ -2311,15 +2339,14 @@ function defineChecks() {
       return true;
     });
     await page.evaluate(() => window.OSCILLA.app.setWorkspace('playground'));
-    await sleep(150);
-    const compact = await page.evaluate(() => ({
+    const compact = await H.settle(() => page.evaluate(() => ({
       chips: [...document.querySelectorAll('[data-osc="studio.compact.node"]')].map((b) =>
         b.textContent),
       clips: [...document.querySelectorAll('[data-osc="studio.compact.clip"]')].map((b) =>
         b.textContent),
       visible: document.querySelector('[data-osc="studio.compact"]').getBoundingClientRect()
         .height > 0,
-    }));
+    })), (c) => c.visible && c.chips.length > 0, 'compact-sync: the compact Studio is drawn');
     // Move a clip in Compact (keyboard), see it in the model the full Studio projects.
     await page.focus('[data-osc="studio.compact.clip"][data-clip-id="clip-2"]');
     await page.keyboard.press('ArrowRight');
@@ -2335,9 +2362,9 @@ function defineChecks() {
       '[data-osc="studio.inspector.start"]').value);
     await page.click('[data-osc="studio.library.item"][data-type="filter"]');
     await page.evaluate(() => window.OSCILLA.app.setWorkspace('playground'));
-    await sleep(120);
-    const chips2 = await page.evaluate(() => [...document.querySelectorAll(
-      '[data-osc="studio.compact.node"]')].map((b) => b.textContent));
+    const chips2 = await H.settle(() => page.evaluate(() => [...document.querySelectorAll(
+      '[data-osc="studio.compact.node"]')].map((b) => b.textContent)),
+    (c) => c.length > compact.chips.length, 'compact-sync: the added Filter reaches Compact');
     // Selecting a chip in Compact selects it in the shared store.
     await page.click('[data-osc="studio.compact.node"][data-node-id="lfo-1"]');
     const sel = await H.sel(page);
@@ -2492,8 +2519,8 @@ function defineChecks() {
     await page.waitForSelector('#osc-dlg-studio-library[open] [data-osc="studio.saved.insert"]',
       { timeout: 10000 });
     await page.click('[data-osc="studio.saved.insert"]');
-    await sleep(150);
-    const n1 = (await H.model(page)).nodes.length;
+    const n1 = (await H.settle(() => H.model(page), (m) => m.nodes.length > n0,
+      'patches-files: Insert adds the patch')).nodes.length;
     await page.evaluate(() => window.OSCILLA.app.studioUndo());
     const n2 = (await H.model(page)).nodes.length;
     // Untrusted files are refused before anything changes. The document is compared without
@@ -2551,20 +2578,19 @@ function defineChecks() {
         '[data-osc="studio.subview"]')].map((t) => t.getBoundingClientRect().height));
       const a = await H.center(page, H.port('env-1', 'out', 'audio'));
       await page.touchscreen.tap(a.x, a.y);
-      await sleep(100);
-      const mode = await page.evaluate(() => ({
+      const mode = await H.settle(() => page.evaluate(() => ({
         on: window.OSCILLA.studio.editor.inSelectionMode(),
         banner: document.querySelector('[data-osc="studio.graph.banner"]').textContent,
-        compat: document.querySelectorAll('.osc-sg-port.is-compatible').length }));
+        compat: document.querySelectorAll('.osc-sg-port.is-compatible').length })),
+      (v) => v.on && v.compat > 0, 'mobile-tap-connect: the tap starts a connection');
       const b = await H.center(page, H.port(id, 'in', 'audio'));
       await page.touchscreen.tap(b.x, b.y);
-      await sleep(120);
-      const m = await H.model(page);
+      const m = await H.settle(() => H.model(page), (x) => x.edges.some((e) => e.to.node === id),
+        'mobile-tap-connect: the second tap connects');
       const edge = m.edges.find((e) => e.to.node === id);
       // Subviews: Inspector replaces the graph.
       await page.tap('[data-osc="studio.subview"][data-value="inspector"]');
-      await sleep(80);
-      const vis = await page.evaluate(() => ({
+      const vis = await H.settle(() => page.evaluate(() => ({
         graph: document.querySelector('.osc-st-graph').getBoundingClientRect().height,
         insp: document.querySelector('.osc-st-inspector').getBoundingClientRect().height,
         overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
@@ -2572,7 +2598,7 @@ function defineChecks() {
           const r = el.getBoundingClientRect();
           return r.width > 0 && (r.width < 43.5 || r.height < 43.5);
         }).map((el) => el.dataset.osc),
-      }));
+      })), (v) => v.graph === 0 && v.insp > 0, 'mobile-tap-connect: the Inspector subview');
       await page.screenshot({ path: path.join(OUT, `${baseUrl.startsWith('http') ? 'http-' : ''}`
         + `${page.context().browser().browserType().name()}-phone-inspector.png`) });
       await page.tap('[data-osc="studio.subview"][data-value="graph"]');
@@ -2593,7 +2619,12 @@ function defineChecks() {
   def('light-theme', async ({ page }) => {
     await H.fresh(page);
     await page.evaluate(() => { if (window.OSCILLA.app.theme !== 'light') window.OSCILLA.app.toggleTheme(); });
-    await sleep(250); // the controls' 0.12 s colour transitions
+    // The controls' 0.12 s colour transitions: wait until the light theme is applied and no
+    // finite animation (a transition; a looping animation never ends) is still running.
+    await until(() => page.evaluate(() => window.OSCILLA.app.theme === 'light'
+      && document.getAnimations().every((a) => a.playState !== 'running'
+        || a.effect.getComputedTiming().endTime === Infinity)),
+    { ms: 5000, what: 'light-theme: the theme applied and its colour transitions finished' });
     const c = await page.evaluate(() => {
       const parse = (s) => (s.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
       const lum = ([r, g, b]) => {
@@ -2658,7 +2689,8 @@ function defineChecks() {
     await page.mouse.move(2, 2);
     await page.screenshot({ path: path.join(OUT, `${browserName}-desktop.png`) });
     await page.evaluate(() => window.OSCILLA.app.setWorkspace('playground'));
-    await sleep(150);
+    await H.settle(() => page.evaluate(() => document.querySelector('[data-osc="studio.compact"]')
+      .getBoundingClientRect().height > 0), (x) => x, 'screenshots: the compact Studio is drawn');
     await page.evaluate(() => document.querySelector('[data-osc="studio.compact"]')
       .scrollIntoView({ block: 'end' }));
     await page.screenshot({ path: path.join(OUT, `${browserName}-compact.png`) });

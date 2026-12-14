@@ -1,0 +1,36 @@
+id: R067
+milestone: M011
+serves:
+  - "release-provenance#gate-runs-every-suite"
+title: "Main's browser gate keeps a margin over the longest WebKit chain it has measured"
+slug: main-browser-gate-margin
+priority: p1
+profile: implementation
+objective: "Main checks run 49098561526 (d7b99722a, 2026-12-13): 'Browser gate (webkit)' hit its step's 60-minute bound in npm run test:browser with every suite that finished passing, so main read red. WebKit's chain took 44-60 min on main's last twelve runs (58.5 at 1159f1bd1) and was cut with journeys and iphone (5.2-6.5 min) still to run, about 67 min in all, and the job's 90 minutes left no room for a longer step. The step bound becomes that chain x 1.2 (81 min) and the job's 114 covers its steps' bounds (15 + 13 + 81) and 5 min for the unbounded ones; a unit test holds both, proven against the 60/90 definition."
+why: "A red main on a green tree sends the next release flow and the owner looking for a defect that is not there."
+scope:
+  - ".github/workflows/main-checks.yml"
+  - "tests/unit/ci-main-browser-gate.test.mjs"
+acceptance_criteria:
+  - "main-checks.yml bounds the test:browser step at 81 min or more and the browser job at its steps' bounds plus 5, held by tests/unit/ci-main-browser-gate.test.mjs, which fails on the 60/90 definition."
+  - "A Main checks run on main after the change passes Browser gate (webkit)."
+validation:
+  - "npm run verify"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-13
+started_at: 2026-12-13T19:04:58Z
+started_event: sha256:9946e5a892fab9176e1d7e5290cdda8f17f80f1ff7b94a4b125e249731d484f4
+updated_at: 2026-12-13T19:05:52Z
+verified_at: 2026-12-13T19:05:13Z
+verified_event: sha256:b88a0a7c2fb8ff14528d0223161b0d225ef1f58e0a3c3cb6088c8ad112b5b381
+completed_at: 2026-12-13T19:05:52Z
+completed_event: sha256:827961c79219cd0efb153f0acc0feb9d89e6e79e3a7148b64d21c7dd951e6524
+evidence:
+  - covers: "tests_pass"
+    type: ci
+    command: "node --test tests/unit/ci-main-browser-gate.test.mjs; Main checks on main 0e30c12a4"
+    result: "Landed by train #685 (#682), main 0e30c12a4, served by Pages (index.html commit 0e30c12a4). Main checks run 49140829958 on 0e30c12a4 passed every job; Browser gate (webkit) took 45.75 min (18:12:18 to 18:58:03Z) under the 81-min step and 114-min job bounds; tests/unit/ci-main-browser-gate.test.mjs passes on main and fails on the 60/90 definition; reviewer verdict .ai/repo/reviews/685.yaml."
+    artifact: "https://github.com/korczis/oscilla/actions/runs/49140829958"
+    commit: 0e30c12a43524449f4b02da984faad91272dae2c
+    recorded_at: 2026-12-13T19:05:41Z
