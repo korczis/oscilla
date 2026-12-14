@@ -488,10 +488,20 @@ test('focusLeaveEnds: only a focus move out of a shown pad ends its gate (U142, 
   assert.equal(focusLeaveEnds({ inside: false, shown: false }), false, 'its place hid it');
   assert.equal(focusLeaveEnds({ inside: true, shown: true }), false, 'a move to a slider');
   assert.equal(focusLeaveEnds({ inside: true, shown: false }), false);
+  // U149: a gate held by Enter survives a focus the user's place change takes while the pad is
+  // still shown (the navigation's link, or nothing); the key's own keyup ends it. A move to
+  // another control still ends it (K167).
+  assert.equal(focusLeaveEnds({ inside: false, shown: true, keyed: true, toPlace: true }), false,
+    'a held Enter survives a click on the navigation');
+  assert.equal(focusLeaveEnds({ inside: false, shown: true, keyed: true, toPlace: false }), true,
+    'a held Enter still ends when the focus goes to another control (K167)');
+  assert.equal(focusLeaveEnds({ inside: false, shown: false, keyed: true }), false);
+  assert.equal(focusLeaveEnds({ inside: false, shown: true, keyed: false, toPlace: true }), true,
+    'a pointer gate or none still ends on a blur');
 });
 
 test('the kind: a pad hidden by a place change keeps a held Enter or pointer until its own '
-  + 'release; a blur of a shown pad still ends it (U142, Q114)', async () => {
+  + 'release; a held Enter survives the navigation\'s focus, any other blur ends it (U142, U149, K167)', async () => {
   const a = await mountedPad();
   let box = { left: 0, top: 0, width: 100, height: 100 };
   a.surface.getBoundingClientRect = () => box;
@@ -522,10 +532,34 @@ test('the kind: a pad hidden by a place change keeps a held Enter or pointer unt
     assert.equal(doc.on.has('keyup'), false, 'a pointer\'s gate waits for no key');
     a.surface.fire('pointerup', { pointerId: 4 });
     assert.deepEqual(a.gates, [[true, 'touch'], [false, 'release']], 'its pointerup ends it');
-    // A blur of the shown pad (the focus moved elsewhere on the page) still ends it.
+    // U149: Enter held and the focus taken while the pad is still shown by a click on the
+    // navigation (its link takes it on mousedown): the note sounds on until the Enter keyup.
     a.gates.length = 0;
     box = { left: 0, top: 0, width: 100, height: 100 };
+    const navLink = { inPad: false, closest: (sel) => (sel.includes('nav.') ? {} : null) };
     enter('keydown');
+    a.group.fire('focusout', { relatedTarget: navLink });
+    assert.equal(a.view.model.gated, true, 'a held Enter survives the navigation\'s click');
+    assert.ok(doc.on.has('keyup'), 'its release is heard on the document');
+    doc.fire('keyup', { key: 'Enter' });
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'release']], 'the Enter keyup ends it');
+    assert.equal(doc.on.has('keyup'), false);
+    // WebKit gives the link's mousedown the body: a focus to nothing keeps it too.
+    a.gates.length = 0;
+    enter('keydown');
+    a.group.fire('focusout', { relatedTarget: null });
+    assert.equal(a.view.model.gated, true, 'a held Enter survives a focus to nothing');
+    doc.fire('keyup', { key: 'Enter' });
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'release']]);
+    // Enter held and the focus moved to another control on the shown page: it ends (K167).
+    a.gates.length = 0;
+    enter('keydown');
+    a.group.fire('focusout', { relatedTarget: { inPad: false, closest: () => null } });
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'blur']]);
+    assert.equal(doc.on.has('keyup'), false);
+    // A pointer's gate on the shown pad still ends on a blur (the focus moved elsewhere).
+    a.gates.length = 0;
+    a.surface.fire('pointerdown', { pointerId: 5, clientX: 50, clientY: 50 });
     a.group.fire('focusout', { relatedTarget: { inPad: false } });
     assert.deepEqual(a.gates, [[true, 'touch'], [false, 'blur']]);
     // A move inside the pad's group (to a slider) ends nothing and waits for no document key.
