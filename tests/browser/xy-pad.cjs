@@ -71,6 +71,11 @@
 //              holds nothing and silences; the Synth stays armed and Escape then brings the
 //              runtime census to 0; U149: the same with the switch made by a real click on the
 //              navigation's Studio link, which takes the focus while the pad is still shown
+//   x-cancel-leave  (U152; 390 px, touch; chromium by CDP touch, webkit by a dispatched touch
+//              pointer, firefox skips it) a touch held across the place change sounds on in the
+//              Studio one second of the audio clock later, and its own pointercancel (CDP
+//              touchCancel) on the hidden pad ends it: gate closed, nothing held, silent; the
+//              Synth stays armed and Escape then brings the runtime census to 0
 //   x-enter-place  (U154) a held Enter outlives the click that takes its focus only when that
 //              click changes the place: a click on empty page space (the page header: focus to
 //              nothing in every engine) ends it at once (gate closed, nothing held, silent);
@@ -198,7 +203,7 @@ const SIZES = { desktop: { width: 1536, height: 1024 }, laptop: { width: 1280, h
   phone: { width: 390, height: 844 }, 'phone-cold': { width: 390, height: 844 },
   'phone-dock': { width: 390, height: 844 }, 'phone-dock-se': { width: 375, height: 667 } };
 const LEG_OF = { 'x-touch': 'phone', 'x-chip-gap': 'phone', 'x-cold-touch': 'phone-cold',
-  'x-pads-cold': 'phone-cold',
+  'x-pads-cold': 'phone-cold', 'x-cancel-leave': 'phone',
   'x-view-phone': 'phone' };
 const CONTEXT_OF = { 'x-view-reduced': { reducedMotion: 'reduce' } };
 // x-first runs on the desktop and the phone legs; K171 holds at the iPhone 13 and SE sizes,
@@ -221,6 +226,8 @@ const SKIP_OF = {
   'x-touch': { firefox: 'two touch points need the CDP touch input',
     webkit: 'two touch points need the CDP touch input' },
   'x-first/phone': { firefox: 'Firefox has no mobile emulation: no coarse pointer' },
+  'x-cancel-leave': { firefox: 'U152 is proved in chromium (CDP touch) and webkit (a '
+    + 'dispatched touch); Playwright holds no touch in firefox' },
   'x-dock-handle-hold': { firefox: 'two fingers need a held touch: Playwright holds none in '
     + 'firefox, and a held mouse ends at a touch tap there (its compatibility mouse events)' },
 };
@@ -748,75 +755,96 @@ function defineChecks() {
     return { ok: true, after };
   });
 
+  /** Switch to the Studio and wait until the pad is hidden and has lost the focus. `click`:
+   *  the user's own way, a real click on the navigation's Studio link, which takes the focus
+   *  on its mousedown while the pad is still shown (R1 of #662's review); otherwise the
+   *  switch itself (setWorkspace), which moves no focus before the pad is hidden. */
+  const away = async (page, what, { click = false } = {}) => {
+    if (click) await page.locator('[data-osc="nav.studio"]').click();
+    else await page.evaluate(() => window.OSCILLA.app.setWorkspace('studio'));
+    await until(() => page.evaluate(() => {
+      const s = document.querySelector('[data-xy-surface]');
+      const r = s.getBoundingClientRect();
+      return window.OSCILLA.app.workspace === 'studio' && r.width === 0
+        && document.activeElement !== s;
+    }), { ms: SOUND_MS, what: `${what}: the Studio shown, the pad hidden and unfocused` });
+    const now = () => page.evaluate(() => window.OSCILLA.engine.ctx.currentTime);
+    const t0 = await now();
+    const gate = async (when) => {
+      const c = await census(page);
+      if (c.pressed !== 'true' || c.held === 0) {
+        throw new Error(`${what}: the pad's gate closed ${when}; census ${JSON.stringify(c)}`);
+      }
+      return c;
+    };
+    await gate('on leaving');
+    // A second of the audio clock later: a release's tail has decayed by then, a held note not.
+    await until(async () => (await now()) - t0 >= 1, { ms: SOUND_MS,
+      what: `${what}: one second of the audio clock in the Studio` });
+    const q = await loud(page, `${what}: the held pad still sounds in the Studio (Q114)`);
+    const c = await gate('in the Studio');
+    return { ...c, rmsDb: Number(q.rmsDb.toFixed(1)) };
+  };
+  /** Its own release: gate closed, nothing held, silent; the armed Synth runs on. */
+  const ended = async (page, what) => {
+    let c = null;
+    await until(async () => {
+      c = await census(page);
+      return c.pressed === 'false' && c.held === 0;
+    }, { ms: SOUND_MS, what: `${what}: gate closed, nothing held` })
+      .catch((e) => { throw new Error(`${e.message}; census ${JSON.stringify(c)}`); });
+    const q = await silent(page, `${what}: silent`);
+    return { ...c, rmsDb: Number(q.rmsDb.toFixed(1)) };
+  };
+
   // U142, the owner's Q114 ('Sound survives', docs/reconstruction/08-owner-decision-q114.md):
   // the pad's held note sounds on across places as a held key does (U133), and only its own
   // release ends it. The Synth stays armed across the switch; Escape then stops everything.
   def('x-release-leave', async ({ page }) => {
-    /** Switch to the Studio and wait until the pad is hidden and has lost the focus. `click`:
-     *  the user's own way, a real click on the navigation's Studio link, which takes the focus
-     *  on its mousedown while the pad is still shown (R1 of #662's review); otherwise the
-     *  switch itself (setWorkspace), which moves no focus before the pad is hidden. */
-    const away = async (what, { click = false } = {}) => {
-      if (click) await page.locator('[data-osc="nav.studio"]').click();
-      else await page.evaluate(() => window.OSCILLA.app.setWorkspace('studio'));
-      await until(() => page.evaluate(() => {
-        const s = document.querySelector('[data-xy-surface]');
-        const r = s.getBoundingClientRect();
-        return window.OSCILLA.app.workspace === 'studio' && r.width === 0
-          && document.activeElement !== s;
-      }), { ms: SOUND_MS, what: `${what}: the Studio shown, the pad hidden and unfocused` });
-      const now = () => page.evaluate(() => window.OSCILLA.engine.ctx.currentTime);
-      const t0 = await now();
-      const gate = async (when) => {
-        const c = await census(page);
-        if (c.pressed !== 'true' || c.held === 0) {
-          throw new Error(`${what}: the pad's gate closed ${when}; census ${JSON.stringify(c)}`);
-        }
-        return c;
-      };
-      await gate('on leaving');
-      // A second of the audio clock later: a release's tail has decayed by then, a held note not.
-      await until(async () => (await now()) - t0 >= 1, { ms: SOUND_MS,
-        what: `${what}: one second of the audio clock in the Studio` });
-      const q = await loud(page, `${what}: the held pad still sounds in the Studio (Q114)`);
-      const c = await gate('in the Studio');
-      return { ...c, rmsDb: Number(q.rmsDb.toFixed(1)) };
-    };
-    /** Its own release: gate closed, nothing held, silent; the armed Synth runs on. */
-    const ended = async (what) => {
-      let c = null;
-      await until(async () => {
-        c = await census(page);
-        return c.pressed === 'false' && c.held === 0;
-      }, { ms: SOUND_MS, what: `${what}: gate closed, nothing held` })
-        .catch((e) => { throw new Error(`${e.message}; census ${JSON.stringify(c)}`); });
-      const q = await silent(page, `${what}: silent`);
-      return { ...c, rmsDb: Number(q.rmsDb.toFixed(1)) };
-    };
     await holdEnter(page, 'leave, Enter');
-    const keyLeft = await away('Enter held');
+    const keyLeft = await away(page, 'Enter held');
     await page.keyboard.up('Enter'); // the focus is on the body now
-    const keyUp = await ended('the Enter keyup after leaving');
+    const keyUp = await ended(page, 'the Enter keyup after leaving');
     const back = () => page.evaluate(() => window.OSCILLA.app.setWorkspace('synth'));
     await back();
     // U149: the same held Enter survives the navigation link's click, the user's own way.
     await holdEnter(page, 'leave by the navigation, Enter');
-    const navLeft = await away('Enter held, the Studio link clicked', { click: true });
+    const navLeft = await away(page, 'Enter held, the Studio link clicked', { click: true });
     await page.keyboard.up('Enter'); // the focus is on the link (webkit: the body)
-    const navUp = await ended('the Enter keyup after the navigation click');
+    const navUp = await ended(page, 'the Enter keyup after the navigation click');
     await back();
     const p = await padPoint(page, 5, 0.5);
     await page.mouse.move(p.x, p.y);
     await page.mouse.down();
     await loud(page, 'a held pointer sounds');
-    const pointerLeft = await away('the pointer held');
+    const pointerLeft = await away(page, 'the pointer held');
     await page.mouse.up(); // the captured pointerup
-    const pointerUp = await ended('the pointerup after leaving');
+    const pointerUp = await ended(page, 'the pointerup after leaving');
     const armed = await page.evaluate(() => !!window.OSCILLA.app.synth.armed);
     await page.keyboard.press('Escape');
     const after = await releasedAll(page, 'Escape after leaving stops the armed Synth');
     return { ok: armed, detail: armed ? undefined : 'the Synth stays armed after leaving (Q114)',
       keyLeft, keyUp, navLeft, navUp, pointerLeft, pointerUp, after };
+  });
+
+  // U152 (review R5 of #662): a touch held across the place change is ended by its own
+  // pointercancel (the system taking the touch: a call, a gesture), as the captured pointerup
+  // ends a mouse's, though the pad it was captured by is hidden. Chromium by CDP touch (its
+  // touchCancel), webkit by PointerEvents of pointerType touch dispatched on the pad (press).
+  def('x-cancel-leave', async ({ page, browserName }) => {
+    const hold = await press(page, await padPoint(page, 5, 0.5),
+      { touch: browserName === 'chromium' ? true : 'dispatch' });
+    await loud(page, 'a held touch sounds');
+    await until(async () => (await census(page)).pressed === 'true', { ms: SOUND_MS,
+      what: 'the pad\'s gate is open for the touch' });
+    const left = await away(page, 'the touch held');
+    await hold.cancel();
+    const cancelled = await ended(page, 'the touch\'s pointercancel after leaving');
+    const armed = await page.evaluate(() => !!window.OSCILLA.app.synth.armed);
+    await page.keyboard.press('Escape');
+    const after = await releasedAll(page, 'Escape after the cancel');
+    return { ok: armed, detail: armed ? undefined : 'the Synth stays armed after the cancel',
+      touch: browserName === 'chromium' ? 'cdp' : 'dispatch', left, cancelled, after };
   });
 
   // U154 (review R1 and R6 of #672): the U149 exemption is a place change's, not any click's.
@@ -947,7 +975,8 @@ function defineChecks() {
    * Hold a point: CDP touch (chromium phone); in webkit on the phone leg ('dispatch')
    * PointerEvents of pointerType touch dispatched on the pad, because Playwright drives no held
    * touch in webkit (page.touchscreen has tap only, and webkit has no CDP touch); the mouse
-   * elsewhere; -> { move, lift }.
+   * elsewhere; -> { move, lift, cancel } (cancel: a touch's pointercancel; none for the
+   * mouse).
    */
   async function press(page, p, { touch = false } = {}) {
     if (touch === 'dispatch') {
@@ -960,7 +989,7 @@ function defineChecks() {
       await fire('pointerdown', p);
       let at = p;
       return { move: async (q) => { at = q; await fire('pointermove', q); },
-        lift: () => fire('pointerup', at) };
+        lift: () => fire('pointerup', at), cancel: () => fire('pointercancel', at) };
     }
     if (touch) {
       const cdp = await page.context().newCDPSession(page);
@@ -970,6 +999,8 @@ function defineChecks() {
         move: (q) => cdp.send('Input.dispatchTouchEvent', { type: 'touchMove',
           touchPoints: [{ x: q.x, y: q.y, id: 1 }] }),
         lift: () => cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }),
+        cancel: () => cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel',
+          touchPoints: [] }),
       };
     }
     await page.mouse.move(p.x, p.y);
