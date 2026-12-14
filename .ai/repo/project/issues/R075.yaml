@@ -22,4 +22,27 @@ validation:
   - "npm run verify"
 evidence_required:
   - "tests_pass"
+  - "verified"
 created_at: 2026-12-14
+started_at: 2026-12-14T20:19:08Z
+started_event: sha256:e76aa1916319ad35ff15f1d955f74bcabb310f08298dbd951dc1eac1c20e83ff
+updated_at: 2026-12-14T20:24:33Z
+verified_at: 2026-12-14T20:19:38Z
+verified_event: sha256:ec79477bdbcda747341e4f980941225269f6fda0a75b58355d81b298e92d6aad
+completed_at: 2026-12-14T20:24:33Z
+completed_event: sha256:fbd9b6abbac02fab35c0c93ff84da0bc3b250d1943d5d73e449a89632906abe6
+evidence:
+  - covers: "tests_pass"
+    type: ci
+    command: "node --test tests/unit/review-verdict.test.mjs tests/unit/base-rule.test.mjs"
+    result: "Landed by train #705, main 6ee956965 (member #704); a merge_group run judges with the list of the copy that runs (REVIEW_VERDICT_RUNS_AS from base-rule.sh), the queue fixture in base-rule.test.mjs reproduces R13 and fails on the old program; served by Pages (index.html commit 6ee956965, run 49356045378: deploy with the per-attempt artifact name and Public smoke chromium/firefox/webkit green)."
+    artifact: "https://github.com/korczis/oscilla/pull/704"
+    commit: 6ee956965d4579abf1adfe710db50f09a3ecd012
+    recorded_at: 2026-12-14T20:23:17Z
+  - covers: "verified"
+    type: artifact
+    command: "node scripts/review-verdict.mjs --pr 705 (origin/main's copy)"
+    result: "The independent reviewer's verdict for train #705, which carried this issue's change, approves digest effb9e61013c over its six guarded paths; review-verdict passed on #705's CI. Landed by train #705, main 6ee956965, served by Pages (index.html commit 6ee956965, run 49356045378: deploy with the per-attempt artifact name and Public smoke chromium/firefox/webkit green)."
+    artifact: ".ai/repo/reviews/705.yaml"
+    commit: 6ee956965d4579abf1adfe710db50f09a3ecd012
+    recorded_at: 2026-12-14T20:23:56Z
