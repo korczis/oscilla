@@ -18,10 +18,11 @@ validation:
   - "npm run verify"
 evidence_required:
   - "tests_pass"
+  - "verified"
 created_at: 2026-12-13
 started_at: 2026-12-13T23:59:08Z
 started_event: sha256:c5eff96fb24ceec3626d2d2d39500c56a35c089641c761c621ee91b02ca8be16
-updated_at: 2026-12-13T23:59:45Z
+updated_at: 2026-12-14T00:04:10Z
 verified_at: 2026-12-13T23:59:23Z
 verified_event: sha256:7d9e1ba6934f08816f9269cf68668219d8b7684bfae58fe92cf2c01e87cc7fcb
 completed_at: 2026-12-13T23:59:45Z
@@ -34,3 +35,10 @@ evidence:
     artifact: "https://github.com/korczis/oscilla/pull/690"
     commit: 000a7bb5dbf1db1cf604e1396a2bd5a188c22ff7
     recorded_at: 2026-12-13T23:59:38Z
+  - covers: "verified"
+    type: ci
+    command: "node scripts/review-verdict.mjs --pr 690 (CI review-verdict job of #690)"
+    result: "Train #690's guarded content (scripts/review-verdict.mjs and its test among it) was judged merge by an independent reviewer and accepted by its CI review-verdict job; landed on main 000a7bb5d, released as v3.43.0."
+    artifact: ".ai/repo/reviews/690.yaml"
+    commit: 000a7bb5dbf1db1cf604e1396a2bd5a188c22ff7
+    recorded_at: 2026-12-14T00:04:10Z
