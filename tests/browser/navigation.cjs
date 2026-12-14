@@ -1717,12 +1717,16 @@ function defineChecks() {
       const space = (await pressSpace(page, 'body')).heard;
       const spaceWant = T.spaceTarget(ws) || 'none';
       const r = { space, spaceOk: space === spaceWant };
-      const idle = await settle((v) => v.ws === ws && silent(v), `${ws}: silent before its Play`);
       if (!row.target) {
-        r.playOk = !idle.timedOut && !idle.shown;
-        res[ws] = { ...r, hidden: !idle.shown };
+        // The bar hides its Play when the place's row has no target; the hide follows the
+        // switch, so wait for it (a Play still shown at the deadline fails).
+        const none = await settle((v) => v.ws === ws && silent(v) && !v.shown,
+          `${ws}: silent, its Play hidden`);
+        r.playOk = !none.timedOut;
+        res[ws] = { ...r, hidden: !none.shown };
         continue;
       }
+      await settle((v) => v.ws === ws && silent(v), `${ws}: silent before its Play`);
       await page.click('#osc-sb-play');
       const on = await settle(started[row.target], `${ws}: the status Play starts ${row.target}`,
         row.target === T.MEASURE_TARGET ? RUN_MS : 8000);
