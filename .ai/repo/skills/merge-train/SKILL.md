@@ -183,9 +183,10 @@ This skill is the one procedure for a train; `project.fail-first` judges what it
    pull request shows merged once its head is in the pushed train.
 
 10. Review. `node scripts/review-verdict.mjs --content --list` lists the guarded paths the
-    train changes against main; when it lists any, or a member's own verdict is not `merge`,
-    a session that built none of it writes `.ai/repo/reviews/<train-pr>.yaml` (skill
-    `review-a-guarded-pr`), with the `members` block of step 3 for each member it judges. A
+    train changes against main, by main's copy's guarded list, the one CI judges with (R074);
+    when it lists any, or a member's own verdict is not `merge`, a session that built none
+    of it writes `.ai/repo/reviews/<train-pr>.yaml` (skill `review-a-guarded-pr`), with the
+    `members` block of step 3 for each member it judges. A
     fold-in after the verdict that touches a guarded path makes the verdict stale. The
     reviewer also checks that each member row's title is its member's and that every merged
     member is listed, which neither job can see. Check the whole train as CI will:

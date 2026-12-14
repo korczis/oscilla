@@ -4,7 +4,8 @@
 //
 //   node scripts/review-verdict.mjs --pr <number> [--pr-json <file>]
 //        [--repo <dir>] [--head <ref>] [--base <ref> | --base-branch <ref>]
-//   node scripts/review-verdict.mjs --content [--list] [--head <ref>] [--base-branch <ref>]
+//   node scripts/review-verdict.mjs --content [--list] [--own-list] [--head <ref>]
+//        [--base <ref> | --base-branch <ref>]
 //        # print the digest a verdict records (and, with --list, the paths it covers)
 //
 // The verdict is .ai/repo/reviews/<pr>.yaml in the head commit:
@@ -30,6 +31,13 @@
 //     of main that changes a guarded file the PR also changes (conflicting or not), that
 //     lands a guarded change the PR carried, or that brings a longer guarded list which now
 //     covers a path of the PR.
+// Which paths are guarded is the base branch's copy of this program's GUARDED list, because
+// CI judges with that copy (.github/scripts/base-rule.sh): `--content` reads the list from
+// <base-branch>:scripts/review-verdict.mjs (or <base>:, given --base) and says on stderr which
+// list it used. A pull request that adds to the list (R069, R073) is judged by the base's
+// shorter list until it lands, and the head's own list would give a digest CI refuses as
+// stale (#685, #696; R074). `--own-list` uses the list of the copy that runs, and so does a
+// base with no readable copy.
 // Whether the reviewer is independent of the builder is not something this program can know.
 //
 // A train (.ai/repo/skills/merge-train/SKILL.md, ADR 0055) is also judged by its members' own
@@ -119,8 +127,26 @@ const SEVERITIES = ['P0', 'P1', 'P2', 'P3'];
 const BLOCKING = new Set(['P0', 'P1']);
 const STATUSES = ['open', 'closed'];
 
-export function isGuarded(file) {
-  return GUARDED.some((g) => (g.endsWith('*') ? file.startsWith(g.slice(0, -1)) : file === g));
+export function isGuarded(file, guarded = GUARDED) {
+  return guarded.some((g) => (g.endsWith('*') ? file.startsWith(g.slice(0, -1)) : file === g));
+}
+
+/**
+ * The GUARDED list a copy of this program declares, read from its source: the string literals
+ * of `export const GUARDED = [...]`, line comments dropped. null when there is no such list.
+ */
+export function guardedOf(source) {
+  const m = /^export const GUARDED = \[([\s\S]*?)^\];/m.exec(String(source));
+  if (!m) return null;
+  const list = [...m[1].replace(/\/\/[^\n]*/g, '').matchAll(/'([^'\\\n]*)'/g)].map((x) => x[1]);
+  return list.length ? list : null;
+}
+
+/** The GUARDED list of the copy of this program at <ref>; null when there is none to read. */
+export function guardedAt(repo, ref) {
+  const r = spawnSync('git', ['-C', repo, 'show', `${ref}:scripts/review-verdict.mjs`],
+    { encoding: 'utf8', maxBuffer: 1 << 26 });
+  return r.status === 0 ? guardedOf(r.stdout) : null;
 }
 
 function git(repo, args) {
@@ -150,10 +176,11 @@ export function changedPaths(repo, base, head) {
 
 /**
  * The digest a verdict records: SHA-256 over the guarded changed paths, each as
- * "<mode> <blob> <path>\0" at the head. Returns the digest and the paths it covers.
+ * "<mode> <blob> <path>\0" at the head, guarded by `guarded` (this copy's GUARDED unless
+ * given). Returns the digest and the paths it covers.
  */
-export function reviewedContent(repo, base, head) {
-  const bound = changedPaths(repo, base, head).filter((c) => isGuarded(c.path));
+export function reviewedContent(repo, base, head, guarded = GUARDED) {
+  const bound = changedPaths(repo, base, head).filter((c) => isGuarded(c.path, guarded));
   const hash = createHash('sha256');
   for (const c of bound) hash.update(`${c.mode} ${c.blob} ${c.path}\0`);
   return { content: hash.digest('hex'), paths: bound.map((c) => c.path) };
@@ -332,7 +359,7 @@ export function reviewVerdict({ repo, pr, head = 'HEAD', base, baseBranch = 'ori
   say(`review-verdict: PR ${pr}, head ${headSha.slice(0, 12)}, merge base ${baseSha.slice(0, 12)}`);
 
   const changed = changedPaths(repo, baseSha, headSha).map((c) => c.path);
-  const guarded = changed.filter(isGuarded);
+  const guarded = changed.filter((p) => isGuarded(p));
 
   // A train's members, each by its own verdict at the head; `unmet` are those not on merge.
   // A member without one is judged by the train's verdict when its merge into the train
@@ -455,7 +482,8 @@ export function reviewVerdict({ repo, pr, head = 'HEAD', base, baseBranch = 'ori
 function usage(message) {
   if (message) console.error(`review-verdict: ${message}`);
   console.error('usage: node scripts/review-verdict.mjs (--pr <number> [--pr-json <file>]'
-    + ' | --content [--list]) [--repo <dir>] [--head <ref>] [--base <ref> | --base-branch <ref>]');
+    + ' | --content [--list] [--own-list]) [--repo <dir>] [--head <ref>]'
+    + ' [--base <ref> | --base-branch <ref>]');
   process.exit(2);
 }
 
@@ -467,6 +495,7 @@ if (isMain) {
   const opts = { repo: process.cwd() };
   let contentOnly = false;
   let list = false;
+  let ownList = false;
   const argv = process.argv.slice(2);
   const value = (flag) => {
     const v = argv.shift();
@@ -478,6 +507,7 @@ if (isMain) {
     if (a === '--pr') opts.pr = value(a);
     else if (a === '--content') contentOnly = true;
     else if (a === '--list') list = true;
+    else if (a === '--own-list') ownList = true;
     else if (a === '--repo') opts.repo = path.resolve(value(a));
     else if (a === '--head') opts.head = value(a);
     else if (a === '--base') opts.base = value(a);
@@ -500,7 +530,18 @@ if (isMain) {
       const head = git(opts.repo, ['rev-parse', '--verify', `${opts.head || 'HEAD'}^{commit}`]);
       const base = opts.base ? git(opts.repo, ['rev-parse', '--verify', `${opts.base}^{commit}`])
         : git(opts.repo, ['merge-base', opts.baseBranch || 'origin/main', head]);
-      const { content, paths } = reviewedContent(opts.repo, base, head);
+      // CI judges with the base branch's copy of this program, so its list is the one that
+      // counts (R074); stderr says which list was used, stdout stays the digest and the paths.
+      const programRef = opts.base || opts.baseBranch || 'origin/main';
+      const baseList = ownList ? null : guardedAt(opts.repo, programRef);
+      const guarded = baseList || GUARDED;
+      const differs = baseList && baseList.join('\n') !== GUARDED.join('\n');
+      console.error(baseList
+        ? `review-verdict: guarded list of ${programRef}:scripts/review-verdict.mjs, the copy CI`
+          + ` runs${differs ? ' (it differs from this copy\'s; --own-list uses this copy\'s)' : ''}`
+        : `review-verdict: guarded list of this copy of the program (${ownList ? '--own-list'
+          : `${programRef} has no readable copy`})`);
+      const { content, paths } = reviewedContent(opts.repo, base, head, guarded);
       console.log(content);
       if (list) for (const p of paths) console.log(`  ${p}`);
       process.exit(0);

@@ -47,7 +47,9 @@ reviewer's own.
    node scripts/review-verdict.mjs --content --list --base-branch origin/<base>
    ```
 
-   No path listed (the digest of nothing, `e3b0c442...`): no verdict is needed.
+   No path listed (the digest of nothing, `e3b0c442...`): no verdict is needed. The list is
+   the base branch's copy's `GUARDED`, the one CI judges with (stderr names it), so a head
+   that adds a guarded path is judged without it until it lands (R074).
 
 4. Review the listed paths and the tests that claim to cover them:
 
