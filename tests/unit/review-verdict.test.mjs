@@ -11,7 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gitRepo } from './fixtures/git-repo.mjs';
-import { GUARDED, isGuarded, verdictProblems } from '../../scripts/review-verdict.mjs';
+import { GUARDED, isGuarded, memberGuardedPaths, verdictProblems }
+  from '../../scripts/review-verdict.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'review-verdict.mjs');
@@ -412,11 +413,11 @@ const TRAIN_BODY = (members) => ['## Members', '', '| member | what |', '|---|--
 
 /** The PR JSON the CI step writes (`gh pr view --json title,body,headRefName`), as a file. */
 function prJson(t, { title = 'Merge train 2026-11-01: #303, #304', headRefName = 'train/2026-11-01',
-  members = [303, 304], body = TRAIN_BODY(members) } = {}) {
+  members = [303, 304], body = TRAIN_BODY(members), headRefOid } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'oscilla-review-verdict-pr-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'pr.json');
-  writeFileSync(file, JSON.stringify({ title, body, headRefName }));
+  writeFileSync(file, JSON.stringify({ title, body, headRefName, headRefOid }));
   return file;
 }
 const trainCheck = (repo, file) => script(repo, '--pr', String(PR), '--base-branch', 'main',
@@ -582,6 +583,114 @@ test('R068: a member no merge commit names is judged by the train, its share unk
       + ` verdict, which covers the 1 guarded path\\(s\\) the train changes \\(no merge commit`
       + ` of the train names #${n}, so its own share is not known\\)`));
   }
+});
+
+// R068, review R1 of #696: in CI, HEAD is GitHub's merge of the train onto its base (the
+// pull_request merge ref, the merge queue's merge); its first parent is the base side, and the
+// train's own merges are under its second parent.
+/** The named train merged onto main after main moved, as GitHub's merge ref is; detached. */
+function mergeRef(t, { subject, queued = false } = {}) {
+  const repo = namedTrain(t);
+  const tip = repo.git('rev-parse', 'train');
+  repo.git('checkout', '-q', 'main');
+  const base = repo.commit('main moves', { 'docs/moved.md': 'moved\n' });
+  repo.git('checkout', '-q', '--detach');
+  if (queued) repo.commit('a pull request queued ahead', { 'docs/queued.md': 'queued\n' });
+  repo.git('merge', '-q', '--no-ff', '-m', subject || `Merge ${tip} into ${base}`, tip);
+  return { repo, tip };
+}
+
+test('R068: on GitHub\'s merge ref each member keeps its own reason (#696 R1)', (t) => {
+  const { repo } = mergeRef(t);
+  const r = trainCheck(repo, prJson(t));
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, JUDGED_303);
+  assert.match(r.out, NONE_304);
+  assert.doesNotMatch(r.out, /its own share is not known/);
+});
+
+test('R068: in the merge queue the PR head (headRefOid) or the subject finds the train', (t) => {
+  const byOid = mergeRef(t, { subject: 'Merge the queue', queued: true });
+  const r = trainCheck(byOid.repo, prJson(t, { headRefOid: byOid.tip }));
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, JUDGED_303);
+  assert.match(r.out, NONE_304);
+  const bySubject = mergeRef(t, { subject: `Merge pull request #${PR} from korczis/train`,
+    queued: true });
+  const s = trainCheck(bySubject.repo, prJson(t));
+  assert.equal(s.status, 0, s.out);
+  assert.match(s.out, JUDGED_303);
+  assert.match(s.out, NONE_304);
+});
+
+// Review R2 of #696: the walk follows the train's first parents, adds up a member merged more
+// than once, and keeps only members.
+test('R068: a merge inside a member\'s branch is not the member\'s merge into the train',
+  (t) => {
+    const repo = gitRepo('oscilla-review-verdict-');
+    t.after(() => repo.dispose());
+    repo.commit('base', { 'src/js/audio/audio-engine.js': 'export const gain = 1;\n',
+      'README.md': 'fixture\n' });
+    repo.branch('m303');
+    repo.commit('engine', { 'src/js/audio/audio-engine.js': 'export const gain = 0.5;\n' });
+    repo.git('checkout', '-q', 'main');
+    repo.branch('m304');
+    repo.commit('readme', { 'README.md': 'changed\n' });
+    // #304 took #303's branch in; its own merge into the train, after #303's, brings none of it
+    repo.git('merge', '-q', '--no-ff', '-m', 'Merge #304 (m303) into m304', 'm303');
+    repo.git('checkout', '-q', 'main');
+    repo.branch('train');
+    for (const [n, b] of [[303, 'm303'], [304, 'm304']]) {
+      repo.git('merge', '-q', '--no-ff', '-m', `Merge #${n} (${b}) into train/2026-11-01`, b);
+    }
+    repo.commit('train verdict', { [VERDICT_FILE]: trainVerdict(content(repo)) });
+    const r = trainCheck(repo, prJson(t));
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, JUDGED_303);
+    assert.match(r.out, NONE_304);
+  });
+
+/** A train that merges #303 twice and a non-member #999; the base and head commits. */
+function twiceAndStranger(t) {
+  const repo = gitRepo('oscilla-review-verdict-');
+  t.after(() => repo.dispose());
+  const base = repo.commit('base', { 'src/js/audio/audio-engine.js': 'export const gain = 1;\n',
+    'README.md': 'fixture\n' });
+  repo.branch('m999');
+  repo.commit('stranger', { 'src/js/audio/wav.js': 'export const bits = 16;\n' });
+  repo.git('checkout', '-q', 'main');
+  repo.branch('m303');
+  repo.commit('engine', { 'src/js/audio/audio-engine.js': 'export const gain = 0.5;\n' });
+  repo.git('checkout', '-q', 'main');
+  repo.branch('train');
+  const merge = (n, b) => repo.git('merge', '-q', '--no-ff', '-m',
+    `Merge #${n} (${b}) into train/2026-11-01`, b);
+  merge(303, 'm303');
+  merge(999, 'm999');
+  repo.git('checkout', '-q', 'm303');
+  repo.commit('scheduler', { 'src/js/audio/scheduler.js': 'export const ahead = 0.1;\n' });
+  repo.git('checkout', '-q', 'train');
+  merge(303, 'm303');
+  return { repo, base, head: repo.git('rev-parse', 'HEAD') };
+}
+
+test('R068: a member merged twice keeps what both of its merges brought', (t) => {
+  const { repo } = twiceAndStranger(t);
+  repo.commit('train verdict', { [VERDICT_FILE]: trainVerdict(content(repo)) });
+  const r = trainCheck(repo, prJson(t));
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, new RegExp('member #303: no verdict of its own; judged by the train\'s'
+    + ' verdict: its merge into the train changes 2 guarded path\\(s\\):'
+    + ' src/js/audio/audio-engine\\.js, src/js/audio/scheduler\\.js'));
+});
+
+test('R068: a merge naming a number that is no member is not counted', (t) => {
+  const { repo, base, head } = twiceAndStranger(t);
+  const guarded = ['src/js/audio/audio-engine.js', 'src/js/audio/scheduler.js',
+    'src/js/audio/wav.js'];
+  const map = memberGuardedPaths(repo.dir, base, head, [303, 304], guarded);
+  assert.deepEqual([...map.keys()], [303]);
+  assert.deepEqual(map.get(303), ['src/js/audio/audio-engine.js', 'src/js/audio/scheduler.js']);
 });
 
 test('a train whose members\' own verdicts are all merge passes', (t) => {
