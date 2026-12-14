@@ -808,3 +808,38 @@ test('mutation: a merge-queue run that can be cancelled (ADR 0083, review F4 y2)
     '\non:\n  pull_request:\n'), real, 'cancel-in-progress: true');
   assert.deepEqual(rules(ci(prOnly)), []);
 });
+
+/**
+ * The Pages artifact names of a pages.yml text: the upload step's `name` and the deploy step's
+ * `artifact_name` (each null when absent, the actions' default `github-pages`).
+ */
+function pagesArtifact(text) {
+  const steps = parse(text).jobs.deploy.steps;
+  const withOf = (uses) => (steps.find((s) => String(s.uses || '').startsWith(uses)) || {}).with
+    || {};
+  return { upload: withOf('actions/upload-pages-artifact@').name ?? null,
+    deploy: withOf('actions/deploy-pages@').artifact_name ?? null };
+}
+const ATTEMPT = /\$\{\{\s*github\.run_attempt\s*\}\}/;
+const perAttempt = ({ upload, deploy }) => upload !== null && upload === deploy
+  && ATTEMPT.test(upload);
+
+test('R076: the Pages artifact is named per run attempt, the same at upload and deploy', () => {
+  // A re-run of a failed deploy job uploads again; under one fixed name the run then holds two
+  // artifacts and deploy-pages refuses ("Multiple artifacts named github-pages", run
+  // 49279362891 on 2026-12-14). A name per attempt lets the re-run deploy its own upload.
+  const real = pagesArtifact(PAGES);
+  assert.ok(perAttempt(real), `pages.yml names its artifact per attempt: ${JSON.stringify(real)}`);
+  const name = real.upload;
+  // the names the actions default to (before R076): neither step names its artifact
+  const bare = mutate(mutate(PAGES, `          name: ${name}\n`, ''),
+    `          artifact_name: ${name}\n`, '');
+  assert.deepEqual(pagesArtifact(bare), { upload: null, deploy: null });
+  assert.equal(perAttempt(pagesArtifact(bare)), false, 'the default name is refused');
+  // the two names differ
+  assert.equal(perAttempt(pagesArtifact(mutate(PAGES, `artifact_name: ${name}`,
+    'artifact_name: github-pages'))), false, 'a deploy that reads another name is refused');
+  // one fixed name, the same on both steps
+  const fixed = PAGES.split(name).join('github-pages-site');
+  assert.equal(perAttempt(pagesArtifact(fixed)), false, 'a name without the attempt is refused');
+});
