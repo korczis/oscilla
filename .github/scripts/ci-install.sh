@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Bounded, recoverable installs for the browser jobs of ci.yml.
 #
-#   .github/scripts/ci-install.sh browser <chromium|firefox|webkit>   # system deps, then the browser
-#   .github/scripts/ci-install.sh apt <package>...                     # apt-get install
+#   .github/scripts/ci-install.sh browser <chromium|firefox|webkit>  # system deps, the browser
+#   .github/scripts/ci-install.sh apt <package>...                    # apt-get install
 #
 # Why: `npx playwright install --with-deps` ran into the 15-minute job timeout three times on
-# 2026-10-06, each time in apt downloading from the runner's first mirror (azure.archive.ubuntu.com),
-# not in the Playwright download: WebKit's 181 packages, 126 MB, took 13 min 16 s (158 kB/s;
-# run 37532638670), Firefox's 40 packages, 49.2 MB, 11 min 44 s (69.9 kB/s; same run, attempt 2),
-# and a WebKit install was cancelled after 15 min (run 37511062059). The same steps take 20-54 s
-# (deps and download together) on a normal run. The ubuntu-24.04 runner image does not ship
-# these packages: apt reports them as newly installed.
+# 2026-10-06, each time in apt downloading from the runner's first mirror
+# (azure.archive.ubuntu.com), not in the Playwright download: WebKit's 181 packages, 126 MB,
+# took 13 min 16 s (158 kB/s; run 37532638670), Firefox's 40 packages, 49.2 MB, 11 min 44 s
+# (69.9 kB/s; same run, attempt 2), and a WebKit install was cancelled after 15 min (run
+# 37511062059). The same steps take 20-54 s (deps and download together) on a normal run.
+# The ubuntu-24.04 runner image does not ship these packages: apt reports them as newly
+# installed.
 #
 # So each install is split into the apt part and the browser download, each bounded by a wall
 # timeout and retried once. A stalled transfer is cut by apt itself after 30 s and retried
@@ -36,10 +37,10 @@ log() { echo "ci-install: $*"; }
 # .ubuntu.com, or the runner's mirror+file list), judged by line, not by file (R073): a
 # one-line file (*.list and /etc/apt/sources.list) keeps its Ubuntu lines and has each foreign
 # deb or deb-src line commented out; a deb822 file (*.sources) keeps its Ubuntu stanzas and
-# has each foreign one set to `Enabled: no`. A file with no Ubuntu entry is set aside whole
-# (renamed, apt ignores it); a rewritten one leaves its original beside it as
-# <name>.oscilla-disabled. The paths and the root runner are variables only so that
-# tests/unit/ci-install.test.mjs can run this.
+# has each foreign one set to `Enabled: no` (a stanza mixing both keeps only its Ubuntu
+# URIs). A file with no Ubuntu entry is set aside whole (renamed, apt ignores it); a rewritten
+# one leaves its original beside it as <name>.oscilla-disabled. The paths and the root runner
+# are variables only so that tests/unit/ci-install.test.mjs can run this.
 UBUNTU_APT='(archive|security|ports)\.ubuntu\.com|mirror\+file:'
 
 # filter_one_line <file> <out>: prints "<ubuntu entries> <foreign entries>", writes the file
@@ -56,23 +57,42 @@ filter_one_line() {
     END { print kept + 0, foreign + 0 }' "$1"
 }
 
-# filter_deb822 <file> <out>: the same for deb822 stanzas; an Enabled: no stanza is left as is.
+# filter_deb822 <file> <out>: the same for deb822 stanzas. A stanza whose URIs (continuation
+# lines included) mix an Ubuntu archive with a foreign host keeps only its Ubuntu URIs and
+# counts as both; an Enabled: no stanza is left as is.
 filter_deb822() {
   UBUNTU_APT="$UBUNTU_APT" awk -v out="$2" '
     BEGIN { re = ENVIRON["UBUNTU_APT"]; RS = ""; ORS = "" }
     {
-      n = split($0, line, "\n"); uris = ""; inuris = 0; off = 0
+      n = split($0, line, "\n"); inuris = 0; off = 0; ours = ""; nu = 0; ng = 0
       for (i = 1; i <= n; i++) {
-        l = tolower(line[i])
-        if (l ~ /^uris:/) { inuris = 1; uris = uris " " line[i] }
-        else if (inuris && line[i] ~ /^[ \t]/) { uris = uris " " line[i] }
+        l = tolower(line[i]); v = ""
+        if (l ~ /^uris:/) { inuris = 1; v = substr(line[i], 6) }
+        else if (inuris && line[i] ~ /^[ \t]/) v = line[i]
         else inuris = 0
         if (l ~ /^enabled:[ \t]*no[ \t]*$/) off = 1
+        m = split(v, uri, /[ \t]+/)
+        for (j = 1; j <= m; j++) {
+          if (uri[j] == "") continue
+          if (uri[j] ~ re) { nu++; ours = ours " " uri[j] } else ng++
+        }
       }
       if (NR > 1) print "\n\n" > out
-      if (off || uris == "") { print $0 > out; next }
-      if (uris ~ re) { kept++; print $0 > out; next }
+      if (off || nu + ng == 0 || ng == 0) {
+        if (!off && nu > 0) kept++
+        print $0 > out; next
+      }
       foreign++
+      if (nu > 0) {
+        kept++; inuris = 0; sep = ""
+        for (i = 1; i <= n; i++) {
+          if (tolower(line[i]) ~ /^uris:/) { inuris = 1; print sep "URIs:" ours > out }
+          else if (inuris && line[i] ~ /^[ \t]/) continue
+          else { inuris = 0; print sep line[i] > out }
+          sep = "\n"
+        }
+        next
+      }
       for (i = 1; i <= n; i++) if (tolower(line[i]) !~ /^enabled:/) print line[i] "\n" > out
       print "Enabled: no" > out
     }

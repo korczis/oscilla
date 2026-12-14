@@ -102,6 +102,40 @@ test('R073: a deb822 file keeps its Ubuntu stanza and disables its foreign one',
     'the foreign stanza is disabled, its Enabled: yes replaced');
 });
 
+test('R073: a stanza mixing an Ubuntu URI with a foreign one keeps only its Ubuntu URIs', () => {
+  const head = 'Types: deb\nURIs: http://archive.ubuntu.com/ubuntu\n'
+    + ' https://packages.microsoft.com/ubuntu/24.04/prod\nSuites: noble\n';
+  const tail = 'Types: deb\nURIs: https://cli.github.com/packages\n'
+    + ' http://security.ubuntu.com/ubuntu\nSuites: stable\n';
+  const inline = 'Types: deb\n'
+    + 'URIs: http://ports.ubuntu.com/ubuntu-ports https://apt.example.com/repo\nSuites: noble\n';
+  const { listing, read } = dropIn({ 'mixed.sources': `${head}\n${tail}\n${inline}` });
+  assert.deepEqual(listing, ['mixed.sources', 'mixed.sources.oscilla-disabled']);
+  const stanzas = read('mixed.sources').trim().split(/\n\s*\n/);
+  assert.deepEqual(stanzas, [
+    'Types: deb\nURIs: http://archive.ubuntu.com/ubuntu\nSuites: noble',
+    'Types: deb\nURIs: http://security.ubuntu.com/ubuntu\nSuites: stable',
+    'Types: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports\nSuites: noble',
+  ], 'a foreign URI goes, on the URIs line or a continuation line, and the stanza stays enabled');
+  assert.doesNotMatch(read('mixed.sources'), /^Enabled:/m);
+});
+
+test('R073: a stanza already Enabled: no is neither counted nor rewritten', () => {
+  const off = 'Types: deb\nURIs: https://ppa.example.com/repo\nEnabled: no\nSuites: s\n';
+  const { listing, read, out } = dropIn({ 'quiet.sources': `${UBUNTU_DEB822}\n${off}` });
+  assert.deepEqual(listing, ['quiet.sources'], 'nothing foreign is enabled, so nothing is touched');
+  assert.equal(read('quiet.sources'), `${UBUNTU_DEB822}\n${off}`);
+  assert.equal(out, '');
+});
+
+test('R073: an indented deb line is an entry too', () => {
+  const indented = `  ${MICROSOFT}`;
+  const { read } = dropIn({ 'indented.list': `${ARCHIVE_LIST}${indented}` });
+  assert.deepEqual(active(read('indented.list')), [ARCHIVE_LIST.trim()],
+    'the indented foreign line is commented out');
+  assert.equal(read('indented.list.oscilla-disabled'), `${ARCHIVE_LIST}${indented}`);
+});
+
 test('R073: /etc/apt/sources.list is read the same way', () => {
   const mixed = dropIn({}, SCRIPT, `# a comment\n${SECURITY_LIST}${MICROSOFT}`);
   assert.deepEqual(active(mixed.read('sources.list')), [SECURITY_LIST.trim()]);
