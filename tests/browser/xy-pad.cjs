@@ -82,8 +82,13 @@
 //              then in the Studio with the Synth's navigation link focused, its Enter switches
 //              to the Synth (setWorkspace counted once: the count sees a press) and the held
 //              key's autorepeat (keydown repeat:true) on that link calls setWorkspace no more
-//              (Firefox and WebKit activate a link on each repeat, Chromium does not); the
-//              navigation click to another place is x-release-leave's U149 leg
+//              (Firefox and WebKit activate a link on each repeat, Chromium does not); U156:
+//              one Enter on the link of the place already shown does what a click does there
+//              (setWorkspace runs again, which scrolls and rings the panels, and the nav filter
+//              clears), and a fresh hold's first Enter does too while its repeats still do
+//              nothing; once that Enter is released, a keyless click() on the link acts too
+//              (#697 R6: Chromium fires no click on a repeat); the navigation click to
+//              another place is x-release-leave's U149 leg
 //   x-release-owner  (K167) a held pad is released when another workspace's player (the
 //              Pattern Sequencer) takes the audio owner: gate closed, no held note, the
 //              transport stopped; once that player stops, silent and census 0
@@ -895,10 +900,42 @@ function defineChecks() {
     await page.keyboard.up('Enter');
     const after = await switched();
     const focus = await page.evaluate(() => (document.activeElement || {}).dataset?.osc || null);
+    // U156: one Enter on the link of the place now shown acts as its click: setWorkspace runs
+    // again and the nav filter (set to the link's own label, so it stays shown) clears.
+    const query = await page.evaluate(() => {
+      const app = window.OSCILLA.app;
+      const a = document.querySelector('[data-osc="nav.synth"]');
+      app.navQuery = a.textContent.trim();
+      return app.navQuery;
+    });
+    await until(() => link.evaluate((a) => a.offsetParent !== null && a === document.activeElement),
+      { ms: 5000, what: 'the filtered Synth link still shown and focused' });
+    await page.keyboard.press('Enter');
+    let single = null;
+    await until(async () => {
+      single = await page.evaluate(() => ({ calls: window.__oscSwitches.length,
+        query: window.OSCILLA.app.navQuery }));
+      return single.calls === 2 && single.query === '';
+    }, { ms: 5000, what: 'one Enter on the current place acts as its click' })
+      .catch((e) => { throw new Error(`${e.message}; ${JSON.stringify(single)}`); });
+    // A fresh hold: its first keydown is one Enter (a click), its repeats change nothing.
+    await page.keyboard.down('Enter');
+    await until(async () => (await switched()).length === 3,
+      { ms: 5000, what: 'a fresh hold\'s first Enter acts as a click' });
+    for (let i = 0; i < 3; i += 1) await page.keyboard.down('Enter'); // the autorepeat
+    await page.keyboard.up('Enter');
+    const held = await switched();
+    // #697 R6: Chromium activates no link on a repeat, so no click read the repeat; once the
+    // Enter is released, a keyless activation (click(), assistive technology) still acts.
+    await link.evaluate((a) => a.click());
+    let released = null;
+    await until(async () => (released = await switched()).length === 4,
+      { ms: 5000, what: 'a keyless click after the held Enter\'s release acts as a click' })
+      .catch((e) => { throw new Error(`${e.message}; ${JSON.stringify(released)}`); });
     const ok = repeats && seen.length === 3 && seen.every((r) => r === true)
-      && after.length === 1;
+      && after.length === 1 && held.length === 3;
     return { ok, detail: ok ? undefined : 'a repeated Enter on the focused link switched again',
-      space, seen, after, focus };
+      space, seen, after, focus, query, single, held, released: released.length };
   });
 
   def('x-release-owner', async ({ page }) => {

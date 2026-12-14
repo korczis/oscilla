@@ -695,13 +695,73 @@ test('the kind without a place reader: the click keeps a held Enter only when it
   }
 });
 
-test('a key\'s repeated activation of the navigation link of the place shown changes nothing '
-  + '(U154, R6 of #672)', async () => {
+test('a repeat no click read is cleared by the Enter keyup, the link\'s blur and a modified '
+  + 'click, so a later keyless activation acts (U156, R6 of #697)', async () => {
+  const { createOscillaUi } = await import('../../src/js/ui/app.js');
+  const ui = createOscillaUi({ storedAnalysisTab: null });
+  const calls = [];
+  const cmp = { workspace: 'synth', drawerOpen: false, navQuery: '', closeDrawer() {},
+    setWorkspace: (m) => calls.push(m) };
+  const item = ui.navItem('synth');
+  const on = (type, e = {}) => item[type].call(cmp, { button: 0, preventDefault() {}, ...e });
+  /** A held Enter as Chromium sends it: the press and its repeats, none activating the link. */
+  const held = () => {
+    on('@keydown', { key: 'Enter', repeat: false });
+    on('@click', { detail: 0, pointerType: '' }); // the press activates it once
+    for (let i = 0; i < 3; i += 1) on('@keydown', { key: 'Enter', repeat: true });
+  };
+  const keyless = () => on('@click', { detail: 0, pointerType: '' }); // click(), AT
+  held();
+  on('@keyup', { key: 'a' });
+  on('@keyup', { key: 'Enter' });
+  keyless();
+  assert.deepEqual(calls, ['synth', 'synth'], 'after the Enter keyup a keyless click acts');
+  calls.length = 0;
+  held();
+  on('@blur');
+  keyless();
+  assert.deepEqual(calls, ['synth', 'synth'], 'after the link\'s blur too');
+  calls.length = 0;
+  held();
+  on('@click', { detail: 1, pointerType: 'mouse', ctrlKey: true }); // the browser's new tab
+  keyless();
+  assert.deepEqual(calls, ['synth', 'synth'], 'a modified click reads the flag too');
+});
+
+test('the kind: a pad hidden when the focus left arms no place-change click check (U156, '
+  + 'M14 of #697)', async () => {
+  let where = 'synth';
+  const a = await mountedPad({ place: () => where });
+  let box = { left: 0, top: 0, width: 100, height: 100 };
+  a.surface.getBoundingClientRect = () => box;
+  a.group.contains = (t) => !!t && t.inPad === true;
+  const win = globalThis.window;
+  const doc = globalThis.document;
+  try {
+    // U142: the place was left and hid the pad; the browser's focus fixup takes the focus to
+    // nothing. The held note sounds on until its own release; no click may end it.
+    a.group.fire('keydown', { key: 'Enter', target: a.surface });
+    box = { left: 0, top: 0, width: 0, height: 0 };
+    a.group.fire('focusout', { relatedTarget: null });
+    assert.equal(win.on.has('click'), false, 'a hidden pad waits for no click');
+    win.fire('click'); // a click anywhere that changes no place
+    assert.equal(a.view.model.gated, true, 'the hidden pad\'s held Enter sounds on');
+    doc.fire('keyup', { key: 'Enter' });
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'release']], 'its keyup ends it');
+  } finally {
+    a.restore();
+  }
+});
+
+test('a key\'s autorepeat on the navigation link of the place shown changes nothing; one Enter '
+  + 'acts as its click (U154, U156)', async () => {
   const { createOscillaUi } = await import('../../src/js/ui/app.js');
   const ui = createOscillaUi({ storedAnalysisTab: null });
   const calls = [];
   const cmp = { workspace: 'studio', drawerOpen: false, navQuery: 'q', closeDrawer() {},
     setWorkspace: (m, o) => calls.push([m, o]) };
+  const key = (mode, repeat, k = 'Enter') => ui.navItem(mode)['@keydown'].call(cmp,
+    { key: k, repeat });
   const click = (mode, detail, pointerType = 'mouse') => {
     let prevented = false;
     ui.navItem(mode)['@click'].call(cmp, { button: 0, detail, pointerType,
@@ -709,18 +769,38 @@ test('a key\'s repeated activation of the navigation link of the place shown cha
     return prevented;
   };
   // A key's click, as each engine sends it (probed): WebKit and Chromium detail 0, Firefox
-  // detail 1 with no pointer type.
+  // detail 1 with no pointer type; its keydown says whether it repeats.
+  key('studio', true);
   assert.equal(click('studio', 0, ''), true, 'the link\'s own navigation is still prevented');
+  key('studio', true);
   click('studio', 1, '');
-  assert.deepEqual(calls, [], 'Enter (or its autorepeat) on the link of the place shown');
+  assert.deepEqual(calls, [], 'the autorepeat on the link of the place shown');
   assert.equal(cmp.navQuery, 'q');
+  key('studio', false);
+  click('studio', 0, '');
+  assert.deepEqual(calls, [['studio', { focusHeading: false }]], 'one Enter acts as a click');
+  assert.equal(cmp.navQuery, '', 'and clears the nav filter');
+  calls.length = 0;
+  key('studio', true);
   click('studio', 1);
   assert.deepEqual(calls, [['studio', { focusHeading: false }]], 'a pointer\'s click still goes');
   calls.length = 0;
+  click('studio', 0, '');
+  assert.deepEqual(calls, [['studio', { focusHeading: false }]],
+    'a repeat is read once: a later key click is not that keydown\'s');
+  calls.length = 0;
+  key('studio', false);
+  key('studio', true, 'a');
+  click('studio', 0, '');
+  assert.equal(calls.length, 1, 'only Enter\'s repeat counts');
+  calls.length = 0;
+  key('synth', true);
   click('synth', 0, '');
-  assert.deepEqual(calls, [['synth', { focusHeading: false }]], 'Enter on another place\'s link');
+  assert.deepEqual(calls, [['synth', { focusHeading: false }]],
+    'a repeat on another place\'s link');
   calls.length = 0;
   cmp.drawerOpen = true;
+  key('studio', true);
   click('studio', 0, '');
   assert.deepEqual(calls, [['studio', { focusHeading: true }]],
     'the phone\'s drawer closes over it');

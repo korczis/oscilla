@@ -290,6 +290,12 @@ export function workspaceTitle(mode, base) {
 }
 
 export function createOscillaUi({ storedAnalysisTab = storageGet(ANALYSIS_TAB_KEY) } = {}) {
+  // Whether the last Enter keydown on a navigation link was an autorepeat (navItem, U156): the
+  // click that keydown activates carries no repeat flag of its own. Chromium activates no link
+  // on a repeat, so nothing reads it there: the Enter keyup, the link's blur and every click
+  // clear it, so a later keyless activation (assistive technology, click()) is not taken for
+  // a repeat (#697 R6).
+  let navEnterRepeat = false;
   const ui = {
     workspace: 'playground',
     theme: 'dark',
@@ -558,19 +564,25 @@ export function createOscillaUi({ storedAnalysisTab = storageGet(ANALYSIS_TAB_KE
             'lg:pl-2.5': nested && this.sidebarIcons };
         },
         ':aria-current'() { return this.workspace === mode ? 'page' : false; },
+        '@keydown'(e) { if (e.key === 'Enter') navEnterRepeat = e.repeat; },
+        '@keyup'(e) { if (e.key === 'Enter') navEnterRepeat = false; },
+        '@blur'() { navEnterRepeat = false; },
         '@click'(e) {
+          // Read once, before any return: a later click is not that keydown's.
+          const repeat = navEnterRepeat;
+          navEnterRepeat = false;
           // The href is the workspace's address (#m=<id>): a modified click opens it in a new
           // tab or window, as the browser does with any link.
           if (e.button > 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
           e.preventDefault();
-          // U154: a key's activation of the link to the place already shown changes nothing.
-          // A held Enter's autorepeat activates the focused link on every repeat in Firefox and
-          // WebKit (after a click on it while the XY pad's Enter is held), and each would mark
-          // the panels, emit the mode and scroll again. A key's click has no pointer: detail 0
-          // (WebKit, Chromium), or detail 1 with pointerType '' (Firefox). A pointer's click,
-          // and the phone's drawer, still go on.
+          // U154, U156: a held Enter's autorepeat on the link to the place already shown
+          // changes nothing. It activates the focused link on every repeat in Firefox and WebKit
+          // (after a click on it while the XY pad's Enter is held), and each would mark the
+          // panels, emit the mode and scroll again. A key's click has no pointer: detail 0
+          // (WebKit, Chromium), or detail 1 with pointerType '' (Firefox); its keydown said
+          // whether it repeats. One Enter does what a click does; the phone's drawer goes on.
           const byKey = e.detail === 0 || e.pointerType === '';
-          if (byKey && this.workspace === mode && !this.drawerOpen) return;
+          if (byKey && repeat && this.workspace === mode && !this.drawerOpen) return;
           this.navQuery = '';
           // On a phone the drawer closes over the workspace chosen and focus moves to its
           // heading; on a desktop it stays on the link that was pressed.
