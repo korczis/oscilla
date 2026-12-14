@@ -27,6 +27,9 @@
 //                reloaded) shows the same target state: workspace, address, template, the
 //                Studio document's nodes, and no audio or microphone at load. A row listed in
 //                the map's reloadDebt is reported KNOWN with its issue; healed, it fails;
+//   menu focus   (file://) every menu row's keyboard edge again, with the menu's own focus move
+//                to its first item held until the item takes focus (E076): the walker marks a
+//                menu item only once that move is done, or Enter activates the first item;
 //   deferred     a row the map defers (it needs a stored record) is reported KNOWN with the
 //                suite that walks it, never skipped silently.
 //   no-console-errors
@@ -70,6 +73,72 @@ function check(leg, name, ok, detail = '') {
   console.log(`  ${ok ? 'PASS' : 'FAIL'} [${leg}] ${name}${!ok && detail ? ` — ${detail}` : ''}`);
 }
 
+/**
+ * Installed before the app loads: the first zero-delay timer a click on a menu button schedules
+ * is held, and runs when a menu item next takes focus (before the key that follows that focus)
+ * or SLOW_TICK_MS later, whichever is first. That timer is Alpine's $nextTick, which moves focus
+ * to the menu's first item (ui/app.js menuButton): this is the order a loaded runner gives it by
+ * chance (E076), between the walker's focus() and its Enter, made certain.
+ */
+const SLOW_TICK_MS = 400;
+function slowMenuTick(ms) {
+  const set = window.setTimeout;
+  let armed = false;
+  window.addEventListener('click', (e) => {
+    if (e.target && e.target.closest && e.target.closest('[data-osc-menu-button]')) armed = true;
+  }, true);
+  window.setTimeout = function slowTick(fn, delay, ...rest) {
+    if (!armed || delay) return set.call(window, fn, delay, ...rest);
+    armed = false;
+    let done = false;
+    const run = () => {
+      if (done) return;
+      done = true;
+      window.removeEventListener('focusin', onFocus, true);
+      fn(...rest);
+    };
+    function onFocus(e) {
+      if (e.target && e.target.closest && e.target.closest('[role^="menuitem"]')) {
+        queueMicrotask(run);
+      }
+    }
+    window.addEventListener('focusin', onFocus, true);
+    return set.call(window, run, ms);
+  };
+}
+
+/**
+ * E076: every menu item's keyboard edge, walked with the menu's focus move made late on purpose.
+ * The walker must wait for the menu to settle; activated inside the window, Enter goes to the
+ * menu's first item (on webkit/file under load, seq.toStudioTemplate ended at st=step-bass).
+ */
+async function menuRace(browser, base, leg, errors) {
+  const context = await browser.newContext({ viewport: { width: 1536, height: 1024 } });
+  context.on('page', (p) => {
+    p.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+    p.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+  });
+  await context.addInitScript(walk.probe);
+  await context.addInitScript(slowMenuTick, SLOW_TICK_MS);
+  try {
+    for (const row of ROWS.filter((r) => r.opener && !r.walk)) {
+      let obs;
+      try {
+        obs = await walk.walkRow(context, base, row, { modes: ['keyboard'] });
+      } catch (err) {
+        check(leg, `menu focus ${SLOW_TICK_MS} ms late: ${row.id}`, false,
+          `walk failed: ${err && err.message}`);
+        continue;
+      }
+      const { failures: bad } = walk.judgeRow(row, obs, { reloadDebt: MAP.reloadDebt });
+      check(leg, `menu focus ${SLOW_TICK_MS} ms late: ${row.id} (keyboard `
+        + `${obs.modes.keyboard.ms ?? '-'} ms)`, !bad.length, bad.join(' | '));
+    }
+  } finally {
+    await context.close();
+  }
+}
+
 async function runLeg(name, origin) {
   const leg = `${name}/${origin}`;
   const server = origin === 'http' ? await serveDist(DIST, { prefix: 'oscilla-map-' }) : null;
@@ -104,6 +173,7 @@ async function runLeg(name, origin) {
       const ms = Object.entries(obs.modes).map(([m, a]) => `${m} ${a.ms ?? '-'} ms`).join(', ');
       check(leg, `${row.id} (${row.kind}; ${ms})`, !bad.length, bad.join(' | '));
     }
+    if (origin === 'file') await menuRace(browser, base, leg, errors);
     check(leg, 'no console errors', errors.length === 0, errors.slice(0, 5).join(' | '));
   } catch (err) {
     check(leg, 'run completed', false, err && err.stack);

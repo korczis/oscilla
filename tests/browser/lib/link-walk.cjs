@@ -203,11 +203,29 @@ function targetShown(row, s, source) {
   return true;
 }
 
+/**
+ * After its button opened a menu: the menu's own focus move is done. Opening a menu focuses its
+ * first visible item from Alpine's $nextTick (ui/app.js menuButton), a setTimeout task after the
+ * click has already shown the items. An item focused and activated by keyboard inside that window
+ * loses focus to the first item, and Enter then activates the first item instead (E076: on
+ * webkit/file under load, seq.toStudioTemplate ended at st=step-bass, the menu's first item).
+ * The poll ends on that condition: focus inside the panel the button controls.
+ */
+async function menuSettled(page, row) {
+  await until(() => page.evaluate((sel) => {
+    const btn = [...document.querySelectorAll(sel)].find((e) => e.getClientRects().length > 0);
+    const panel = btn && document.getElementById(btn.getAttribute('aria-controls'));
+    return !!panel && panel.contains(document.activeElement);
+  }, row.opener), { ms: NAV_MS,
+    what: `${row.id}: the menu ${row.opener} moved focus into itself` });
+}
+
 /** The control, visible and outside the sidebar unless it is a sidebar item; marks it. */
 async function findControl(page, row) {
   // A menu's item: open the menu unless it is open already (its button toggles it).
   if (row.opener && !await page.locator(row.selector).filter({ visible: true }).count()) {
     await page.locator(row.opener).filter({ visible: true }).first().click({ timeout: NAV_MS });
+    await menuSettled(page, row);
   }
   const found = await until(() => page.evaluate(({ sel, text }) => {
     for (const x of document.querySelectorAll('[data-osc-walk]')) {
