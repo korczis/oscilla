@@ -99,14 +99,92 @@
 # survivor R2 being a test gap and M8 equivalent) and in the browser in the engines where the
 # behaviour exists.
 
+#
+# Re-judged at 61334d08b (2026-12-14), the head after the U156 commit 61334d08b on top of the
+# first verdict's commit 27952c9b4; base origin/main a878c9333 (merge base 8a86c10e3, unchanged:
+# main since then changed none of this PR's files but a different row of tests/README.md).
+# Reviewer of this pass: an independent reviewer subagent of claude-code (scratchpad session
+# 804451657121); it built none of dbbbe32bf, 9a4bf9a37 or 61334d08b and did not shape U156.
+#
+# The digest is unchanged: 61334d08b touches no guarded path (src/js/ui/app.js, tests/unit,
+# tests/browser, tests/README.md, dist/index.html); scripts/review-verdict.mjs is not changed by
+# this PR (git diff origin/main...HEAD --stat -- scripts/review-verdict.mjs: empty), and
+# --content --list --head HEAD --base-branch origin/main prints 3710052e... over
+# src/js/synth/view/xy-wiring.js, as before.
+#
+# What 61334d08b does: navItem binds '@keydown', which records in a closure flag
+# (navEnterRepeat, app.js:295, :564) whether the last Enter keydown on a navigation link
+# repeated; the link's '@click' reads it once and clears it (:577-578) and skips only a key
+# click (detail 0, or Firefox's pointerType '') whose keydown repeated, on the place shown,
+# with the drawer closed. One Enter on the current place's link now does what a pointer's
+# click does (setWorkspace, which scrolls and rings the panels, and the nav filter cleared).
+# xy-pad.js is unchanged; a unit test now holds its isShown arming condition (R2).
+#
+# How it was judged (Node 22.20.0, Mac load 7-16):
+# - node --test tests/unit/xy-pad.test.mjs: 25/25, exit 0. npm run build:check: dist up to
+#   date (3715171 bytes, v3.43.0, source a14c7f624be6).
+# - OSC_LOAD_MAX=16 node tests/browser/xy-pad.cjs: exit 0, 18 PASS lines, no FAIL;
+#   chromium/firefox/webkit file desktop 13/13 each (x-enter-place: empty-space click held 0,
+#   -80.6 / -85.2 / -73.1 dB; seen three repeats, after one switch; single {calls 2, query
+#   ''}; the fresh hold three switches), laptop 1/1, phone 4/4, 2/2 (2 skipped), 3/3
+#   (1 skipped), phone-cold 3/3, phone-dock 2/2, 1/1 (1 skipped), 2/2, phone-dock-se 1/1; the
+#   skips are the suite's declared engine skips.
+# - OSC_LOAD_MAX=16 node tests/browser/navigation.cjs: exit 0, 26/26 in chromium, firefox and
+#   webkit on file:// and http.
+# - Unit mutations (a copy of src/ and tests/unit/ in the scratchpad, restored by cmp):
+#   N1  guard without the repeat term (the R1 behaviour back)   caught, 1 fail
+#   N2  no read-once clear                                      caught, 1 fail
+#   N3  any key's keydown sets the flag                         caught, 1 fail
+#   N4  guard without byKey (pointer clicks too)                caught, 1 fail
+#   N5  M14: placeClick armed for a hidden pad (no isShown)     caught, 1 fail (R2 closed)
+#   N6  guard ignores the drawer                                caught, 1 fail
+#   N7  guard on any place                                      caught, 1 fail
+#   N8  every Enter keydown recorded as a repeat                caught, 1 fail
+#   N9  flag cleared only when the click is skipped             caught, 1 fail
+#   N10 '@keydown' binding removed                              caught, 1 fail
+#   N11 the click reads its own e.repeat, not the keydown's     caught, 1 fail
+# - Browser mutation, dist rebuilt then restored (git checkout, npm run build, build:check up
+#   to date, tree clean): N1 under xy-pad.cjs --only x-enter-place fails in chromium, firefox
+#   and webkit ("one Enter on the current place acts as its click", calls 1, query 'Synth').
+# - Probe (scratchpad, not committed): on the current place's link, a keyless click()
+#   (detail 0, as an assistive technology's activation) after a held Enter (one down, three
+#   repeats, up) on that link: chromium swallowed it (switches 2 -> 2), firefox and webkit ran
+#   it (2 -> 3); the control keyless click before any Enter ran in all three. See R6.
+#
+# Prior findings at 61334d08b:
+# - R1 closed: one Enter on the current place's link acts as its click and only a repeat is
+#   skipped; held by the unit test (N1, N2, N3, N8, N9, N10, N11) and by x-enter-place in all
+#   three engines (browser N1).
+# - R2 closed: the unit test "a pad hidden when the focus left arms no place-change click
+#   check" (tests/unit/xy-pad.test.mjs:678) fails under M14 (N5).
+# - R3, R4, R5 open, unchanged: 61334d08b touches neither the kind's judgement nor the
+#   empty-space leg of x-enter-place.
+#
+# New finding:
+# - R6 (P3): the repeat flag outlives its keydown in Chromium. Chromium activates no link on
+#   an Enter autorepeat, so the last repeat's keydown (app.js:564) leaves navEnterRepeat true
+#   with no click to read it; the next keyless activation of the current place's link with no
+#   Enter keydown before it (an assistive technology's activation, a programmatic click()) is
+#   skipped once (probe above). The exact U154 scenario (Enter held on the XY pad, a mouse
+#   click on the current place's link, release) leaves it set in Chromium. A modified click
+#   (app.js:568 returns before :578) also leaves the flag of its keydown. Bounded: any nav
+#   click or Enter keydown on a nav link resets it, and Firefox and WebKit read it on every
+#   repeat's click. Smallest fix: clear it on the Enter keyup, or tie it to its keydown's task
+#   (record the keydown's timeStamp and honour it only for the click that follows within it);
+#   a chromium leg of x-enter-place doing the keyless click after the hold would hold it.
+#
+# Verdict at 61334d08b: merge. R1 and R2 are fixed and proven by mutation in the units and, for
+# R1, in the browser in all three engines; the open findings are P3 and none blocks.
+
 schema: review-verdict/v1
 pr: 697
 verdict: merge
-reviewer: "independent reviewer subagent of claude-code (scratchpad session 804451657121), built none of dbbbe32bf or 9a4bf9a37"
+reviewer: "independent reviewer subagent of claude-code (scratchpad session 804451657121), re-judged at 61334d08b; built none of dbbbe32bf, 9a4bf9a37 or 61334d08b"
 content: 3710052ec2ccc7d5e2c19f51766d1272a507427553fbcd0192dee135299e676a
 findings:
-  - { id: R1, severity: P3, status: open, title: "the nav guard skips every key activation of the current place's link, not only autorepeat: a single Enter no longer scrolls and rings the panels or clears the nav filter, a pointer click still does" }
-  - { id: R2, severity: P3, status: open, title: "the isShown arming condition is untested: arming for a hidden pad too (M14) passes units and browser, and would end a U142 kept note on the next click" }
+  - { id: R1, severity: P3, status: closed, title: "the nav guard skips every key activation of the current place's link, not only autorepeat: a single Enter no longer scrolls and rings the panels or clears the nav filter, a pointer click still does" }
+  - { id: R2, severity: P3, status: closed, title: "the isShown arming condition is untested: arming for a hidden pad too (M14) passes units and browser, and would end a U142 kept note on the next click" }
   - { id: R3, severity: P3, status: open, title: "the judgement needs a bubbling window click: a stopped click or a drag leaves it pending until the next click; the keyup, Escape, blur and hide still end the note" }
   - { id: R4, severity: P3, status: open, title: "place-changing clicks outside nav.* (logo, crumb, Related links) keep the note in WebKit and end it in Chromium and Firefox; pre-existing since U149, narrowed" }
   - { id: R5, severity: P3, status: open, title: "the browser check clicks the page header, not empty panel space or a WebKit button; the shared focus-to-nothing path is covered by units" }
+  - { id: R6, severity: P3, status: open, title: "the nav repeat flag outlives its keydown in Chromium (no click on a repeat) and after a modified click: the next keyless activation of the current place's link (an assistive technology, click[(][)]) is skipped once" }
