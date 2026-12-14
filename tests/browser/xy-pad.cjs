@@ -62,7 +62,7 @@
 //   x-release-stop   (K167) a held pad is released by the Studio transport's Stop: silent
 //              (below -70 dB rel), runtime census 0, no held note, the pad's gate closed, and
 //              the next press sounds again
-//   x-release-leave  (K167, U133, U142) under the owner's Q114 ('Sound survives') a held pad
+//   x-release-leave  (K167, U133, U142, U149) under the owner's Q114 ('Sound survives') a held pad
 //              sounds on across a place change, as a held key does: Enter held, then a pointer
 //              held, the workspace switched to the Studio (the switch itself; the browser takes
 //              the focus from the hidden pad): once the pad has no box and no focus it is still
