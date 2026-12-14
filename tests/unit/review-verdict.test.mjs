@@ -13,7 +13,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gitRepo } from './fixtures/git-repo.mjs';
-import { GUARDED, guardedOf, isGuarded, judgingList, memberGuardedPaths, verdictProblems }
+import { GUARDED, guardedOf, isGuarded, judgingList, memberGuardedPaths, runsAsOf,
+  verdictProblems }
   from '../../scripts/review-verdict.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -23,7 +24,8 @@ const VERDICT_FILE = `.ai/repo/reviews/${PR}.yaml`;
 
 const ENV = { ...process.env };
 // (REVIEW_VERDICT_RUNS_AS too: base-rule.sh sets it, a test sets it where it means to)
-for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'REVIEW_VERDICT_RUNS_AS']) {
+for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'REVIEW_VERDICT_RUNS_AS',
+  'REVIEW_VERDICT_BASE_COPY']) {
   delete ENV[k];
 }
 
@@ -936,13 +938,48 @@ test('R075: a copy base-rule.sh runs judges with its own list, whatever --base-b
     // --own-list still says so when both are given
     assert.match(judgingList(repo.dir, { baseBranch: 'main', runsAs: 'x', ownList: true }).note,
       /this copy of the program \(--own-list\)/);
-    // the CLI reads the variable: the head copy, said to run as main's, judges with its own
-    // list (docs/limits.md guarded too), not main's
+    // the CLI reads the variable: the head copy, said to run as main's from the directory
+    // base-rule.sh extracted (here the fixture's, R077), judges with its own list
+    // (docs/limits.md guarded too), not main's
     const r = spawnSync(process.execPath, [head, '--repo', repo.dir, '--content', '--list',
       '--base-branch', 'main'], { encoding: 'utf8',
-      env: { ...ENV, REVIEW_VERDICT_RUNS_AS: 'main (fixture)' } });
+      env: { ...ENV, REVIEW_VERDICT_RUNS_AS: 'main (fixture)',
+        REVIEW_VERDICT_BASE_COPY: repo.dir } });
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(r.stdout.split('\n').filter((l) => l.startsWith('  ')),
       ['  docs/limits.md', `  ${ENGINE}`]);
     assert.match(r.stderr, /guarded list of main \(fixture\)'s scripts\/review-verdict\.mjs/);
+  });
+
+test('R077: REVIEW_VERDICT_RUNS_AS counts only for a copy base-rule.sh extracted (#705 F5)',
+  (t) => {
+    const { repo, head } = guardingHead(t);
+    const self = head;
+    // the pure rule: no name, the name with its extraction directory, without it, outside it
+    assert.deepEqual(runsAsOf({}, self), { runsAs: '', note: null });
+    assert.deepEqual(runsAsOf({ REVIEW_VERDICT_RUNS_AS: 'main (x)',
+      REVIEW_VERDICT_BASE_COPY: repo.dir }, self), { runsAs: 'main (x)', note: null });
+    const bare = runsAsOf({ REVIEW_VERDICT_RUNS_AS: 'main (x)' }, self);
+    assert.equal(bare.runsAs, '');
+    assert.match(bare.note, /REVIEW_VERDICT_RUNS_AS \(main \(x\)\) ignored: this copy/);
+    const elsewhere = runsAsOf({ REVIEW_VERDICT_RUNS_AS: 'main (x)',
+      REVIEW_VERDICT_BASE_COPY: path.join(repo.dir, 'docs') }, self);
+    assert.equal(elsewhere.runsAs, '');
+    assert.match(elsewhere.note, /is not one \.github\/scripts\/base-rule\.sh extracted/);
+    // a directory whose name only starts like the copy's path is not its parent
+    assert.equal(runsAsOf({ REVIEW_VERDICT_RUNS_AS: 'x',
+      REVIEW_VERDICT_BASE_COPY: path.join(repo.dir, 'scr') }, self).runsAs, '');
+    // the CLI: the name exported in a plain shell leaves the digest --content prints as it is
+    // without it (main's list judges), and stderr says the name was ignored
+    const content = (env) => spawnSync(process.execPath, [head, '--repo', repo.dir, '--content',
+      '--list', '--base-branch', 'main'], { encoding: 'utf8', env: { ...ENV, ...env } });
+    const plain = content({});
+    const shell = content({ REVIEW_VERDICT_RUNS_AS: 'main (exported in a shell)' });
+    assert.equal(shell.status, 0, shell.stderr);
+    assert.equal(shell.stdout, plain.stdout);
+    assert.deepEqual(shell.stdout.split('\n').filter((l) => l.startsWith('  ')), [`  ${ENGINE}`]);
+    assert.match(shell.stderr,
+      /REVIEW_VERDICT_RUNS_AS \(main \(exported in a shell\)\) ignored/);
+    assert.match(shell.stderr,
+      /guarded list of main:scripts\/review-verdict\.mjs, the copy CI runs/);
   });
