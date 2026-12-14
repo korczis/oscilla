@@ -1,0 +1,24 @@
+id: G032
+milestone: M123
+serves:
+  - "component-system#one-implementation-per-family"
+title: "The family baseline refuses a new entry: a duplicate and its baseline row cannot arrive together"
+slug: family-baseline-refuses-a-new-entry
+priority: p3
+profile: implementation
+objective: "Review of #449 (verdict .ai/repo/reviews/449.yaml), finding F1: tests/unit/ui-families-baseline.json refuses a stale entry but not a new one, so a pull request can add a duplicate of a control family together with its baseline row (the G021 branch itself grew the rendered count by four and the duplicates by record-switch.js as main landed them). The census test compares the head's baseline against the base branch's copy (GITHUB_BASE_REF, or the merge base locally) and fails when a count rises or an entry appears."
+why: "A shrink-only ratchet that accepts a new row in the same change is a ratchet in name only."
+depends_on:
+  - "G021"
+scope:
+  - "tests/unit/ui-families.test.mjs"
+  - "tests/unit/ui-families-baseline.json"
+  - "tests/README.md"
+acceptance_criteria:
+  - "A mutation that adds a duplicate family element and its baseline row in one commit fails the census test against the base branch's baseline."
+  - "A change that only removes rows or lowers counts passes."
+validation:
+  - "node --test tests/unit/ui-families.test.mjs"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-13

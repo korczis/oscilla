@@ -2,11 +2,11 @@
 //
 // Since K247 (ADR 0058, its K247 note) every note of the keys and of MIDI goes to the one
 // instrument that route() gives (midi/ui.js centralSink: the Studio document's note target, else
-// the Synth panel); the engine voices below play a note only where the page has no instrument
-// (a document of the user's that plays no notes and that the panel may not rewire, a unit rig).
-// The owner table still refuses a note while a measurement or a level reference capture owns
-// the output; the Studio row does not, the Studio being the instrument, and a running sequence
-// admits the notes over it (U139).
+// the Synth panel the document already holds); the engine voices below play a note only where
+// the page has no instrument (a document with no note target and no panel, which a key never
+// inserts, U140; a unit rig). The owner table still refuses a note while a measurement or a level
+// reference capture owns the output; the Studio row does not, the Studio being the instrument,
+// and a running sequence admits the notes over it (U139).
 //
 // A message from an input becomes a note event, and a note event becomes a note voice of the
 // one engine (engine.noteOn / noteOff / notesOff): no second graph, no synth of its own. What

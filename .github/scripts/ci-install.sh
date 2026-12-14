@@ -17,6 +17,12 @@
 # (Acquire::*), and the retry of a timed-out apt run puts the runner's first mirror last, since a
 # throttled mirror stays throttled for the minutes that matter here; archives fetched by the first
 # attempt are kept and reused. Two failed attempts fail the step, so the job and `gate` fail.
+#
+# The runner image also lists apt sources the browsers never need (packages.microsoft.com and
+# others). On 2026-12-13 packages.microsoft.com answered 403 and `apt-get update` refused it as
+# "no longer signed", so `playwright install-deps webkit` failed twice in 15 s while every Ubuntu
+# archive answered (train #690, run 49158918342). Every source that is not the Ubuntu archive
+# is set aside before the first apt run, so a third-party repository cannot fail an install.
 set -euo pipefail
 
 DEPS_FIRST_S=240   # over 4x the slowest normal install (54 s, apt and download together)
@@ -25,7 +31,24 @@ DOWNLOAD_S=120     # the Playwright download of all three browsers measured 13 s
 
 log() { echo "ci-install: $*"; }
 
+# Set aside every apt source file that names no Ubuntu archive (archive, security or ports
+# .ubuntu.com, or the runner's mirror+file list); apt ignores the renamed file. The directory
+# and the root runner are variables only so that tests/unit/ci-install.test.mjs can run this.
+drop_foreign_sources() {
+  local dir="${OSC_APT_SOURCES_DIR:-/etc/apt/sources.list.d}" f
+  [ -d "$dir" ] || return 0
+  for f in "$dir"/*.list "$dir"/*.sources; do
+    [ -e "$f" ] || continue
+    if grep -qE '^[^#]*((archive|security|ports)\.ubuntu\.com|mirror\+file:)' "$f"; then
+      continue
+    fi
+    ${OSC_AS_ROOT:-sudo} mv "$f" "$f.oscilla-disabled"
+    log "set aside $(basename "$f"): not an Ubuntu archive, no browser needs it"
+  done
+}
+
 configure_apt() {
+  drop_foreign_sources
   sudo tee /etc/apt/apt.conf.d/80-oscilla-ci > /dev/null <<'EOF'
 Acquire::Retries "3";
 Acquire::http::Timeout "30";
@@ -90,6 +113,9 @@ deps() { run_as_root "$2" npx playwright install-deps "$1"; }
 download() { timeout --kill-after=15s "$2" npx playwright install "$1"; }
 apt_install() { run_as_root "$1" apt-get install -y --no-install-recommends "${APT_PACKAGES[@]}"; }
 nothing() { :; }
+
+# Sourced (by the unit test) it defines the functions and runs nothing.
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 
 case "${1:-}" in
   browser)

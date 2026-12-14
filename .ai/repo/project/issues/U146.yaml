@@ -1,0 +1,40 @@
+id: U146
+milestone: M124
+serves:
+  - "one-instrument#see-what-sounds"
+title: "Sonda never removes a visible view, never covers the keys, and Escape closes it first"
+slug: "sonda-adds-never-removes"
+priority: p0
+profile: implementation
+objective: "The interim review (docs/reconstruction/10-interim-review.md, problem 4 and regressions) found that Sonda, opened in a place that already shows the analysis panel (Playground, Analyzátor, Syntéza), moves its chart into the sheet and leaves a placeholder, and while idle the user sees no view at all; the desktop sheet covers about 420 px of content without reflow; on a phone the sheet covers the keys, so one cannot play and observe at once, and it is two taps away; after a navigation click the first Escape collapses a sidebar group instead of closing the open sheet."
+why: "Independent interim product review of 2026-11-25 (docs/reconstruction/10-interim-review.md)."
+scope:
+  - "src/js/ui/lens.js"
+  - "src/index.html"
+  - "src/js/ui/"
+  - "tests/"
+depends_on: []
+acceptance_criteria:
+  - "In a place whose own analysis panel is shown, opening Sonda leaves that panel's chart where it is (it brings the panel into view, or the place offers no sheet), checked in a browser in three engines."
+  - "On a phone the open sheet ends above the keys and every white key stays a 44 px target; the keys play while the sheet shows the spectrum (engine analyser)."
+  - "At 1536x1024 the open sheet reflows the place content (no control under the sheet), measured with elementFromPoint."
+  - "With the sheet open, Escape closes it first wherever focus is (the sidebar included), and the next Escape keeps its meaning."
+validation:
+  - "node tests/browser/journeys.cjs"
+evidence_required:
+  - "verified"
+created_at: 2026-11-25
+started_at: 2026-12-13T05:24:22Z
+started_event: sha256:43648eb0c9710bb768cdb69ee1a16bd9d91f468049f29e08d811888d0e6bd84c
+updated_at: 2026-12-13T05:29:28Z
+verified_at: 2026-12-13T05:26:54Z
+verified_event: sha256:a85f3641c3ad30634500aac855c4bcbfd8165684e4f53d3a24fcfec06524b665
+completed_at: 2026-12-13T05:29:28Z
+completed_event: sha256:1ba0d3422d3621d6d7716ee38c6975bc9aefafe55ad3119f4ca3478619881376
+evidence:
+  - covers: "verified"
+    type: ci
+    command: "gh run view 49025671445 (Deploy to GitHub Pages, workflow_dispatch on main 1159f1bd1)"
+    result: "#665 merged as 1159f1bd1; production served commit 1159f1bd107b6320af29c4ef339afba93fdaca6a; deploy and Public smoke (chromium, firefox, webkit) succeeded on that commit"
+    commit: 1159f1bd107b6320af29c4ef339afba93fdaca6a
+    recorded_at: 2026-12-13T05:29:14Z

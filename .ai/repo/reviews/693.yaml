@@ -1,0 +1,85 @@
+# Review verdict for pull request #693 (train/2026-12-14a, merge train of #691 and #692): the
+# train's own verdict on its guarded content, which comes from one member, #691
+# (ci/apt-drop-foreign-sources: 7b08c4c6f, the script and its test; eaade310e, test fixes for
+# the #691 review's R1 and R4). #692 (chore/plan-661-done) changes only records under .ai/repo/
+# (issues U140, R069, R072, new R073; release record v3.43.0) and no guarded path. Judged at
+# 40f69617b on merge base 000a7bb5d (origin/main), 2026-12-14, in the train worktree
+# ~/dev/oscilla-wt/train/2026-12-14a, read-only apart from this file.
+#
+# Reviewer: an independent reviewer subagent of Claude Code (Opus 5.5), dispatched to review the
+# train. It wrote none of 7b08c4c6f, eaade310e, the #692 records nor the train's merges.
+#
+# The digest: scripts/review-verdict.mjs --content --list --head HEAD --base-branch origin/main
+# (the program is unchanged by the train): d31a81d7... over 1 guarded path,
+# .github/scripts/ci-install.sh. It equals #691's own verdict digest at 7b08c4c6f: eaade310e
+# touches only the unguarded test, and main did not change the script, so 691.yaml stands.
+#
+# The script: drop_foreign_sources renames every *.list and *.sources file under
+# /etc/apt/sources.list.d that has no uncommented line naming (archive|security|ports)
+# .ubuntu.com or mirror+file:, and configure_apt calls it first, so it runs before every apt
+# run of both modes (browser: install-deps; apt: apt-get update then install). Under set -euo
+# pipefail grep sits in an if, an unmatched glob is skipped by the -e test, a missing directory
+# returns 0, and a second call in the same job (browser then apt pulseaudio) finds the renamed
+# files outside both globs, so it is idempotent. The ubuntu-24.04 image keeps its archive in
+# the deb822 ubuntu.sources via mirror+file:/etc/apt/apt-mirrors.txt, which is kept, as are a
+# one-line security.ubuntu.com list and azure.archive/ports hosts. The source guard
+# `[ "${BASH_SOURCE[0]}" = "$0" ] || return 0` holds for the workflows' direct exec. Every call
+# (ci.yml 200/206 and 249/255, main-checks.yml 170/176, pages.yml 159/165) is in a job on
+# runs-on: ubuntu-24.04, an ephemeral hosted VM; no workflow step runs apt outside this script,
+# so the renames never reach the self-hosted runner and no later step loses a source.
+# bash -n and shellcheck: clean.
+#
+# The tests: 3/3 pass at the head; 0/3 against origin/main's ci-install.sh (scratch copy under
+# the session scratchpad). On main's script checks 1 and 2 fail because drop_foreign_sources
+# does not exist and the unguarded script runs its usage branch when sourced; check 3 is a
+# self-mutation of the head's script, so it fails there only because main's script sourced
+# exits 2 before the expected "command not found". Mutations of the head script, each in a
+# scratch copy, each failing at least one check: the *.sources glob removed (2/3, so #691's R1
+# is fixed by the github-cli.sources fixture), `^[^#]*` -> `.*`, security dropped from the
+# alternation, mirror+file dropped, the mv replaced by `:`, the call in configure_apt removed,
+# the -e skip removed (2/3 each), the source guard made inert (0/3).
+# No added line in .github/ or tests/unit/ is over 100 characters (#691's R4 fixed); the one
+# long added line is the tests/README.md table row, whose rows are single lines by convention.
+#
+# #692's records: the evidence commits 000a7bb5d (R069, R072) and 54a2a58c4 (U140) are
+# ancestors of origin/main; 661.yaml and 690.yaml, which the evidence names, exist on main;
+# v3.43.0.yaml matches the GitHub release (tag v3.43.0 annotated on 000a7bb5d, published
+# 2026-12-13T23:58:17Z, oscilla-v3.43.0.html 3714553 bytes, sha256 9e89d5ce...) and main's
+# package.json says 3.43.0. R073 carries #691's open R2 and R3 with acceptance criteria that
+# close them; its milestone M011 and serves release-provenance#gate-runs-every-suite exist.
+# majordomus plan validate: 0 failures.
+#
+# Checks at 40f69617b (Node 22.20.0, Majordomus 1.0.1): node --test on ci-install,
+# ci-workflows, plan-yaml-strict and knowledge-integrity: 80/80; scripts/ci-workflow-rules.mjs
+# exit 0.
+#
+# Findings:
+# - R1 (P3, closed): #691's R1; a foreign deb822 fixture (github-cli.sources) now fails the
+#   check when the *.sources glob is removed (verified by mutation, 2/3).
+# - R2 (P3, open): #691's R2; tests/unit/ci-install.test.mjs is still not guarded. Tracked by
+#   R073.
+# - R3 (P3, open): #691's R3; a mixed Ubuntu/foreign file is kept whole and
+#   /etc/apt/sources.list is not read. Not the case on ubuntu-24.04 today. Tracked by R073.
+# - R4 (P3, closed): #691's R4; the long test title was shortened, no added code line is over
+#   100 characters.
+# - R5 (P3, open): R069 was completed at 23:59:45Z, and a889472db then added "verified" to its
+#   evidence_required and an evidence entry recorded at 00:04:10Z, after completed_at. The
+#   record is true, but its lifecycle stamps predate the criterion it now claims.
+#
+# Verdict: merge. No P0, P1 or P2: the filter keeps every Ubuntu archive source the browsers'
+# dependencies come from, sets aside the source that answered 403 and every other third-party
+# one before the first apt run, is safe under set -euo pipefail, runs only on ephemeral hosted
+# runners, and its tests fail on main's script and on each mutation above. #692's records
+# agree with main and the published release.
+
+schema: review-verdict/v1
+pr: 693
+verdict: merge
+reviewer: "independent reviewer subagent of Claude Code (Opus 5.5), built none of 7b08c4c6f, eaade310e, the #692 records nor the train 40f69617b"
+content: d31a81d71451962dc5c1daa92406a71d0f16ca5f724e14b15146133516f84272
+findings:
+  - { id: R1, severity: P3, status: closed, title: "#691 R1: a foreign deb822 fixture now fails the check when the *.sources glob is removed (mutation 2/3)" }
+  - { id: R2, severity: P3, status: open, title: "#691 R2: tests/unit/ci-install.test.mjs is not guarded; tracked by R073" }
+  - { id: R3, severity: P3, status: open, title: "#691 R3: a mixed Ubuntu/foreign file is kept whole and /etc/apt/sources.list is not read; tracked by R073" }
+  - { id: R4, severity: P3, status: closed, title: "#691 R4: no added code line is over 100 characters" }
+  - { id: R5, severity: P3, status: open, title: "R069 gained the verified criterion and its evidence after its completed_at stamp" }

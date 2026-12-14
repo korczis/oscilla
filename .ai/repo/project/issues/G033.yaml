@@ -1,0 +1,22 @@
+id: G033
+milestone: M123
+serves:
+  - "component-system#one-implementation-per-family"
+title: "The source census finds a family law by its behaviour, not only by its names"
+slug: source-census-finds-a-law-by-behaviour
+priority: p3
+profile: implementation
+objective: "Review of #449 (verdict .ai/repo/reviews/449.yaml), finding F2: the source signatures of G021's census are name-based (SWEEP_DEG, isBlack, cablePath, adsrEvents ...), so a knob angle law written under other names (mutation M10: ARC, knobAngle) escapes the source half; only the rendered half sees it. Add a behavioural signature for each family law (for the knob: a function mapping a normalised value to the family's angle sweep, found by evaluating exported pure functions over sample values) or record per family why the rendered half alone suffices."
+why: "A census that a rename defeats does not prove one implementation per family."
+depends_on:
+  - "G021"
+scope:
+  - "tests/unit/ui-families.test.mjs"
+  - "tests/README.md"
+acceptance_criteria:
+  - "Mutation M10 of the #449 review (a knob angle law under other names) fails the source census."
+validation:
+  - "node --test tests/unit/ui-families.test.mjs"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-13

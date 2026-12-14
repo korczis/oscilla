@@ -14,7 +14,7 @@ scope:
   - "scripts/rule-enforcement.mjs"
   - "tests/unit/review-verdict.test.mjs"
   - "tests/unit/knowledge-integrity.test.mjs"
-  - ".ai/repo/rules/project/review-verdict.v3.md"
+  - ".ai/repo/rules/project/review-verdict.v4.md"
   - "tests/README.md"
 depends_on:
   - "Q091"

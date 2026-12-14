@@ -107,6 +107,7 @@ export const GUARDED = [
   'tests/unit/fail-first.test.mjs',
   'tests/unit/ci-workflows.test.mjs',
   'tests/unit/ci-knowledge-job.test.mjs',
+  'tests/unit/ci-main-browser-gate.test.mjs',
   'tests/unit/yaml-subset.test.mjs',
   'tests/unit/base-rule.test.mjs',
   'tests/unit/fixtures/git-repo.mjs',
@@ -272,7 +273,14 @@ export function reviewVerdict({ repo, pr, head = 'HEAD', base, baseBranch = 'ori
     : git(repo, ['merge-base', baseBranch, headSha]);
   say(`review-verdict: PR ${pr}, head ${headSha.slice(0, 12)}, merge base ${baseSha.slice(0, 12)}`);
 
+  const changed = changedPaths(repo, baseSha, headSha).map((c) => c.path);
+  const guarded = changed.filter(isGuarded);
+
   // A train's members, each by its own verdict at the head; `unmet` are those not on merge.
+  // A member without one is judged by the train's verdict when the train changes a guarded
+  // path, and needs none when it changes none (R068: the reason said "it changed no guarded
+  // path" of every such member, of #682 too, which changed a workflow). Which guarded path
+  // came from which member is not known here: the train's verdict covers them all.
   const train = trainOf({ title, body, headBranch });
   const unmet = [];
   if (train) {
@@ -286,7 +294,11 @@ export function reviewVerdict({ repo, pr, head = 'HEAD', base, baseBranch = 'ori
         say(`  member #${n}: ${m.bad}`);
         unmet.push({ n, why: m.bad, own: m.bad });
       } else if (m.verdict === null) {
-        say(`  member #${n}: no verdict of its own (it changed no guarded path)`);
+        say(guarded.length
+          ? `  member #${n}: no verdict of its own; judged by the train's verdict, which covers`
+            + ` the ${guarded.length} guarded path(s) the train changes`
+          : `  member #${n}: no verdict of its own, and none needed: the train changes no`
+            + ' guarded path');
       } else if (m.verdict === 'merge') {
         say(`  member #${n}: its own verdict is merge`);
       } else {
@@ -297,8 +309,6 @@ export function reviewVerdict({ repo, pr, head = 'HEAD', base, baseBranch = 'ori
     }
   }
 
-  const changed = changedPaths(repo, baseSha, headSha).map((c) => c.path);
-  const guarded = changed.filter(isGuarded);
   if (!guarded.length && !unmet.length) {
     say(`review-verdict: none of the ${changed.length} changed path(s) is guarded;`
       + ' no verdict needed');

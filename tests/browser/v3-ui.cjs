@@ -191,7 +191,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const playwright = require('playwright');
+const suite = require('./lib/suite.cjs');
 const seam = require('./lib/measure-seam.cjs');
 const { until } = require('./lib/wait.cjs');
 
@@ -201,8 +201,11 @@ const arg = (name, fallback) => {
   return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback;
 };
 const DIST = path.resolve(__dirname, '..', '..', 'dist', 'index.html');
-const BROWSERS = arg('browsers', process.env.OSC_BROWSERS || 'chromium,firefox,webkit').split(',');
-const ORIGINS = arg('origins', 'file,http').split(',');
+const RUN = suite.open({ name: 'v3-ui', browsers: arg('browsers'),
+  origins: arg('origins'), defaultOrigins: ['file', 'http'] });
+const playwright = RUN.playwright;
+const BROWSERS = RUN.browsers;
+const ORIGINS = RUN.origins;
 const ONLY = arg('only', '') ? new Set(arg('only', '').split(',')) : null;
 const JSON_OUT = arg('json', '');
 
@@ -287,8 +290,18 @@ const H = {
   },
   workspace: async (page, ws) => {
     await H.navTo(page, ws);
-    await page.waitForFunction((w) => document.querySelector('#osc-app').dataset.mode === w, ws);
-    await sleep(120);
+    await page.waitForFunction((w) => document.querySelector('#osc-app').dataset.mode === w, ws,
+      { timeout: 15000 });
+    // The switch enters the workspace and marks its panels in an Alpine $nextTick.
+    await H.ticked(page);
+  },
+  /** Resolves once Alpine has run every $nextTick queued so far (its render and effects). */
+  ticked: (page) => page.evaluate(() => new Promise((r) => { window.Alpine.nextTick(r); })),
+  /** Resolves once the engine's audio clock, which the capture io shares, moved `s` seconds. */
+  audioAfter: async (page, s, what) => {
+    const t0 = await page.evaluate(() => window.OSCILLA.engine.snapshot().time);
+    return until(() => page.evaluate((t) => window.OSCILLA.engine.snapshot().time >= t, t0 + s),
+      { ms: 10000 + s * 1000, what });
   },
   clean: (page) => page.evaluate(() => {
     const a = window.OSCILLA.app;
@@ -355,17 +368,18 @@ const H = {
 
 /** In-page: every rendered text node and label of the two workspaces that mentions SPL. */
 function splMentions() {
+  const clip = 120; // characters of a text kept for the failure detail
   const out = [];
   for (const id of ['osc-view-measure', 'osc-view-experiments']) {
     const root = document.getElementById(id);
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
     for (let n = walker.currentNode; n; n = walker.nextNode()) {
       if (n.nodeType === 3) {
-        if (/SPL/.test(n.textContent)) out.push(n.textContent.trim().slice(0, 120));
+        if (/SPL/.test(n.textContent)) out.push(n.textContent.trim().slice(0, clip));
       } else {
         for (const a of ['aria-label', 'title', 'placeholder', 'aria-description']) {
           const v = n.getAttribute(a);
-          if (v && /SPL/.test(v)) out.push(`${a}: ${v.slice(0, 120)}`);
+          if (v && /SPL/.test(v)) out.push(`${a}: ${v.slice(0, clip)}`);
         }
       }
     }
@@ -418,7 +432,12 @@ function defineChecks(fixtures) {
     res.run1 = await H.run(page, () => page.click('#osc-measure-primary')); // Start measurement
     if (res.run1.state !== 'COMPLETE') return { ok: false, failed: ['run1'], ...res };
     res.workers = await page.evaluate((n) => window.__oscWorkers.slice(n), workers0);
-    await sleep(200);
+    // The result is drawn: the response chart and the quality summary are on the page.
+    await until(() => page.evaluate(() => {
+      const quality = document.querySelector('[data-osc="measure.quality"]');
+      return !!document.querySelector('#osc-measure-chart-response .uplot')
+        && !!quality && quality.textContent.trim() !== '';
+    }), { ms: 5000, what: 'loopback-workflow: the result is drawn' }).catch(() => null);
     res.done = await page.evaluate(() => {
       const q = (s) => document.querySelector(s);
       const text = (s) => (q(s) ? q(s).textContent.replace(/\s+/g, ' ').trim() : null);
@@ -455,7 +474,10 @@ function defineChecks(fixtures) {
       error: e.message }));
     await page.setViewportSize({ width: 1536, height: 1024 });
     await page.click('[data-osc="measure.tab"][data-value="ir"]');
-    await sleep(150);
+    await until(() => page.evaluate(() => document.querySelector('#osc-m-tab-ir')
+      .getAttribute('aria-selected') === 'true'
+      && !!document.querySelector('#osc-measure-chart-ir .uplot')),
+    { ms: 5000, what: 'loopback-workflow: the IR tab shows its chart' }).catch(() => null);
     res.ir = await page.evaluate(() => ({
       text: document.querySelector('[data-osc="measure.irSummary"]').textContent,
       chart: !!document.querySelector('#osc-measure-chart-ir .uplot'),
@@ -771,7 +793,8 @@ function defineChecks(fixtures) {
     // Freeze: no frame is analysed while frozen; the summary says so.
     await page.click('[data-osc="measure.rtaFreeze"]');
     const fz0 = await live();
-    await sleep(400);
+    // 0.4 s of the capture's audio clock: an analysis that was not frozen would take frames.
+    await H.audioAfter(page, 0.4, 'live-rta: 0.4 s of audio pass while frozen').catch(() => null);
     const fz1 = await live();
     res.freeze = { frozen: fz1.frozen, held: fz0.frames === fz1.frames
       && JSON.stringify(fz0.values) === JSON.stringify(fz1.values),
@@ -901,7 +924,10 @@ function defineChecks(fixtures) {
     await page.fill('#osc-lc-obs', '-32.5');
     await page.fill('#osc-lc-cond', 'gate: synthetic values');
     await page.click('[data-osc="levelCal.save"]');
-    await sleep(100);
+    await until(() => page.evaluate(() => !!window.OSCILLA.measure.levelCalibration
+      && !document.getElementById('osc-dlg-level-cal').open),
+    { ms: 5000, what: 'calibration: the level calibration is stored' }).catch(() => null);
+    await H.ticked(page);
     res.level = await page.textContent('[data-osc="measure.levelIndicator"]');
     res.state = await page.textContent('[data-osc="measure.levelState"]');
     res.bound = await page.evaluate(() => {
@@ -1025,7 +1051,11 @@ function defineChecks(fixtures) {
     });
     await page.click('[data-osc="measure.levelCal"]');
     await page.evaluate(() => window.OSCILLA.app.play('hold'));
-    await sleep(300);
+    // The tone sounds: 0.3 s of the voice on the audio clock, past its attack.
+    await until(() => page.evaluate(() => {
+      const e = window.OSCILLA.engine.snapshot();
+      return e.playing && e.time >= e.t0 + 0.3;
+    }), { ms: 10000, what: 'level-reference: the reference tone sounds' }).catch(() => null);
     const captured = await page.evaluate(() => window.OSCILLA.app.measureCaptureLevelReference());
     await page.evaluate(() => { window.OSCILLA.app.stopNow(); });
     const res = { captured };
@@ -1054,7 +1084,8 @@ function defineChecks(fixtures) {
     const pending = page.evaluate(() => window.OSCILLA.app.measureCaptureLevelReference());
     await page.waitForFunction(() => window.OSCILLA.measure.referenceCapturing, null,
       { timeout: 5000 });
-    await sleep(400);
+    // Half-way: 0.4 s of the capture's audio clock into it.
+    await H.audioAfter(page, 0.4, 'level-reference: the capture is under way').catch(() => null);
     await page.click('[data-osc="levelCal.stop"]');
     res.stopped = await pending;
     res.stopError = await page.evaluate(() => window.OSCILLA.app.meas.levelForm.error);
@@ -1200,7 +1231,10 @@ function defineChecks(fixtures) {
       await page.fill('#osc-lc-cond', 'gate: created after the measurement');
       await page.click('[data-osc="levelCal.save"]');
       await page.fill('#osc-m-notes', 'edited after');
-      await sleep(100);
+      await until(() => page.evaluate(() => !!window.OSCILLA.measure.levelCalibration
+        && !document.getElementById('osc-dlg-level-cal').open),
+      { ms: 5000, what: 'provenance: the new level calibration is stored' }).catch(() => null);
+      await H.ticked(page);
       res.level = await page.textContent('[data-osc="measure.levelIndicator"]');
       res.after = await evidence();
       // The stored noise-check snapshot keeps the calibration its run applied (none).
@@ -1264,7 +1298,8 @@ function defineChecks(fixtures) {
       return a.measureApplyRecipeHash(new URL(a.measureRecipeUrl()).hash,
         { origin: 'hashchange' });
     });
-    await sleep(100);
+    // The link is applied in that call; its render follows in Alpine's next tick.
+    await H.ticked(page);
     res.afterLink = await page.evaluate(() => ({ saved: window.OSCILLA.app.meas.saved,
       label: document.querySelector('#osc-measure-save').textContent.trim() }));
     // Save once more (as a programmatic caller can) after a metadata edit.
@@ -1391,7 +1426,10 @@ function defineChecks(fixtures) {
       return e ? { level: !!e.calibration.level, hash: e.provenance.resultHash } : null;
     }, res.id);
     await page.evaluate((id) => window.OSCILLA.app.experimentsOpen(id), res.id);
-    await sleep(200);
+    await until(() => page.evaluate(() => {
+      const el = document.querySelector('[data-osc="exp.calibrationClaim"]');
+      return !!el && el.offsetParent !== null && el.textContent.trim() !== '';
+    }), { ms: 5000, what: 'the detail shows its calibration statement' }).catch(() => null);
     res.statement = await page.evaluate(() => {
       const el = document.querySelector('[data-osc="exp.calibrationClaim"]');
       return el && el.offsetParent !== null ? el.textContent.trim() : '';
@@ -1436,9 +1474,12 @@ function defineChecks(fixtures) {
       const el = document.querySelector('[data-osc="exp.stimulusFinding"]');
       return el && el.offsetParent !== null ? el.textContent.trim() : '';
     });
+    const said = await page.evaluate(() => (window.OSCILLA.app.alerts || []).length);
     await page.click('[data-osc="exp.repeat"]', { timeout: 5000 })
       .catch(() => page.evaluate((id) => window.OSCILLA.app.experimentsRepeat(id), res.id));
-    await sleep(150);
+    // Repeat answers with an alert (a refusal here).
+    await until(() => page.evaluate((n) => (window.OSCILLA.app.alerts || []).length > n, said),
+      { ms: 5000, what: 'unmeasurable-stimulus: Repeat answers' }).catch(() => null);
     res.repeat = await lastAlert();
     res.workspace = await page.evaluate(() => window.OSCILLA.app.workspace);
     res.valuesKept = await page.evaluate((v) => JSON.stringify(window.OSCILLA.app.meas.values)
@@ -1553,7 +1594,7 @@ function defineChecks(fixtures) {
         renamedByPut, stillGood: (await s.get('fixture-b')).quality.status === b.quality.status
           && (await s.get('fixture-b')).environment.notes === b.environment.notes };
     }, { dupId: res.dup, before: fixtures.b.experiment.provenance.resultHash });
-    const [dl] = await Promise.all([page.waitForEvent('download'),
+    const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }),
       page.click('[data-osc="exp.export"]')]);
     const file = await dl.path();
     const text = fs.readFileSync(file, 'utf8');
@@ -1562,7 +1603,7 @@ function defineChecks(fixtures) {
       const parsed = JSON.parse(t);
       return parsed.kind === 'oscilla-experiment' && parsed.experimentId === 'fixture-b';
     }, text);
-    const [csv] = await Promise.all([page.waitForEvent('download'),
+    const [csv] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }),
       page.click('[data-osc="exp.csvTransfer"]')]);
     const csvText = fs.readFileSync(await csv.path(), 'utf8');
     res.csv = { name: csv.suggestedFilename(), head: csvText.split('\n')[0],
@@ -2954,7 +2995,8 @@ function defineChecks(fixtures) {
     await H.workspace(page, 'measure');
     const res = {};
     const download = async (sel) => {
-      const [dl] = await Promise.all([page.waitForEvent('download'), page.click(sel)]);
+      const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }),
+        page.click(sel)]);
       return { name: dl.suggestedFilename(), text: fs.readFileSync(await dl.path(), 'utf8') };
     };
     res.loaded = await page.evaluate(() => window.OSCILLA.app.measureImportCalibrationText(
@@ -3160,7 +3202,11 @@ function defineChecks(fixtures) {
     res.applied = await H.until(async () => ({ v: await values(), ws: await page.evaluate(() =>
       document.querySelector('#osc-app').dataset.mode), freq: await page.evaluate(() =>
       window.OSCILLA.app.frequency) }), (x) => same(x.v) && x.ws === 'measure', 3000);
-    await sleep(400);
+    // The link's announcement is the last act of applying it; anything it would start has
+    // started by then.
+    await H.until(() => page.evaluate(() => window.OSCILLA.app.alerts.map((a) => a.title)),
+      (t) => t.includes('Recept měření načten z odkazu'), 5000);
+    await H.ticked(page);
     res.idle = await page.evaluate(() => ({ state: window.OSCILLA.measure.state,
       counts: window.OSCILLA.measure.counts(),
       alerts: window.OSCILLA.app.alerts.map((a) => a.title) }));
@@ -3190,7 +3236,14 @@ function defineChecks(fixtures) {
     p2.on('pageerror', (e) => errors2.push(e.message));
     await p2.goto(`${baseUrl.split('#')[0]}#mr=${res.param}`, { waitUntil: 'load' });
     await p2.waitForSelector('html[data-ready="true"]', { timeout: 15000 });
-    await sleep(300);
+    // MEASURE opened with the link's recipe.
+    await H.until(() => p2.evaluate(() => {
+      const v = window.OSCILLA.app.meas.values;
+      return { ws: document.querySelector('#osc-app').dataset.mode,
+        v: { f1: v.f1, f2: v.f2, duration: v.duration, level: v.level, repeats: v.repeats,
+          aggregation: v.aggregation, noiseCheckS: v.noiseCheckS, phase: v.phase } };
+    }), (x) => x.ws === 'measure' && same(x.v), 5000);
+    await H.ticked(p2);
     res.load = await p2.evaluate(() => {
       const v = window.OSCILLA.app.meas.values;
       return { ws: document.querySelector('#osc-app').dataset.mode,
@@ -3510,8 +3563,14 @@ function defineChecks(fixtures) {
 
   def('light-theme', async ({ page }) => {
     await H.workspace(page, 'measure');
+    const before = await page.evaluate(() => window.OSCILLA.app.theme);
     await page.evaluate(() => window.OSCILLA.app.toggleTheme());
-    await sleep(150);
+    // The theme changed and its colour transitions finished (a looping animation never ends).
+    await until(() => page.evaluate((t) => window.OSCILLA.app.theme !== t
+      && document.getAnimations().every((a) => a.playState !== 'running'
+        || a.effect.getComputedTiming().endTime === Infinity), before),
+    { ms: 5000, what: 'light-theme: the theme applied and its transitions finished' })
+      .catch(() => null);
     const res = await page.evaluate(() => {
       const el = document.createElement('span');
       el.className = 'osc-q osc-q--warn';
@@ -3612,6 +3671,7 @@ async function runOne(browserName, origin, baseUrl, fixtures) {
   const { buildFixtures } = await import(pathToFileURL(path.join(__dirname, 'fixtures',
     'v3-experiments.mjs')).href);
   const fixtures = await buildFixtures();
+  await RUN.ready();
   const server = ORIGINS.includes('http') ? await serveDist(DIST, { prefix: 'oscilla-v3ui-' }) : null;
   const all = {};
   let failed = 0;
@@ -3624,6 +3684,7 @@ async function runOne(browserName, origin, baseUrl, fixtures) {
         const res = await runOne(b, o, base, fixtures);
         all[key] = res;
         const names = Object.keys(res);
+        RUN.reportLeg({ leg: key, checks: names.length });
         const bad = names.filter((n) => !res[n].ok);
         failed += bad.length;
         console.log(`${bad.length ? 'FAIL' : 'PASS'} ${key}/v3-ui: ${names.length - bad.length}/`
