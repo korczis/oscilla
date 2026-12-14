@@ -250,13 +250,41 @@ export function trainOf({ title = '', body = '', headBranch = '' } = {}) {
   return { by, members, table: rows !== null };
 }
 
+/** Whether <a> is an ancestor of <b> (or the same commit); false when either is unknown. */
+function isAncestor(repo, a, b) {
+  return spawnSync('git', ['-C', repo, 'merge-base', '--is-ancestor', a, b]).status === 0;
+}
+
+/**
+ * Where the train's own history starts (review R1 of #696). In CI, HEAD is GitHub's merge of
+ * the pull request onto its base (the pull_request merge ref, or the merge queue's merge,
+ * "Merge pull request #<pr> from ..."): its first parent is the base side, so the train's own
+ * merges are under its second parent. The pull request's head (`headRefOid`, which the CI
+ * step reads with `gh pr view`) is taken when HEAD contains it. Otherwise a merge HEAD is
+ * walked from its second parent when its subject names this pull request, or names no pull
+ * request and its first parent is in the base ("Merge <sha> into <sha>"); a merge naming
+ * another number is the train's own merge of that member (a one-member train off the base),
+ * and HEAD is walked as it is.
+ */
+export function trainTip(repo, { headSha, baseSha, pr, headRefOid }) {
+  const oid = String(headRefOid || '').trim();
+  if (/^[0-9a-f]{40}$/.test(oid) && isAncestor(repo, oid, headSha)) return oid;
+  const parents = git(repo, ['rev-list', '--parents', '-n', '1', headSha]).split(' ').slice(1);
+  if (parents.length !== 2) return headSha;
+  const subject = git(repo, ['log', '-1', '--format=%s', headSha]);
+  const names = /^Merge (?:pull request )?#(\d+)\b/.exec(subject);
+  if (names) return Number(names[1]) === Number(pr) ? parents[1] : headSha;
+  return isAncestor(repo, parents[0], baseSha) ? parents[1] : headSha;
+}
+
 /**
  * The guarded paths each train member brought (R068), from the train's own merge commits:
- * those on its first-parent history since the base whose subject names a member, "Merge #691
- * (ci/x) into train/..." (merge-train skill, step 6) or GitHub's "Merge pull request #691
- * from ...". Each merge is compared with its first parent and kept to the train's guarded
- * paths, so what a member's branch took from main is not counted. A member no merge names is
- * absent from the map: which guarded path came from it is not known.
+ * those on its first-parent history (from trainTip) since the base whose subject names a
+ * member, "Merge #691 (ci/x) into train/..." (merge-train skill, step 6) or GitHub's "Merge
+ * pull request #691 from ...". Each merge is compared with its first parent and kept to the
+ * train's guarded paths, so what a member's branch took from main is not counted; a member
+ * merged twice keeps what both merges brought. A member no merge names is absent from the
+ * map (which guarded path came from it is not known), and so is any number not a member.
  * @returns {Map<number, string[]>}
  */
 export function memberGuardedPaths(repo, baseSha, headSha, members, guarded) {
@@ -296,7 +324,7 @@ function memberVerdict(repo, headSha, n) {
  * @returns {{ status: 'not-required'|'accepted'|'refused', lines: string[] }}
  */
 export function reviewVerdict({ repo, pr, head = 'HEAD', base, baseBranch = 'origin/main',
-  title, body, headBranch }) {
+  title, body, headBranch, headRefOid }) {
   const lines = [];
   const say = (s) => lines.push(s);
   const headSha = git(repo, ['rev-parse', '--verify', `${head}^{commit}`]);
@@ -318,7 +346,8 @@ export function reviewVerdict({ repo, pr, head = 'HEAD', base, baseBranch = 'ori
   if (train) {
     const members = train.members.filter((n) => n !== Number(pr));
     const own = guarded.length
-      ? memberGuardedPaths(repo, baseSha, headSha, members, guarded) : new Map();
+      ? memberGuardedPaths(repo, baseSha, trainTip(repo, { headSha, baseSha, pr, headRefOid }),
+        members, guarded) : new Map();
     say(`review-verdict: a train (${train.by}) of ${members.length} member(s)`
       + `${train.table ? '' : ' (its body has no `| member | what |` table)'};`
       + ' their own verdicts at the head:');
@@ -466,6 +495,7 @@ if (isMain) {
       opts.title = prDoc.title;
       opts.body = prDoc.body;
       if (typeof prDoc.headRefName === 'string') opts.headBranch = prDoc.headRefName;
+      if (typeof prDoc.headRefOid === 'string') opts.headRefOid = prDoc.headRefOid;
     }
     if (contentOnly) {
       const head = git(opts.repo, ['rev-parse', '--verify', `${opts.head || 'HEAD'}^{commit}`]);
