@@ -89,9 +89,16 @@ export const COMMIT_TYPES_OPEN = Object.freeze(['feat', 'fix', 'perf', 'revert']
 /**
  * How many of the newest releases list their commits one by one (besides "Zatím nevydáno");
  * an older release keeps its type counts, plan-id chips, PR links and the compare link, which
- * lists its commits on GitHub. Keeps the page near 700 kB instead of every commit ever made.
+ * lists its commits on GitHub; CHANGELOG_LISTED_COMMITS bounds the commits these list.
  */
 export const CHANGELOG_FULL_RELEASES = 8;
+/**
+ * The most commits the changes page lists one by one, newest first, over "Zatím nevydáno" and
+ * the newest releases together; the first card that would pass it, and every card after it,
+ * keeps the compare link instead. One release carried 245 commits (2026-12-14) and took the page
+ * past its 480 000 B ceiling; with the budget its size no longer follows a release's length.
+ */
+export const CHANGELOG_LISTED_COMMITS = 300;
 
 /**
  * The milestone status Majordomus derives, grouped as scripts/facts.mjs plan() groups it (ACTIVE:

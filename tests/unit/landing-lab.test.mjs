@@ -14,6 +14,7 @@
 //   - the P015 dashboards: the sections Co přinesla která verze, Roadmapa, Průzkumník tvrzení
 //     and Rozhodnutí (ADR) exist with their nav entries; the changelog has a card per release
 //     tag, the unreleased changes and the newest CHANGELOG_FULL_RELEASES (8) list their commits
+//     while CHANGELOG_LISTED_COMMITS (300) lasts, newest first (changelogListed)
 //     and older ones link GitHub's compare view instead (its page, zmeny/, stays under its
 //     ceiling of PAGE_CEILING since P018), each plan-id chip links an issue file that exists and
 //     each PR link its number; the claims explorer holds a row for every claim with its
@@ -58,7 +59,9 @@ import { CHARTS, REPO_ROOT, collectFacts } from '../../scripts/facts.mjs';
 import {
   RELEASE_WINDOW, esc, fmtInt, windowFacts,
 } from '../../scripts/landing/charts.mjs';
-import { CHANGELOG_FULL_RELEASES, RATCHET_COPY } from '../../scripts/landing/copy.mjs';
+import {
+  CHANGELOG_FULL_RELEASES, CHANGELOG_LISTED_COMMITS, RATCHET_COPY,
+} from '../../scripts/landing/copy.mjs';
 import { generateLanding, ruleFileOf } from '../../scripts/landing.mjs';
 import * as LANDING_PAGE from '../../scripts/landing/page.mjs';
 import { chartTable, renderCharts } from '../../scripts/landing/charts.mjs';
@@ -136,7 +139,9 @@ const ALLOWED_LINK = new RegExp('^https://(github\\.com/korczis/oscilla(/|$)'
 //                       the teasers, the proof cards and the last 8 releases; it does not grow
 //                       with releases, claims or reviews, so the plan's 300 000 is its ceiling.
 //   zmeny/index.html    376 934 B: one card per release tag (the newest 8 and the unreleased
-//                       changes list their commits, the rest a compare link): 480 000.
+//                       changes list their commits, the rest a compare link): 480 000. It
+//                       reached 479 646 B on 2026-12-14, a release of 245 commits; since then
+//                       at most CHANGELOG_LISTED_COMMITS (300) are listed, 455 690 B that day.
 //   grafy/index.html    279 709 B: the 12 charts inline with their value tables, which grow by
 //                       a row per release in five of them: 360 000. It reached 360 295 B on
 //                       2026-11-18's release record (about 2.4 KB a release); since then the six
@@ -501,21 +506,28 @@ test('the changelog has a card per release tag, with plan-id chips and PR links 
     assert.ok(chips > 0, 'plan-id chips exist');
     const prs = FACTS.releaseChanges.items.flatMap((r) => r.prs);
     for (const n of prs.slice(-20)) assert.ok(z.includes(`/pull/${n}">#${n}</a>`), `PR #${n}`);
-    // CHANGELOG_FULL_RELEASES: the unreleased changes and the newest releases list each commit
-    // once; an older release links its compare view instead and lists none.
+    // changelogListed: newest first, the unreleased changes and at most CHANGELOG_FULL_RELEASES
+    // releases list each commit once while CHANGELOG_LISTED_COMMITS lasts; every later card
+    // links its compare view instead and lists none.
     assert.equal(CHANGELOG_FULL_RELEASES, 8);
+    assert.equal(CHANGELOG_LISTED_COMMITS, 300);
     const items = FACTS.releaseChanges.items.slice().reverse();
-    const full = items.slice(0, CHANGELOG_FULL_RELEASES);
+    const unrel = FACTS.releaseChanges.unreleased;
+    const listed = LANDING_PAGE.changelogListed(unrel, items);
+    const full = items.filter((r, i) => listed.releases[i]);
+    const rest = items.filter((r, i) => !listed.releases[i]);
     const commits = full.reduce((n, r) => n + r.commits, 0)
-      + (FACTS.releaseChanges.unreleased?.commits ?? 0);
+      + (listed.unreleased ? unrel.commits : 0);
+    assert.ok(commits <= CHANGELOG_LISTED_COMMITS, `${commits} listed commits`);
     assert.equal(z.split('/commit/').length - 1, commits, 'every listed commit once');
-    assert.ok(z.includes(`u ${CHANGELOG_FULL_RELEASES} nejnovějších vydání`), 'rule stated');
+    assert.ok(z.includes(`u nejvýše ${CHANGELOG_FULL_RELEASES} nejnovějších vydání, celkem `
+      + `nejvýše ${CHANGELOG_LISTED_COMMITS} commitů`), 'rule stated');
     const card = (tag) => {
       const at = z.indexOf(`data-release="${tag}"`);
       return z.slice(at, z.indexOf('</details>\n', at));
     };
     for (const r of full) assert.doesNotMatch(card(r.tag), /data-commits-elsewhere/, r.tag);
-    for (const r of items.slice(CHANGELOG_FULL_RELEASES)) {
+    for (const r of rest) {
       const c = card(r.tag);
       assert.doesNotMatch(c, /\/commit\//, `${r.tag} lists no commit`);
       assert.match(c, /data-commits-elsewhere>Jednotlivé commity: viz <a /, r.tag);
@@ -526,6 +538,27 @@ test('the changelog has a card per release tag, with plan-id chips and PR links 
     }
     // The changelog's page has its own ceiling since P018 (PAGE_CEILING below).
   });
+
+test('changelogListed: the listed commits stay within the budget, newest first, as a prefix', () => {
+  const { changelogListed } = LANDING_PAGE;
+  const rel = (...ns) => ns.map((commits) => ({ commits }));
+  // A long release spends the budget: it and every older card link their compare view.
+  assert.deepEqual(changelogListed({ commits: 21 }, rel(245, 20, 42, 5), { budget: 300 }),
+    { unreleased: true, releases: [true, true, false, false] });
+  // A release past the budget on its own lists none, and nothing older is listed after it.
+  assert.deepEqual(changelogListed(null, rel(10, 400, 1), { budget: 300 }),
+    { unreleased: false, releases: [true, false, false] });
+  // An unreleased list past the budget lists none either.
+  assert.deepEqual(changelogListed({ commits: 301 }, rel(1), { budget: 300 }),
+    { unreleased: false, releases: [false] });
+  // The release count still bounds the list when the budget does not.
+  assert.deepEqual(changelogListed(undefined, rel(1, 1, 1), { budget: 300, maxReleases: 2 }),
+    { unreleased: false, releases: [true, true, false] });
+  // The defaults are the page's: 8 releases, 300 commits.
+  const many = changelogListed({ commits: 0 }, rel(...Array(12).fill(1)));
+  assert.equal(many.releases.filter(Boolean).length, CHANGELOG_FULL_RELEASES);
+  assert.equal(changelogListed(null, rel(CHANGELOG_LISTED_COMMITS + 1)).releases[0], false);
+});
 
 test('the claims explorer has a row per claim, linking its source, code and test', () => {
   const t = section('tvrzeni');
