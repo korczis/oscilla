@@ -83,7 +83,12 @@
 //                           contradicted and presents it as uncalibrated: no "SPL" anywhere
 //   unmeasurable-stimulus   (ledger D4) a white-noise record imports with a warning naming the
 //                           stimulus, is stored as imported, its detail states that this version
-//                           cannot measure it, and Repeat refuses it: nothing is loaded
+//                           cannot measure it, and Repeat refuses it: nothing is loaded (C035:
+//                           the row opened by its Open button, Repeat clicked, no fallback)
+//   exp-repeat-clicked      (C035) the selection box clicked is checked and counted by the
+//                           comparison selection, a second click clears both; Open and Repeat
+//                           clicked (no fallback) load the record's recipe in MEASURE, and the
+//                           run saved from it is a NEW experiment whose repeatOf is the original
 //   experiments             import of three fixtures, list, open, rename, duplicate, compare
 //                           (A, B equivalent: A − B shown; A, C: refused with the reason),
 //                           export .oscilla.json (re-validates), CSV, re-import refused (no
@@ -1465,7 +1470,9 @@ function defineChecks(fixtures) {
       fixtures.white.json);
     res.imported = await lastAlert();
     if (!res.id) return { ok: false, failed: ['imported'], ...res };
-    await page.evaluate((id) => window.OSCILLA.app.experimentsOpen(id), res.id);
+    // C035: the row is opened by its Open button, as the owner opens it.
+    await page.click(`[data-osc="exp.row"][data-id="${res.id}"] [data-osc="exp.open"]`,
+      { timeout: 5000 });
     await page.waitForFunction(() => {
       const el = document.querySelector('[data-osc="exp.stimulusFinding"]');
       return el && el.offsetParent !== null;
@@ -1475,8 +1482,8 @@ function defineChecks(fixtures) {
       return el && el.offsetParent !== null ? el.textContent.trim() : '';
     });
     const said = await page.evaluate(() => (window.OSCILLA.app.alerts || []).length);
-    await page.click('[data-osc="exp.repeat"]', { timeout: 5000 })
-      .catch(() => page.evaluate((id) => window.OSCILLA.app.experimentsRepeat(id), res.id));
+    // C035: clicked with no fallback, so a dead, hidden or disabled Repeat fails here.
+    await page.click('[data-osc="exp.repeat"]', { timeout: 5000 });
     // Repeat answers with an alert (a refusal here).
     await until(() => page.evaluate((n) => (window.OSCILLA.app.alerts || []).length > n, said),
       { ms: 5000, what: 'unmeasurable-stimulus: Repeat answers' }).catch(() => null);
@@ -1508,6 +1515,112 @@ function defineChecks(fixtures) {
       repeatRefused: !!res.repeat && res.repeat.title === 'Repeat refused'
         && /This experiment used a white noise stimulus/.test(res.repeat.text),
       nothingLoaded: res.workspace === 'experiments' && res.valuesKept,
+    }) };
+  });
+
+  // C035: the selection box and Repeat (new experiment) are driven as the owner drives them.
+  // The box is clicked and its effect is the comparison selection; the row is opened by its
+  // Open button and Repeat is clicked with no fallback to an internal call. Repeat creates no
+  // record: it loads the record's recipe into MEASURE and switches there, and the next run is
+  // saved as a NEW experiment whose provenance.repeatOf names the original.
+  def('exp-repeat-clicked', async ({ page }) => {
+    const KEYS = ['f1', 'f2', 'duration', 'level', 'repeats', 'aggregation', 'noiseCheckS',
+      'preRollS', 'postRollS', 'gapS', 'phase'];
+    await H.workspace(page, 'measure');
+    // TEST CONTEXT first: switching the input later would forget what the run repeats.
+    await H.loopback(page);
+    const kept = await page.evaluate((keys) => Object.fromEntries(keys
+      .map((k) => [k, window.OSCILLA.app.meas.values[k]])), KEYS);
+    await H.workspace(page, 'experiments');
+    await H.clean(page);
+    const res = {};
+    const j = JSON.parse(fixtures.a.json);
+    j.experimentId = 'fixture-c035';
+    j.name = 'C035 repeat';
+    res.id = await page.evaluate((t) => window.OSCILLA.app.experimentsImportText(t),
+      JSON.stringify(j));
+    if (!res.id) return { ok: false, failed: ['imported'], ...res };
+    const row = `[data-osc="exp.row"][data-id="${res.id}"]`;
+    await until(() => page.evaluate((s) => !!document.querySelector(s), row),
+      { ms: 5000, what: 'exp-repeat-clicked: the imported record is listed' });
+    // The selection box: checked, and the comparison selection counts the record.
+    const box = `${row} [data-osc="exp.select"]`;
+    const selection = () => page.evaluate(({ s, id }) => {
+      const el = document.querySelector(s);
+      const sel = window.OSCILLA.app.exps.selected;
+      return { checked: !!el && el.checked, counted: sel.includes(id), count: sel.length };
+    }, { s: box, id: res.id });
+    res.selected0 = await selection();
+    await page.click(`${row} [data-osc="exp.select"]`, { timeout: 5000 });
+    res.selected = await until(async () => {
+      const v = await selection();
+      return v.checked && v.counted ? v : null;
+    }, { ms: 5000, what: 'exp-repeat-clicked: the box is checked and the selection counts it' })
+      .catch(() => null);
+    await page.click(`${row} [data-osc="exp.select"]`, { timeout: 5000 });
+    res.cleared = await until(async () => {
+      const v = await selection();
+      return !v.checked && !v.counted ? v : null;
+    }, { ms: 5000, what: 'exp-repeat-clicked: a second click clears the box and the selection' })
+      .catch(() => null);
+    // Open by the row's button, then Repeat by its button: MEASURE holds the record's recipe.
+    await page.click(`${row} [data-osc="exp.open"]`, { timeout: 5000 });
+    await until(() => page.evaluate((id) => {
+      const a = window.OSCILLA.app;
+      const b = document.querySelector('[data-osc="exp.repeat"]');
+      return !!a.exps.detail && a.exps.detail.id === id && !!b && b.offsetParent !== null;
+    }, res.id), { ms: 5000, what: 'exp-repeat-clicked: the record is open with its Repeat' });
+    await page.click('[data-osc="exp.repeat"]', { timeout: 5000 });
+    res.loaded = await until(() => page.evaluate((keys) => {
+      const a = window.OSCILLA.app;
+      const alert = (a.alerts || []).map((x) => x.title).at(-1) || '';
+      return a.workspace === 'measure' && /loaded for a repeat/.test(alert)
+        ? { values: Object.fromEntries(keys.map((k) => [k, a.meas.values[k]])), alert } : null;
+    }, KEYS), { ms: 5000, what: 'exp-repeat-clicked: Repeat loads the recipe in MEASURE' })
+      .catch(() => null);
+    const recipe = fixtures.a.experiment.recipe;
+    res.recipeLoaded = !!res.loaded && res.loaded.values.duration === recipe.stimulus.duration
+      && res.loaded.values.repeats === recipe.repeats && res.loaded.values.f1 === recipe.stimulus.f1
+      && res.loaded.values.f2 === recipe.stimulus.f2;
+    // Run it and save: a NEW experiment that repeats the original.
+    await page.click('#osc-measure-primary'); // Check setup
+    await H.waitState(page, ['READY', 'INVALID', 'ERROR'], 15000);
+    res.run = await H.run(page, () => page.click('#osc-measure-primary')); // Start measurement
+    if (res.run.state === 'COMPLETE') {
+      await page.click('#osc-measure-save');
+      res.save = await H.saved(page);
+      res.record = await page.evaluate(async () => {
+        const id = window.OSCILLA.app.meas.savedId;
+        const e = id ? await window.OSCILLA.experiments.store().get(id) : null;
+        return e ? { id, repeatOf: e.provenance.repeatOf || null } : null;
+      });
+    }
+    // Leave MEASURE and the store as the checks that follow expect them.
+    res.restored = await page.evaluate(async ({ ids }) => {
+      const a = window.OSCILLA.app;
+      const m = window.OSCILLA.measure;
+      a.measureClearDefinition();
+      if (m.engine && ['COMPLETE', 'INVALID', 'ABORTED'].includes(m.state)) m.engine.reset();
+      let ok = true;
+      for (const id of ids.filter(Boolean)) {
+        a.exps.deleteId = id;
+        a.exps.deleteName = 'C035 record';
+        ok = (await a.experimentsDelete()) && ok;
+      }
+      a.alerts = [];
+      return ok;
+    }, { ids: [res.id, res.record && res.record.id] });
+    await seam.applyValues(page, Object.fromEntries(Object.entries(kept)
+      .filter(([, v]) => v !== undefined && v !== null)));
+    return { ...res, ...H.verdict({
+      notSelectedAtFirst: !res.selected0.checked && !res.selected0.counted,
+      selectChecks: !!res.selected && res.selected.count === res.selected0.count + 1,
+      selectClears: !!res.cleared && res.cleared.count === res.selected0.count,
+      repeatLoads: res.recipeLoaded,
+      runs: res.run.state === 'COMPLETE' && !res.save,
+      newRecordRepeatsOriginal: !!res.record && res.record.id !== res.id
+        && res.record.repeatOf === res.id,
+      restored: res.restored === true,
     }) };
   });
 
