@@ -40,8 +40,10 @@
 
 import { CATALOG } from './catalog/registry.js';
 import { hooksOf } from './catalog/define.js';
-import { queryMatches, searchWords, WORKSPACE_IDS, WORKSPACE_REGISTRY, GROUP_REGISTRY }
-  from './shell.js';
+import {
+  GROUP_REGISTRY, memberKey, modesOf, queryMatches, searchWords, WORKSPACE_IDS,
+  WORKSPACE_REGISTRY,
+} from './shell.js';
 import { focusSafely, openModal } from './dialogs.js';
 import { roving } from './keys/roving.js';
 import { h, replaceChildren, s as svg } from './studio/graph-dom.js';
@@ -614,10 +616,10 @@ export function createPalettePart() {
     },
 
     /**
-     * Show a catalogue component where it stands: its workspace (data-osc-modes), the dialog
-     * holding it (opened by its declared opener, else as a plain modal), the menu holding it;
-     * then focus it. A component the page has not built yet (a state that creates it) leads to
-     * its nearest declared container, else to the workspace its id names, and says so.
+     * Show a catalogue component where it stands: its workspace (the registry's modesOf), the
+     * dialog holding it (opened by its declared opener, else as a plain modal), the menu holding
+     * it; then focus it. A component the page has not built yet (a state that creates it) leads
+     * to its nearest declared container, else to the workspace its id names, and says so.
      */
     paletteReveal(entry) {
       const t = entry.target;
@@ -638,8 +640,9 @@ export function createPalettePart() {
         if (by) by.click();
         else if (!dlg.hasAttribute('data-osc-studio-dialog')) openModal(dlg.id);
       } else if (!dlg) {
+        // The registry decides membership (U129): the workspaces of the nearest member element.
         const home = el.closest('[data-osc-modes]');
-        const modes = home ? home.dataset.oscModes.split(/\s+/) : [];
+        const modes = home ? modesOf(memberKey(home)) : [];
         if (modes.length && !modes.includes(this.workspace) && WS_IDS.has(modes[0])) {
           this.setWorkspace(modes[0]);
         }

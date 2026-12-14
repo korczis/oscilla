@@ -13,9 +13,10 @@
 import { shortcutHelp } from './shortcuts.js';
 import { counterpartOf, showsCounterparts } from './counterparts.js';
 import {
-  collapsedDefaults, createShell, groupCrumbOf, isViewPanel, memberBands, MEMBERSHIP_CLASSES,
-  membershipClassesOf, modesOf, NAV_GROUPS, navGroupOf, phonePrimaryOf, relatedHref,
-  rowClassesOf, WORKSPACE_IDS, WORKSPACE_LABELS, WORKSPACE_REGISTRY, workspaceLang, workspaceOf,
+  collapsedDefaults, createShell, groupCrumbOf, isViewPanel, memberBands, memberKey,
+  MEMBERSHIP_CLASSES, membershipClassesOf, modesOf, NAV_GROUPS, navGroupOf, phonePrimaryOf,
+  relatedHref, rowClassesOf, WORKSPACE_IDS, WORKSPACE_LABELS, WORKSPACE_REGISTRY, workspaceLang,
+  workspaceOf,
 } from './shell.js';
 import { pageRelatedOf, relatedLang, relatedText } from './cross-links.js';
 import { emptyPredicateHolds } from './empty-states.js';
@@ -149,17 +150,8 @@ export function navTopLevel() {
   return out;
 }
 
-/**
- * The registry key of an element markWorkspacePanels applies membership to (ui/shell.js
- * PANEL_REGISTRY): a grid panel's data-osc-panel, a view's data-osc (`<workspace>-view`), a
- * card's data-osc-card.
- */
-export function memberKey(el) {
-  const d = el.dataset || {};
-  if (d.oscPanel) return d.oscPanel;
-  if (d.oscCard) return d.oscCard;
-  return d.osc && /-view$/.test(d.osc) ? d.osc : '';
-}
+/** The registry key of a membership element; ui/shell.js owns it, the palette reads it too. */
+export { memberKey };
 
 /** Does workspace `mode` show the element (the registry, in some band)? */
 const shows = (mode, el) => memberBands(mode, memberKey(el)).length > 0;

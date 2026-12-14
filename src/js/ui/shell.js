@@ -259,6 +259,18 @@ export const GRID_ROWS = Object.freeze(['top', 'lab', 'solo']);
 
 const panelById = (id) => PANEL_REGISTRY.find((p) => p.id === id);
 
+/**
+ * The registry key of an element markWorkspacePanels applies membership to (PANEL_REGISTRY):
+ * a grid panel's data-osc-panel, a view's data-osc (`<workspace>-view`), a card's
+ * data-osc-card.
+ */
+export function memberKey(el) {
+  const d = el.dataset || {};
+  if (d.oscPanel) return d.oscPanel;
+  if (d.oscCard) return d.oscCard;
+  return d.osc && /-view$/.test(d.osc) ? d.osc : '';
+}
+
 /** A row of PANEL_REGISTRY, or null. */
 export function panelOf(id) {
   return panelById(id) || null;
