@@ -27,7 +27,7 @@
 // The open state is UI-only: it is no canonical state and travels in no link.
 
 import { OWNER, soundingOwner } from '../core/output-bus.js';
-import { WORKSPACE_LABELS } from './shell.js';
+import { WORKSPACE_LABELS, modesOf } from './shell.js';
 
 export const LENS_IDLE = 'Nic nehraje';
 export const LENS_CAPTION = 'Pozorovaný digitální výstup po omezovači, relativní dBFS';
@@ -99,6 +99,8 @@ export function lensViewFor(tab) {
 }
 
 /** The analysis panel, whose data-osc-modes names the places that show it. */
+/** The analysis panel's row in the shell's PANEL_REGISTRY. */
+export const LENS_PANEL = 'analysis';
 export const LENS_PANEL_ID = 'osc-panel-analysis';
 /** The analysis panel's view: its tabpanel, found in the panel before the first move. */
 const VIEW_SELECTOR = `#${LENS_PANEL_ID} [role="tabpanel"]`;
@@ -137,9 +139,9 @@ export function reparentView(doc, into) {
 }
 
 /**
- * Whether `workspace` shows the analysis panel itself: its data-osc-modes (`modes`, the
- * markup's own list, never a copy) names it. There the sheet would only take the panel's view
- * away, so it never opens.
+ * Whether `workspace` shows the analysis panel itself: `modes` (the places the shell registry
+ * gives the panel, modesOf(LENS_PANEL), which the markup's data-osc-modes equals) names it.
+ * There the sheet would only take the panel's view away, so it never opens.
  */
 export function lensInPlace(workspace, modes) {
   return !!workspace && String(modes || '').split(/\s+/).includes(workspace);
@@ -166,10 +168,15 @@ export function createLensPart({ relayout = () => {} } = {}) {
     },
     get lensViews() { return lensViews(this.lensSubject); },
     get lensView() { return lensViewFor(this.tabs && this.tabs.analysis); },
-    /** This place shows the analysis panel itself (lensInPlace over the panel's own markup). */
+    /**
+     * This place shows the analysis panel itself: lensInPlace over the places the shell
+     * registry gives the panel (U129: the registry is the one declaration of membership, and
+     * the markup's data-osc-modes is derived from it). Without the panel in the document
+     * nothing is in place and the sheet serves.
+     */
     get lensInPlace() {
-      const panel = document.getElementById(LENS_PANEL_ID);
-      return lensInPlace(this.workspace, panel && panel.dataset && panel.dataset.oscModes);
+      if (!document.getElementById(LENS_PANEL_ID)) return false;
+      return lensInPlace(this.workspace, modesOf(LENS_PANEL).join(' '));
     },
     /** What the Sonda buttons control here: the panel in its own place, else the sheet. */
     get lensControls() { return this.lensInPlace ? LENS_PANEL_ID : 'osc-lens'; },

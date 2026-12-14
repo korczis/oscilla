@@ -1,0 +1,23 @@
+id: R066
+milestone: M011
+serves:
+  - "release-provenance#gate-runs-every-suite"
+title: "The .ai layer job runs doctor in C numbers on lundra, and Majordomus's mj_ms stops depending on the locale"
+slug: knowledge-job-c-locale
+priority: p1
+profile: implementation
+objective: "Run 49098610686 (#662, 2026-12-13): doctor finished in 575 s and exited 1 with every check passing, on 'lib/doctor.sh: line 94: 1797158602,042 - 1797158028,099: value too great for base (error token is \"099\")'. Lundra's five OSCILLA runners inherit LC_NUMERIC=hr_HR.UTF-8 from /etc/default/locale (read from /proc/<pid>/environ of each listener). Under it bash 5.2's EPOCHREALTIME carries a comma, and the pinned Majordomus's mj_ms (lib/common.sh) strips only a '.', so mj_report_budget's arithmetic reads the comma operator and an octal 099. It fails only when a fraction starts with 0 and holds an 8 or 9, hence at random. Reproduced on lundra: env -i LANG=en_US.UTF-8 LC_NUMERIC=hr_HR.UTF-8 bash -c 'echo $EPOCHREALTIME' prints a comma, and LC_ALL=C.UTF-8 a dot. OSCILLA's part is PR #681 (LC_ALL: C.UTF-8 on both knowledge jobs, unit-tested). Majordomus's part, for its backlog: mj_ms should keep only digits (${EPOCHREALTIME//[!0-9]/}) so that no locale changes the arithmetic."
+why: "A red gate on a green change costs a full CI round under strict branch protection; on 2026-12-13 it cost #662 one."
+scope:
+  - ".github/workflows/ci.yml"
+  - ".github/workflows/main-checks.yml"
+  - "tests/unit/ci-knowledge-job.test.mjs"
+depends_on: ["Q119"]
+acceptance_criteria:
+  - "Both knowledge jobs set LC_ALL: C.UTF-8, held by a unit test that fails without the line in either file (#681)."
+  - "The mj_ms defect is handed to a Majordomus session with this record's reproduction."
+validation:
+  - "npm run verify"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-13

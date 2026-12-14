@@ -17,7 +17,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const suite = require('./lib/suite.cjs');
 const shell = require('./lib/shell.cjs');
-const { until, WaitTimeout } = require('./lib/wait.cjs');
+const { until, bounded, WaitTimeout } = require('./lib/wait.cjs');
 const seam = require('./lib/measure-seam.cjs');
 
 const argv = process.argv.slice(2);
@@ -152,6 +152,53 @@ const H = {
     }
     return v;
   },
+  /**
+   * The page has settled: every finite CSS animation and transition has ended (infinite ones,
+   * such as the playing dot's pulse, never end and do not count) and no scroller moves across a
+   * rendering update (a workspace entry scrolls its view into place smoothly, which is no Web
+   * Animation; a click during it lands beside its target). Bounded; on the deadline the reading
+   * after it judges what it sees.
+   */
+  settled: (page, ms = 3000) => H.until(() => bounded(page.evaluate(() => new Promise((done) => {
+    const scrollers = [document.scrollingElement, document.getElementById('osc-main'),
+      ...document.querySelectorAll('[id^="osc-view-"]')].filter(Boolean);
+    const at = () => scrollers.map((el) => `${el.scrollTop},${el.scrollLeft}`).join(';');
+    const before = at();
+    requestAnimationFrame(() => requestAnimationFrame(() => done(at() === before
+      && document.getAnimations().every((a) => a.playState !== 'running' || !a.effect
+        || a.effect.getComputedTiming().endTime === Infinity))));
+  })), { ms: 5000, what: 'the page answers a settle probe within two frames' }), Boolean, ms),
+  /**
+   * Resize the viewport and wait until the page reports that size, its media-query listeners
+   * have run (they fire in the rendering update, so two animation frames have passed) and its
+   * transitions have ended.
+   */
+  viewport: async (page, width, height) => {
+    await page.setViewportSize({ width, height });
+    await until(() => page.evaluate(([w, h]) => window.innerWidth === w
+      && window.innerHeight === h, [width, height]),
+    { ms: 5000, what: `the page reports a ${width}x${height} viewport` });
+    await bounded(H.frames(page, 2), { ms: 5000,
+      what: `a rendering update after the resize to ${width}x${height}` });
+    await H.settled(page);
+  },
+  /** The dialog `id` is open, laid out and holds focus (showModal moved it inside). */
+  dialogShown: (page, id) => until(() => page.evaluate((d) => {
+    const dlg = document.getElementById(d);
+    if (!dlg || !dlg.open) return false;
+    const r = dlg.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && dlg.contains(document.activeElement);
+  }, id), { ms: 5000, what: `the dialog #${id} is open and focused` }),
+  /** The notification region holds `n` toasts and their entrance transitions have ended. */
+  toasts: async (page, n, what) => {
+    await until(() => page.evaluate((k) => document
+      .querySelectorAll('[data-osc="alerts"] .osc-toast').length === k, n),
+    { ms: 5000, what: `${what}: ${n} notification(s) shown` });
+    await H.settled(page);
+  },
+  /** The app reports the instrument playing (the voice started after Space or a press). */
+  playing: (page, what) => until(() => page.evaluate(() => !!window.OSCILLA.app.playing
+    && !window.OSCILLA.app.releasing), { ms: 5000, what }),
   waitNodes0: async (page, ms = 1500) => {
     const t0 = Date.now();
     while (Date.now() - t0 < ms) {
@@ -186,7 +233,7 @@ const H = {
     await H.navTo(page, ws);
     await page.waitForFunction((w) => document.querySelector('#osc-app').dataset.mode === w, ws,
       { timeout: 8000 });
-    await sleep(150);
+    await H.settled(page); // the workspace's x-show transitions, before a check measures it
   },
   /** Let n animation frames pass (focus scrolling, Alpine's x-show, rAF focus hand-offs). */
   frames: (page, n = 2) => page.evaluate((k) => new Promise((r) => {
@@ -552,7 +599,13 @@ function defineChecks() {
   const def = (name, fn, opts = {}) => checks.push({ name, fn, timeoutMs: opts.timeoutMs });
 
   def('boot-no-console-errors', async ({ page, errors }) => {
-    await sleep(800);
+    // Boot has finished once the document, its fonts and its entrance transitions are done; an
+    // error raised by any of them is in `errors` by then (no-console-errors-after-run reads the
+    // rest of the run).
+    await until(() => page.evaluate(() => document.readyState === 'complete'
+      && (!document.fonts || document.fonts.status === 'loaded')),
+    { ms: 10000, what: 'boot-no-console-errors: the document and its fonts have loaded' });
+    await H.settled(page);
     const info = await page.evaluate(() => ({
       labs: Object.keys(window.OSCILLA.labs), labErrors: window.OSCILLA.labErrors,
       version: window.OSCILLA.version, host: !!window.OSCILLA.host,
@@ -1068,7 +1121,10 @@ function defineChecks() {
     for (const id of ['saveModal', 'headphonesModal', 'copyModal', 'settings', 'help',
       'osc-dlg-mic', 'osc-dlg-recipe-link']) {
       await page.evaluate((d) => window.OSCILLA.app.openModal(d), id);
-      await sleep(120);
+      await H.dialogShown(page, await page.evaluate(() => {
+        const dlg = document.querySelector('dialog[open][aria-modal="true"]');
+        return dlg ? dlg.id : 'no-dialog-opened';
+      }));
       await collect();
       await page.evaluate((d) => window.OSCILLA.app.closeModal(d), id);
     }
@@ -1082,11 +1138,21 @@ function defineChecks() {
       await H.workspace(page, ws);
       await collect();
     }
+    const presetTabShown = (tab) => until(() => page.evaluate((t) => {
+      const b = document.querySelector(`[data-osc="presets.tab"][data-value="${t}"]`);
+      const panel = document.querySelector('[role="tabpanel"][aria-labelledby^="osc-ptab-cat-"]');
+      // The history tab's own control (x-show) is what the audit must see there.
+      const clear = document.querySelector('[data-osc="presets.clearHistory"]');
+      const ownShown = t !== 'history' || (!!clear && clear.getBoundingClientRect().height > 0);
+      return !!b && b.getAttribute('aria-selected') === 'true' && !!panel
+        && panel.getAttribute('aria-labelledby') === `osc-ptab-cat-${t}` && ownShown;
+    }, tab), { ms: 5000, what: `the Presets view shows its ${tab} tab` })
+      .then(() => H.settled(page));
     await page.evaluate(() => { window.OSCILLA.app.presetTab = 'custom'; });
-    await sleep(80);
+    await presetTabShown('custom');
     await collect();
     await page.evaluate(() => { window.OSCILLA.app.presetTab = 'history'; });
-    await sleep(80);
+    await presetTabShown('history');
     await collect();
     await page.evaluate(() => { window.OSCILLA.app.customPresets = []; window.OSCILLA.app.presetTab = 'reference'; });
     // The cross-links shown in one workspace only (U010): the Sequencer's and Filter Lab's
@@ -1187,7 +1253,7 @@ function defineChecks() {
     // Definitions (ADR 0043): the dialog new and in edit (with its setup choice), a listed
     // definition's buttons, and a definition loaded into MEASURE.
     await page.evaluate(() => window.OSCILLA.app.experimentsDefAsk());
-    await sleep(120);
+    await H.dialogShown(page, 'osc-dlg-def');
     await collect();
     await page.fill('#osc-def-name', 'audit definition');
     await page.click('[data-osc="def.save"]');
@@ -1195,7 +1261,14 @@ function defineChecks() {
       .catch(() => {});
     await collect();
     await page.click('[data-osc="def.edit"]');
-    await sleep(120);
+    await H.dialogShown(page, 'osc-dlg-def');
+    // In edit the dialog adds its setup choice (x-show on exps.defForm.mode), which the audit
+    // must see.
+    await until(() => page.evaluate(() => {
+      const c = document.querySelector('[data-osc="def.useSetup"]');
+      return window.OSCILLA.app.exps.defForm.mode === 'edit' && !!c
+        && c.getBoundingClientRect().height > 0;
+    }), { ms: 5000, what: 'controls-reachable-labelled: the definition dialog opens in edit' });
     await collect();
     await page.evaluate(() => window.OSCILLA.app.closeModal('osc-dlg-def'));
     // Findings (ADR 0046): the run detail's buttons, the dialog with a comparison linked, a
@@ -1351,7 +1424,10 @@ function defineChecks() {
     await H.workspace(page, 'synth');
     await collect();
     await H.workspace(page, 'playground');
-    await sleep(200);
+    await until(() => page.evaluate(() => {
+      const b = document.getElementById('osc-sb-actions-toggle');
+      return !!b && b.getBoundingClientRect().width > 0;
+    }), { ms: 5000, what: 'the phone status bar shows its actions toggle' });
     await page.click('#osc-sb-actions-toggle');
     await collect();
     await page.click('#osc-sb-actions-toggle');
@@ -1360,8 +1436,7 @@ function defineChecks() {
     await page.waitForSelector('[data-osc="sidebar.search"]', { state: 'visible', timeout: 5000 });
     await collect();
     await page.keyboard.press('Escape');
-    await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(200);
+    await H.viewport(page, 1536, 1024);
     const list = [...seen.values()];
     const unlabelled = list.filter((c) => !c.name).map((c) => c.osc + (c.id ? `#${c.id}` : ''));
     const unreachable = list.filter((c) => !c.reachable).map((c) => c.osc);
@@ -1413,7 +1488,9 @@ function defineChecks() {
     await H.continuous(page, true);
     await H.focusBody(page);
     await page.keyboard.down(' ');
-    await sleep(300);
+    await until(() => page.evaluate(() => !!window.OSCILLA.app.playing
+      && !!window.OSCILLA.engine.voice?.carrier), { ms: 5000,
+      what: 'waveform-change-while-playing: Space starts a voice with a carrier' });
     const before = await page.evaluate(() => window.OSCILLA.engine.voice?.carrier?.type);
     await page.click('#osc-wave-square');
     const after = await H.until(() => page.evaluate(() => ({
@@ -1824,8 +1901,9 @@ function defineChecks() {
   def('pattern-select-plays-sweep', async ({ page }) => {
     await page.click('#osc-source-pattern');
     await page.selectOption('#osc-pattern-select', 'sweepUp');
-    await sleep(100);
-    const fields = await page.$$eval('[data-osc="pattern.param"]', (els) => els.map((e) => e.dataset.key));
+    const keys = () => page.$$eval('[data-osc="pattern.param"]',
+      (els) => els.map((e) => e.dataset.key));
+    const fields = await H.until(keys, (k) => k.includes('start') && k.includes('durationMs'));
     // shorten: 200 Hz -> 4 kHz over 2 s
     await page.fill('[data-osc="pattern.param"][data-key="start"]', '200');
     await page.press('[data-osc="pattern.param"][data-key="start"]', 'Enter');
@@ -1834,10 +1912,16 @@ function defineChecks() {
     await page.fill('[data-osc="pattern.param"][data-key="durationMs"]', '2000');
     await page.press('[data-osc="pattern.param"][data-key="durationMs"]', 'Enter');
     await page.click('#osc-trigger');
-    await sleep(500);
+    // The two readings are 0.5 s and 1.2 s into the 2 s sweep on the audio clock (the voice's
+    // own start, engine.voice.t0), so a loaded runner reads the same points of the sweep.
+    const sweptFor = (sec) => until(() => page.evaluate((t) => {
+      const e = window.OSCILLA.engine;
+      return !!(e.voice && e.ctx && e.ctx.currentTime - e.voice.t0 >= t);
+    }, sec), { ms: 8000, what: `pattern-select-plays-sweep: ${sec} s of the sweep have sounded` });
+    await sweptFor(0.5);
     const a = await page.evaluate(() => window.OSCILLA.engine.instantaneousFrequency());
     const fa = await H.peakHz(page);
-    await sleep(700);
+    await sweptFor(1.2);
     const b = await page.evaluate(() => window.OSCILLA.engine.instantaneousFrequency());
     const fb = await H.peakHz(page);
     // The status bar names the pattern by its display name (PATTERN_NAMES, Q104), read here.
@@ -1932,23 +2016,21 @@ function defineChecks() {
     await page.waitForSelector('#osc-dlg-save[open]', { timeout: 8000 });
     await page.fill('#osc-save-name', 'Gate preset');
     await page.click('[data-osc="save.confirm"]');
-    await sleep(150);
-    const stored = await page.evaluate(() => {
+    const stored = await H.until(() => page.evaluate(() => {
       try {
         const raw = JSON.parse(localStorage.getItem('oscilla.presets') || '{}');
         return (Array.isArray(raw) ? raw : raw.presets || []).map((p) => p.name);
       }
       catch (e) { return ['<unreadable>']; }
-    });
+    }), (names) => names.includes('Gate preset'));
     await page.evaluate(() => window.OSCILLA.app.setFrequency(500));
     await page.click('#osc-wave-sine');
     await H.workspace(page, 'presets');
     await page.click('[data-osc="presets.tab"][data-value="custom"]');
     const item = page.locator('[data-osc="presets.item"]', { hasText: 'Gate preset' }).first();
     await item.locator('[data-osc="presets.load"]').click();
-    await sleep(150);
-    const after = await page.evaluate(() => ({ f: window.OSCILLA.app.frequency,
-      w: window.OSCILLA.app.waveform }));
+    const after = await H.until(() => page.evaluate(() => ({ f: window.OSCILLA.app.frequency,
+      w: window.OSCILLA.app.waveform })), (x) => Math.abs(x.f - 1234) < 0.01 && x.w === 'triangle');
     // delete it again (two taps)
     await item.locator('[data-osc="presets.delete"]').click();
     await item.locator('[data-osc="presets.delete"]').click();
@@ -1967,9 +2049,21 @@ function defineChecks() {
       a.setFrequency(2345);
       a.setWaveform('sawtooth');
     });
+    // copyConfigLink writes the link for the configuration of the moment of the click; an
+    // earlier check may have left one of its own there.
+    const prior = await page.evaluate(() => window.OSCILLA.app.copyUrl);
     await page.click('#osc-act-url');
-    await sleep(300);
-    const url = await page.evaluate(() => window.OSCILLA.app.copyUrl);
+    // It awaits the clipboard and then either notifies "Config link copied" or opens the Copy
+    // dialog; Escape below closes that dialog, so it waits for whichever came.
+    const link = await until(() => page.evaluate((was) => {
+      const a = window.OSCILLA.app;
+      const u = a.copyUrl;
+      if (typeof u !== 'string' || u === was || !/#v=1&/.test(u)) return null;
+      const dlg = document.getElementById('osc-dlg-copy');
+      const notified = a.alerts.some((x) => x.title === 'Config link copied');
+      return dlg && dlg.open || notified ? { u } : null;
+    }, prior), { ms: 8000, what: 'url-copy-round-trip: the link is copied or shown to copy' });
+    const url = link.u;
     await page.keyboard.press('Escape');
     const p2 = await context.newPage();
     const errs = [];
@@ -2020,11 +2114,14 @@ function defineChecks() {
     await H.workspace(page, 'playground');
     await page.setInputFiles('#osc-import-file', { name: 'cfg.json', mimeType: 'application/json',
       buffer: Buffer.from(text) });
-    await sleep(400);
-    const after = await page.evaluate(() => ({
+    // The file is read asynchronously (FileReader); the import has landed once the whole
+    // configuration reads back, the filter included.
+    const after = await H.until(() => page.evaluate(() => ({
       f: window.OSCILLA.app.frequency, w: window.OSCILLA.app.waveform,
-      dualA: window.OSCILLA.app.dual.a.freq, filter: window.OSCILLA.labs.filter.config,
-    }));
+      dualA: window.OSCILLA.app.dual.a.freq,
+      filter: JSON.parse(JSON.stringify(window.OSCILLA.labs.filter.config)),
+    })), (x) => Math.abs(x.f - 3210) < 0.01 && x.w === 'square' && Math.abs(x.dualA - 300) < 0.01
+      && x.filter.type === 'highpass' && x.filter.enabled === true, 4000);
     const bad = await page.evaluate(() => window.OSCILLA.app.importConfigText('{"version":99}'));
     const keys = ['version', 'oscillaVersion', 'sampleRateRequested', 'mode', 'source', 'waveform',
       'frequency', 'gain', 'envelope', 'filter', 'pattern', 'sequencer', 'dualOsc', 'metadata'];
@@ -2503,12 +2600,14 @@ function defineChecks() {
   def('theme-toggles', async ({ page }) => {
     const v0 = await page.evaluate(() => window.OSCILLA.viz.paletteVersion);
     await page.click('#osc-theme-toggle');
-    await sleep(150);
-    const light = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme,
-      bg: getComputedStyle(document.body).backgroundColor, pv: window.OSCILLA.viz.paletteVersion }));
+    const light = await H.until(() => page.evaluate(() => ({
+      theme: document.documentElement.dataset.theme,
+      bg: getComputedStyle(document.body).backgroundColor, pv: window.OSCILLA.viz.paletteVersion,
+    })), (x) => x.theme === 'light' && x.pv > v0);
     await page.click('#osc-theme-toggle');
-    await sleep(150);
-    const dark = await page.evaluate(() => document.documentElement.dataset.theme);
+    const dark = await H.until(() => page.evaluate(() => document.documentElement.dataset.theme),
+      (t) => t === 'dark');
+    await H.settled(page); // the colour transitions, before the next check reads colours
     const ok = light.theme === 'light' && dark === 'dark' && light.pv > v0;
     return { ok, light, dark };
   });
@@ -2516,13 +2615,11 @@ function defineChecks() {
   def('no-horizontal-overflow', async ({ page }) => {
     const res = {};
     for (const w of WIDTHS) {
-      await page.setViewportSize({ width: w, height: 900 });
-      await sleep(250);
+      await H.viewport(page, w, 900);
       res[w] = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth,
         cw: document.documentElement.clientWidth }));
     }
-    await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(200);
+    await H.viewport(page, 1536, 1024);
     const bad = Object.entries(res).filter(([, r]) => r.sw > r.cw + 1).map(([w]) => w);
     return { ok: !bad.length, bad, res };
   });
@@ -2530,8 +2627,7 @@ function defineChecks() {
   def('page-hide-releases-voice', async ({ page }) => {
     await H.focusBody(page);
     await page.keyboard.down(' ');
-    await sleep(300);
-    const playing = await page.evaluate(() => window.OSCILLA.app.playing);
+    const playing = await H.until(() => page.evaluate(() => window.OSCILLA.app.playing), Boolean);
     await page.evaluate(() => {
       Object.defineProperty(document, 'hidden', { value: true, configurable: true });
       Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
@@ -2551,26 +2647,24 @@ function defineChecks() {
     const res = {};
     for (const tab of ['spectrum', 'spectrogram', 'harmonics', 'signalPath', 'waveform']) {
       await page.click(`#osc-atab-${tab.toLowerCase()}`);
-      await sleep(250);
-      res[tab] = await page.evaluate(() => ({
+      // The tab is applied once the app names it and the host shows its view (main.js
+      // setAnalysisTab: harmonics and signalPath have their own, every other tab the scope).
+      const want = { harmonics: 'harmonicBars', signalPath: 'path' }[tab] || 'scope';
+      res[tab] = await H.until(() => page.evaluate((t) => ({
+        tab: window.OSCILLA.app.tabs.analysis === t,
         view: window.OSCILLA.host && window.OSCILLA.host.view,
         canvases: [...document.querySelectorAll('#osc-analysis-view canvas')]
           .filter((c) => c.getBoundingClientRect().height > 0).length,
-      }));
+      }), tab), (x) => x.tab && x.view === want && (tab !== 'spectrogram' || x.canvases > 0));
     }
     await page.selectOption('#osc-time-window', '20');
     const tw = await page.evaluate(() => window.OSCILLA.app.timeWindowMs);
-    await page.click('#osc-analysis-fullscreen');
-    await sleep(300);
-    const fs1 = await page.evaluate(() => !!(document.fullscreenElement
+    const fullscreen = () => page.evaluate(() => !!(document.fullscreenElement
       || document.querySelector('.osc-panel.is-fullscreen')));
+    await page.click('#osc-analysis-fullscreen');
+    const fs1 = await H.until(fullscreen, Boolean);
     await page.click('#osc-analysis-fullscreen').catch(() => {});
-    let fs2 = true;
-    for (let i = 0; i < 20 && fs2; i++) {
-      await sleep(100);
-      fs2 = await page.evaluate(() => !!(document.fullscreenElement
-        || document.querySelector('.osc-panel.is-fullscreen')));
-    }
+    const fs2 = await H.until(fullscreen, (v) => !v);
     await page.selectOption('#osc-time-window', '5');
     const ok = res.harmonics.view === 'harmonicBars' && res.signalPath.view === 'path'
       && res.waveform.view === 'scope' && res.spectrogram.canvases > 0 && tw === 20 && fs1 && !fs2;
@@ -4407,7 +4501,7 @@ function defineChecks() {
         a.notify('error', 'Gate error', 'A persistent error that must never cover a focused control.');
         a.notify('warning', 'Gate warning', 'A second notification.');
       });
-      await sleep(150);
+      await H.toasts(page, 2, `a11y-alerts-never-cover-focus at ${w} px`);
       await page.focus('.osc-skip');
       const seen = new Set();
       let steps = 0;
@@ -4445,8 +4539,7 @@ function defineChecks() {
       res[w] = { steps, distinct: seen.size, covered: covered.slice(0, 6) };
     }
     await page.evaluate(() => { window.OSCILLA.app.alerts = []; });
-    await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(150);
+    await H.viewport(page, 1536, 1024);
     const ok = Object.values(res).every((r) => !r.covered.length && r.distinct > 60);
     return { ok, res };
   }, { timeoutMs: 240000 }); // four widths, ~100 focus steps each, a frame wait per step
@@ -4457,25 +4550,42 @@ function defineChecks() {
       const a = document.activeElement;
       return !a || a === document.body ? 'BODY' : (a.id || a.dataset.osc || a.tagName);
     });
+    // Focus once the step's own change is done (`done(arg)`, run in the page) and focus has
+    // landed on a rendered element; on the deadline, wherever focus is then.
+    const settle = (done, arg) => H.until(async () => {
+      if (!(await page.evaluate(done, arg))) return null;
+      return page.evaluate(() => {
+        const el = document.activeElement;
+        if (!el || el === document.body || el.getBoundingClientRect().height === 0) return null;
+        return el.id || el.dataset.osc || el.tagName;
+      });
+    }, Boolean, 3000).then((v) => v || active());
+    const shown = (sel, what) => until(() => page.evaluate((q) => {
+      const el = document.querySelector(q);
+      return !!el && el.getBoundingClientRect().height > 0;
+    }, sel), { ms: 5000, what: `a11y-focus-never-body: ${what}` });
     // menu item that opens a dialog, closed with Escape -> back on the menu button
     await page.focus('#osc-overflow');
     await page.keyboard.press('Enter');
-    await sleep(100);
+    await shown('[data-osc="header.shortcuts"]', 'the overflow menu opens');
     await page.focus('[data-osc="header.shortcuts"]');
     await page.keyboard.press('Enter');
     await page.waitForSelector('#osc-dlg-help[open]', { timeout: 8000 });
     await page.keyboard.press('Escape');
-    await sleep(200);
-    out.menuDialog = await active();
+    // The close handler hands focus back on a timer (dialogs.js watchDialogs).
+    out.menuDialog = await settle(() => !document.querySelector('#osc-dlg-help').open);
     // menu item that only acts (PNG download) -> back on the menu button
     await page.focus('#osc-export');
     await page.keyboard.press('Enter');
-    await sleep(100);
+    await shown('[data-osc="export.png"]', 'the export menu opens');
     await page.focus('[data-osc="export.png"]');
     await Promise.all([page.waitForEvent('download', { timeout: 8000 }).catch(() => null),
       page.keyboard.press('Enter')]);
-    await sleep(200);
-    out.menuAction = await active();
+    // The menu closes after its action; focus is read once its item is hidden.
+    out.menuAction = await settle(() => {
+      const el = document.querySelector('[data-osc="export.png"]');
+      return !el || el.getBoundingClientRect().height === 0;
+    });
     // dismissing a notification
     await page.evaluate(() => {
       const a = window.OSCILLA.app;
@@ -4483,14 +4593,14 @@ function defineChecks() {
       a.notify('error', 'One', 'first');
       a.notify('error', 'Two', 'second');
     });
-    await sleep(100);
+    await H.toasts(page, 2, 'a11y-focus-never-body');
     await page.focus('[data-osc="alert"] button');
     await page.keyboard.press('Enter');
-    await sleep(150);
-    out.dismissFirst = await active();
+    const toastsLeft = (n) => document
+      .querySelectorAll('[data-osc="alerts"] .osc-toast').length === n;
+    out.dismissFirst = await settle(toastsLeft, 1);
     await page.keyboard.press('Enter');
-    await sleep(150);
-    out.dismissLast = await active();
+    out.dismissLast = await settle(toastsLeft, 0);
     // status-bar export while busy (aria-disabled, never disabled)
     await page.focus('#osc-act-export-audio');
     await Promise.all([page.waitForEvent('download', { timeout: 15000 }).catch(() => null),
@@ -4502,27 +4612,28 @@ function defineChecks() {
     await page.waitForSelector('#osc-dlg-save[open]', { timeout: 8000 });
     await page.fill('#osc-save-name', 'Focus gate');
     await page.keyboard.press('Enter');
-    await sleep(250);
-    out.saveDialog = await active();
+    out.saveDialog = await settle(() => !document.querySelector('#osc-dlg-save').open);
     // deleting the preset from the Presets view (two key presses)
     await H.workspace(page, 'presets');
     await page.click('[data-osc="presets.tab"][data-value="custom"]');
     await page.focus('[data-osc="presets.delete"]');
     await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
-    await sleep(200);
-    out.presetDelete = await active();
+    out.presetDelete = await settle(() => window.OSCILLA.app.customPresets
+      .every((p) => p.name !== 'Focus gate'));
     // a Learn demo hides the Learn view
     await H.workspace(page, 'learn');
     await page.focus('[data-osc="learn.demo"]');
     await page.keyboard.press('Enter');
-    await sleep(300);
-    out.learnDemo = await active();
+    out.learnDemo = await settle(() => window.OSCILLA.app.workspace === 'playground');
     // microphone toggle (fails or prompts quickly; never disables itself)
     await page.focus('#osc-mic-toggle');
     await page.keyboard.press('Enter');
-    await sleep(400);
-    out.micToggle = await active();
+    // The request ends either way: a stream (fake device) or an error (none, or refused).
+    out.micToggle = await settle(() => {
+      const m = window.OSCILLA.labs.mic;
+      return !!m && (m.active || !!m.error);
+    });
     await page.evaluate(() => { const m = window.OSCILLA.labs.mic; if (m && m.active) m.stop(); });
     await page.evaluate(() => { window.OSCILLA.app.alerts = []; window.OSCILLA.app.customPresets = []; });
     await H.workspace(page, 'playground');
@@ -4536,7 +4647,11 @@ function defineChecks() {
     const res = {};
     const states = {
       READY: () => {},
-      PLAYING: async () => { await H.continuous(page, true); await H.spaceDown(page); await sleep(250); },
+      PLAYING: async () => {
+        await H.continuous(page, true);
+        await H.spaceDown(page);
+        await H.playing(page, 'a11y-header-no-overlap-narrow: Space plays');
+      },
       SUSPENDED: () => page.evaluate(() => { window.OSCILLA.app.status = 'SUSPENDED'; }),
       RELEASING: () => page.evaluate(() => { window.OSCILLA.app.status = 'RELEASING'; }),
     };
@@ -4544,7 +4659,12 @@ function defineChecks() {
       await page.setViewportSize({ width: w, height: 800 });
       for (const [name, enter] of Object.entries(states)) {
         await enter();
-        await sleep(150);
+        // The page shows the state once the status bar's label is the one the app builds for
+        // it (one Alpine flush renders the header with it); then its transitions end.
+        await until(() => page.evaluate(() => document.querySelector('[data-osc="status.label"]')
+          .textContent === window.OSCILLA.app.statusLabel), { ms: 5000,
+          what: `a11y-header-no-overlap-narrow: ${w} px shows ${name}` });
+        await H.settled(page);
         const r = await page.evaluate(() => {
           const header = document.querySelector('[role="banner"]');
           const hb = header.getBoundingClientRect();
@@ -4571,8 +4691,7 @@ function defineChecks() {
         await H.continuous(page, false);
       }
     }
-    await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(150);
+    await H.viewport(page, 1536, 1024);
     const bad = Object.entries(res).filter(([, r]) => r.overlaps.length || r.outside.length || r.scroll);
     return { ok: !bad.length, bad: Object.fromEntries(bad.slice(0, 6)) };
   });
@@ -4580,8 +4699,7 @@ function defineChecks() {
   def('a11y-bars-cover-no-target', async ({ page }) => {
     const res = {};
     for (const [w, h] of [[320, 640], [375, 812], [768, 900], [1024, 768], [1280, 800], [1536, 1024]]) {
-      await page.setViewportSize({ width: w, height: h });
-      await sleep(250);
+      await H.viewport(page, w, h);
       res[`${w}x${h}`] = await page.evaluate(() => {
         const main = document.getElementById('osc-main');
         main.scrollTop = 0;
@@ -4624,8 +4742,7 @@ function defineChecks() {
         return { tested, bad: bad.slice(0, 8), count: bad.length };
       });
     }
-    await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(150);
+    await H.viewport(page, 1536, 1024);
     const ok = Object.values(res).every((r) => r.count === 0 && r.tested > 10);
     return { ok, res };
   });
@@ -4656,7 +4773,9 @@ function defineChecks() {
           await page.waitForFunction(() => window.OSCILLA.app.workspace === 'playground', null,
             { timeout: 8000 });
         }
-        await sleep(100);
+        // The preset or demo has applied its steps once the field shows them.
+        await H.until(() => page.evaluate((sel) => document.querySelector(sel).value, steps),
+          (v) => v === OCT.join(', '));
         const r = await page.evaluate((sel) => {
           const a = window.OSCILLA.app;
           const plan = a.currentPlan();
@@ -4705,7 +4824,7 @@ function defineChecks() {
         a.alerts = [];
         a.notify('error', 'Gate error', 'Persistent: it must never cover a focused control.');
       });
-      await sleep(150);
+      await H.toasts(page, 1, `a11y-focus-never-obscured at ${w} px`);
       for (const key of KEYS) {
         await page.evaluate(() => { document.getElementById('osc-main').scrollTop = 0; });
         if (key.includes('Shift')) await page.evaluate(focusLastTabStop);
@@ -4727,8 +4846,7 @@ function defineChecks() {
       }
     }
     await page.evaluate(() => { window.OSCILLA.app.alerts = []; });
-    await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(150);
+    await H.viewport(page, 1536, 1024);
     const ok = Object.values(res).every((r) => !r.count && r.distinct > 60);
     return { ok, res };
   }, { timeoutMs: 240000 });
@@ -4768,8 +4886,7 @@ function defineChecks() {
       await H.frames(page, 3);
       res[w] = { afterDismiss, afterReopen: await focused() };
     }
-    await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(150);
+    await H.viewport(page, 1536, 1024);
     const ok = Object.values(res).every((r) => r.afterDismiss === 'safety.reopen'
       && r.afterReopen === 'safety.dismiss');
     return { ok, res };
@@ -5016,16 +5133,17 @@ function defineChecks() {
       PLAYING: async () => {
         await H.continuous(page, true);
         await H.spaceDown(page);
-        await sleep(250);
+        await H.playing(page, 'phone-bars: Space plays');
       },
       RELEASING: async () => {
         // a release longer than the hard limit is dropped (the voice ends sooner on its own)
         await H.continuous(page, true);
         await page.evaluate(() => window.OSCILLA.app.setEnv('release', '3000'));
         await H.spaceDown(page);
-        await sleep(250);
+        await H.playing(page, 'phone-bars: Space plays before its release');
         await page.keyboard.up(' ');
-        await sleep(100);
+        await until(() => page.evaluate(() => !!window.OSCILLA.app.releasing), { ms: 5000,
+          what: 'phone-bars: letting go of Space starts the 3 s release' });
       },
       SUSPENDED: () => set('SUSPENDED'),
       STOPPED: () => set('STOPPED'),
@@ -5054,8 +5172,7 @@ function defineChecks() {
         await page.waitForFunction(() => window.OSCILLA.labs.mic.active, null, { timeout: 5000 });
       }
       for (const w of [320, 360, 375]) {
-        await page.setViewportSize({ width: w, height: 700 });
-        await sleep(150);
+        await H.viewport(page, w, 700);
         for (const [name, enter] of Object.entries(states)) {
           await enter();
           await H.frames(page);
@@ -5075,8 +5192,7 @@ function defineChecks() {
       if (mic) await page.evaluate(() => window.OSCILLA.labs.mic.stop());
     }
     await page.evaluate(() => { window.OSCILLA.app.alerts = []; });
-    await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(150);
+    await H.viewport(page, 1536, 1024);
     const bad = Object.entries(res).filter(([, r]) => r.bad.length || !r.state
       || !r.shown || r.shown !== r.want);
     // every state shows a label of its own, at every width, with and without the microphone
@@ -5110,7 +5226,11 @@ function defineChecks() {
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('#osc-app').dataset.mode === 'about',
       null, { timeout: 8000 });
-    await sleep(200);
+    await until(() => page.evaluate(() => {
+      const v = document.getElementById('osc-view-about');
+      return !!v && v.getBoundingClientRect().height > 0;
+    }), { ms: 5000, what: 'about: the About view is laid out' });
+    await H.settled(page);
     res.view = await page.evaluate(() => {
       const q = (s) => document.querySelector(s);
       const view = q('#osc-view-about');
@@ -5176,8 +5296,7 @@ function defineChecks() {
     // the evolution stations never overlap, and the links stay at least 24 px tall.
     res.widths = {};
     for (const w of WIDTHS) {
-      await page.setViewportSize({ width: w, height: 900 });
-      await sleep(200);
+      await H.viewport(page, w, 900);
       res.widths[w] = await page.evaluate(() => {
         const view = document.getElementById('osc-view-about');
         const vr = view.getBoundingClientRect();
@@ -5217,15 +5336,14 @@ function defineChecks() {
         return bad.slice(0, 6);
       });
     }
-    await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(150);
+    await H.viewport(page, 1536, 1024);
     // The overflow-menu entry opens the same workspace; leaving restores the product title.
     await H.workspace(page, 'playground');
     res.baseTitle = await page.evaluate(() => document.title);
     await page.click('#osc-overflow');
     await page.click('[data-osc="header.about"]');
-    await sleep(150);
-    res.menuMode = await page.evaluate(() => document.querySelector('#osc-app').dataset.mode);
+    res.menuMode = await H.until(() => page.evaluate(() => document.querySelector('#osc-app')
+      .dataset.mode), (m) => m === 'about');
     await H.workspace(page, 'playground');
     const external = (l, href) => l && l.href === href && l.target === '_blank'
       && /noopener/.test(l.rel) && /noreferrer/.test(l.rel);

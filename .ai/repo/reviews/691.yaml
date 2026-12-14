@@ -1,0 +1,79 @@
+# Review verdict for pull request #691 (ci/apt-drop-foreign-sources, "ci(install): set aside apt
+# sources that are not the Ubuntu archive before the first apt run"). Judged at 7b08c4c6f on base
+# origin/main 54a2a58c4 (the merge base), 2026-12-13, in the worktree
+# ~/dev/oscilla-wt/ci/apt-drop-foreign-sources, read-only apart from this file.
+#
+# Reviewer: an independent reviewer subagent of Claude Code (Opus 5.5), dispatched by session
+# d5c540cb-8337-40ff-b1c5-1dbb5588077f to review the PR. It wrote none of 7b08c4c6f.
+#
+# The digest: scripts/review-verdict.mjs --content --list --head HEAD --base-branch origin/main
+# (the program is unchanged by the PR, so it is origin/main's): d31a81d7... over 1 guarded path,
+# .github/scripts/ci-install.sh. tests/unit/ci-install.test.mjs and tests/README.md are not
+# guarded; both were read.
+#
+# The claim: the leg-1 WebKit log of train #690 shows `playwright install-deps webkit` failing
+# twice (13 s, 2 s) on "E: Failed to fetch https://packages.microsoft.com/ubuntu/24.04/prod/...
+# 403 Forbidden" / "is no longer signed" while every Ubuntu InRelease (noble, -updates,
+# -backports, -security, from the mirror+file list) answered Hit/Get. The Microsoft repository
+# is apt source number 6, separate from the mirror-list stanzas, so a per-file filter reaches it.
+#
+# Does it keep what install-deps needs: on ubuntu-24.04 the Ubuntu archive (main, universe,
+# restricted, multiverse; -updates, -backports, -security) comes from the deb822 ubuntu.sources
+# via mirror+file:/etc/apt/apt-mirrors.txt (the log's mirror list holds ec2/archive/security
+# .ubuntu.com). That file matches `mirror\+file:` and is kept; a one-line security.ubuntu.com
+# file and a deb822 file with URIs on archive/security/ports.ubuntu.com (azure.archive... and
+# ports for arm runners included) match too. Playwright's WebKit/Firefox/Chromium dependencies
+# and pulseaudio are Ubuntu archive packages; no step in ci.yml, main-checks.yml or pages.yml
+# runs apt outside ci-install.sh, so no later step loses a source it needs. Setting a PPA aside
+# cannot downgrade a package it installed (apt never downgrades unasked). Every invocation
+# (ci.yml 200/206 and 249/255, main-checks.yml 168/174, pages.yml 159/165) runs in a job on
+# runs-on: ubuntu-24.04, an ephemeral hosted VM; none on [self-hosted, linux, oscilla] or in the
+# Playwright container, so the rename never persists on a host.
+#
+# Regex and shell: `^[^#]*(...)` reads per line, so a commented Ubuntu line (also indented) does
+# not keep a file; deb822 `URIs:` lines and one-line `deb` lines both match. With no *.list or no
+# *.sources the literal glob is skipped by `[ -e "$f" ] || continue` (no nullglob needed); grep's
+# exit 1 (and 2) sits in an `if`, so set -e does not fire; a missing directory returns 0; file
+# names with spaces survive (quoted). The guard `[ "${BASH_SOURCE[0]}" = "$0" ] || return 0`
+# is true both for the workflows' direct exec through the shebang and for `bash script.sh`
+# (each printed the usage and exited 2 with no argument), and returns when sourced with $0 = x.
+# shellcheck: clean. bash -n: clean.
+#
+# Exercised in a scratch directory: ubuntu.sources (two deb822 stanzas, azure.archive and
+# security) kept; ondrej PPA .sources, "google chrome.list", an empty .list and a list whose only
+# Ubuntu line is commented and indented each set aside, exit 0.
+#
+# The test: fails 0/3 on origin/main's ci-install.sh (scratch copy). Mutations in scratch copies,
+# each failing at least one check: `^[^#]*` -> `.*`; security dropped from the alternation;
+# mirror+file dropped; the guard removed (0/3); the call in configure_apt removed; the mv
+# replaced by `:`; OSC_AS_ROOT ignored (sudo -n). Survives: the `"$dir"/*.sources` glob removed
+# (3/3 pass), see R1.
+#
+# Checks at 7b08c4c6f: node --test tests/unit/ci-install.test.mjs tests/unit/ci-workflows.test.mjs
+# 40/40, exit 0; scripts/ci-workflow-rules.mjs exit 0 (Node 22.20.0).
+#
+# Findings:
+# - R1 (P3, open): no fixture is a foreign deb822 .sources file, so dropping `"$dir"/*.sources`
+#   from the loop passes all three checks; add one (e.g. a ppa.launchpadcontent.net stanza).
+# - R2 (P3, open): tests/unit/ci-install.test.mjs is not in GUARDED, so it can be weakened
+#   without a verdict while the script it proves is guarded (as 685's R3).
+# - R3 (P3, open): a file mixing an Ubuntu line with a foreign one is kept whole, and
+#   /etc/apt/sources.list is not scanned; neither holds the Microsoft source on ubuntu-24.04
+#   today (it is its own source in the log), so this is a limit to state, not a defect.
+# - R4 (P3, open): one added test line is 101 characters (the test() title of the second check),
+#   over the 100-character limit.
+#
+# Verdict: merge. No P0 or P1: the filter keeps every Ubuntu archive source the browsers'
+# dependencies come from, sets aside the 403 source and any other third-party one, is safe under
+# set -euo pipefail, runs only on ephemeral hosted runners, and its test fails on main.
+
+schema: review-verdict/v1
+pr: 691
+verdict: merge
+reviewer: "independent reviewer subagent of claude-code session d5c540cb-8337-40ff-b1c5-1dbb5588077f (Opus 5.5), built none of 7b08c4c6f"
+content: d31a81d71451962dc5c1daa92406a71d0f16ca5f724e14b15146133516f84272
+findings:
+  - { id: R1, severity: P3, status: open, title: "no foreign deb822 .sources fixture: removing the *.sources glob passes all three checks" }
+  - { id: R2, severity: P3, status: open, title: "tests/unit/ci-install.test.mjs is not guarded; it can be weakened without a verdict" }
+  - { id: R3, severity: P3, status: open, title: "a mixed Ubuntu/foreign file is kept whole and /etc/apt/sources.list is not scanned; state the limit" }
+  - { id: R4, severity: P3, status: open, title: "one added test line is 101 characters, over the 100 limit" }
