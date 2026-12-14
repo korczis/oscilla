@@ -12,6 +12,8 @@
 // and states its reason above its face (K167, S3). No store, no audio, no timer: the consumer's
 // callbacks do the rest.
 //
+// ui-family: pad model
+//
 // The view (S3, pure view: what the pad already sends, drawn): above the surface the gate LED
 // (ui/synth/led.js ledSvg, lit by the model's gate) and the reason of a disabled pad; on it the
 // X cells with their labels (the consumer's, the root cells' lines distinct), the Y ends
