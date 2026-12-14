@@ -172,6 +172,7 @@ test('the guarded paths are the rule\'s list', () => {
     'tests/unit/review-verdict.test.mjs', 'tests/unit/fail-first.test.mjs',
     'tests/unit/ci-workflows.test.mjs', 'tests/unit/ci-knowledge-job.test.mjs',
     'tests/unit/ci-main-browser-gate.test.mjs',
+    'tests/unit/ci-install.test.mjs',
     'tests/unit/yaml-subset.test.mjs', 'tests/unit/base-rule.test.mjs',
     'tests/unit/fixtures/git-repo.mjs']);
   for (const f of ['src/js/audio/voice.js', 'src/js/analysis/peak.js',
@@ -205,6 +206,18 @@ test('R069: a PR weakening the browser gate\'s margin test needs a verdict', (t)
   const r = check(repo);
   assert.equal(r.status, 1, r.out);
   assert.match(r.out, /tests\/unit\/ci-main-browser-gate\.test\.mjs/);
+  assert.match(r.out, /REFUSED: \.ai\/repo\/reviews\/42\.yaml is not in the head commit/);
+});
+
+// project.review-verdict v4 (R073): the test that holds ci-install.sh's rule that every apt
+// source outside the Ubuntu archive is disabled is guarded like the script, so weakening the
+// test first needs a reviewer's verdict too.
+test('R073: a PR weakening the ci-install test needs a verdict', (t) => {
+  const repo = fixture({ 'tests/unit/ci-install.test.mjs': 'export {};\n' });
+  t.after(() => repo.dispose());
+  const r = check(repo);
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /tests\/unit\/ci-install\.test\.mjs/);
   assert.match(r.out, /REFUSED: \.ai\/repo\/reviews\/42\.yaml is not in the head commit/);
 });
 
