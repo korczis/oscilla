@@ -6,7 +6,9 @@
 // (tests/unit/fixtures/shortcut-help-rows.json, captured from origin/main 8e087873 before the
 // change): nothing was lost, added or reworded. U127 changed the Sequencer's entry on purpose:
 // Space plays or stops the sequence there (core/play-target.js PLAY_TARGET), its Space meaning,
-// and the timeline row that said so only on the focused timeline is gone.
+// and the timeline row that said so only on the focused timeline is gone. U134 (the owner's
+// Q114) changed them on purpose too: the letter keys' rows only in the instrument places, their
+// where naming the one switch.
 //
 //   node --test tests/unit/shortcut-help-from-registry.test.mjs
 import test from 'node:test';
