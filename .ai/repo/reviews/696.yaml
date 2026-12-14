@@ -1,0 +1,112 @@
+# Review verdict for pull request #696 (train/2026-12-14b, merge train of #694 and #695): the
+# train's own verdict on its whole guarded diff. #694 (ci/r068-member-reason: ee4c83964, R068)
+# and #695 (ci/r073-ci-install-lines: 94a210695 and 76d996cda, R073, on top of a merge of #691,
+# which rides train #693 ahead of this one) each have no verdict of their own. Judged at
+# 760338a8a on merge base 000a7bb5d (origin/main), 2026-12-14, in the train worktree
+# ~/dev/oscilla-wt/train/2026-12-14b, read-only apart from this file.
+#
+# Reviewer: an independent reviewer subagent of Claude Code (Opus 5.5), dispatched to review the
+# train. It wrote none of ee4c83964, 94a210695, 76d996cda, #691's commits nor the train's
+# merges 06d6abd87 and 760338a8a.
+#
+# The digest. CI judges with the base branch's program (.github/scripts/base-rule.sh), and
+# main's GUARDED does not yet hold tests/unit/ci-install.test.mjs, so the content CI computes
+# is 5d72d33c... over 3 guarded paths: .github/scripts/ci-install.sh, scripts/review-verdict.mjs,
+# tests/unit/review-verdict.test.mjs (git archive of origin/main scripts/, run with --repo on
+# this head). The head's own program gives d6cda266... over 4 (the same plus the ci-install
+# test); that digest would be refused in CI as stale, so this verdict records the base's.
+# Simulated landing of train 2026-12-14a first: the head merged with origin/train/2026-12-14a
+# (no conflict) and judged by that branch's program against it gives 5d72d33c... again, so the
+# verdict stands once #693 is on main and this train has merged it. See R7.
+#
+# #694, R068. memberGuardedPaths reads the train's first-parent merges since the base whose
+# subject names a member (the skill's "Merge #n (branch) into train/date" or GitHub's "Merge
+# pull request #n from ..."), diffs each against its first parent and keeps the train's guarded
+# paths; a member merged twice gets the union, an unnamed member falls back to "judged by the
+# train's verdict ... share not known". It only changes what is printed, never the outcome:
+# the train verdict is still required whenever the train changes a guarded path. Run on this
+# train with the head program: #694 is attributed its 2 guarded paths and #695 its 4 (both
+# true: 76d996cda edits the GUARDED list and its test, and #691's script arrives through #695's
+# merge). The new tests fail on main's program (5 of 33, among them the three R068 checks and
+# the GUARDED list), so the criterion is held locally. But in CI HEAD is GitHub's merge of the
+# train onto main (pull_request merge ref, or the queue's merge), whose first parent is the base:
+# the walk finds no train merge, and every member is printed "no merge commit of the train names
+# #n", which is false. Reproduced on a scratch clone with a merge 28fdf77de of 760338a8a onto
+# 000a7bb5d. R1. Cost is one git log plus one git diff per named merge; no concern.
+#
+# #695, R073. drop_foreign_sources now reads /etc/apt/sources.list, every *.list (one-line:
+# foreign deb and deb-src lines commented out, options such as [arch=...] judged with the line)
+# and every *.sources (deb822: paragraph mode, URIs with continuation lines, an Enabled: no
+# stanza left alone, a foreign stanza's Enabled lines dropped and Enabled: no appended). A file
+# with no Ubuntu entry is moved aside whole; a mixed one is copied to <name>.oscilla-disabled
+# and rewritten in place (cp onto the existing file keeps its owner and mode). Under set -euo
+# pipefail the counts come through read from a process substitution with || true and are
+# validated before use, an unmatched glob is skipped by -f, and the sourced guard returns before
+# the case. Exercised in ubuntu:24.04 (mawk 1.3.4) as root over ubuntu.sources (two stanzas, a
+# comment header), a microsoft-prod list with options, a mixed list with an indented deb-src,
+# a deb822 file with a mixed-URI stanza and a multi-line URIs foreign stanza, an Enabled: no
+# stanza and a comment-only sources.list: run twice, exit 0 both times, the second run changes
+# nothing (idempotent for the browser-then-apt double call in one job); apt-get update
+# --print-uris (offline) then reads archive and security, and the foreign URI of the mixed-URI
+# stanza (R3). apt printed no notice for the .oscilla-disabled copies. The regex under mawk
+# matches mirror+file: and azure.archive.ubuntu.com and not esm.ubuntu.com. Nothing a runner
+# needs is lost: every caller is an ubuntu-24.04 hosted job and no other step runs apt.
+# bash -n and shellcheck: clean. No added line in scripts/, .github/, tests/unit/ or the skill
+# is over 100 characters.
+#
+# The rule. review-verdict.v4.md differs from v3 only in the version, the guarded list (adds
+# tests/unit/ci-install.test.mjs) and its history; v3 is deprecated; the rules index row moves
+# to v4; R031, R033 and R052 (open, the future fail-closed version) move to v5, as #690's R2 asked.
+#
+# Mutations (each restored with git checkout). ci-install.sh, under tests/unit/ci-install.test:
+# foreign line kept (2 fail), old Enabled kept (1), sources.list not read (1), no tolower (2),
+# no backup copy (3), no rewrite (3), security dropped (2), mirror+file dropped (2): caught;
+# the Enabled: no skip removed, the URIs continuation removed, only unindented deb lines
+# matched: survive (R4). review-verdict.mjs, under its test: GitHub subject unread (1), no
+# guarded-path filter (2), diff against the base not the first parent (2), the none-needed
+# branch dropped (2), ci-install test unguarded (2): caught; --first-parent dropped, a second
+# merge overwriting the first, non-member numbers kept: survive (R2).
+#
+# Checks at 760338a8a (Node 22.20.0, Majordomus 1.0.1): node --test tests/unit/ci-install.test.mjs
+# tests/unit/review-verdict.test.mjs 39/39; knowledge-integrity, plan-yaml-strict, ci-workflows,
+# base-rule, yaml-subset, docs-derived, repo-hygiene 123/123; majordomus plan validate 0
+# failures. R073.yaml is not in this tree (it rides #693); its criteria are met here.
+#
+# Findings:
+# - R1 (P2, open): in CI the R068 attribution walks GitHub's merge commit, not the train, and
+#   prints a false "no merge commit of the train names #n" for every member. Outcome unchanged.
+#   Walk from HEAD^2 when HEAD^1 is the base (or from the PR JSON's headRefOid, which the CI
+#   step already fetches); hold it with a fixture merge ref. R068 is not done in CI until then.
+# - R2 (P3, open): the R068 tests survive dropping --first-parent, a second merge of a member
+#   overwriting the first, and keeping non-member numbers.
+# - R3 (P3, open): a deb822 stanza whose URIs mix an Ubuntu archive and a foreign host stays
+#   enabled whole, foreign URI included. Not on ubuntu-24.04 today.
+# - R4 (P3, open): the ci-install tests hold neither the Enabled: no skip, nor URIs continuation
+#   lines, nor an indented deb line.
+# - R5 (P3, closed): #691 and #693 R2: tests/unit/ci-install.test.mjs is guarded (rule v4), and
+#   the test that says so fails on main's program.
+# - R6 (P3, closed): #691 and #693 R3: a mixed file is filtered by line or stanza and
+#   /etc/apt/sources.list is read; three checks fail on #691's file-level script.
+# - R7 (P3, open): the reviews README and the program's header tell a reviewer to run the head's
+#   program for content; when a pull request lengthens GUARDED that digest is not the one CI
+#   computes with the base's program (here d6cda266 against 5d72d33c). Say to run the base's.
+#
+# Verdict: merge. No P0 or P1, and R1 does not block: it is a wrong sentence in a CI log, the
+# gate's outcome is the same, and the previous wording it replaces was not more informative in
+# CI. The apt filter keeps every Ubuntu archive source, disables foreign ones by line and
+# stanza, is idempotent and safe under set -euo pipefail and mawk, and its tests fail on both
+# earlier scripts; the guard on its test is in place and proven.
+
+schema: review-verdict/v1
+pr: 696
+verdict: merge
+reviewer: "independent reviewer subagent of Claude Code (Opus 5.5), built none of ee4c83964, 94a210695, 76d996cda, #691 nor the train merges 06d6abd87 and 760338a8a"
+content: 5d72d33c198597f69ad1719f093d450acea3a7333dbbad7b3787dd7b295cafa7
+findings:
+  - { id: R1, severity: P2, status: open, title: "in CI HEAD is the merge onto main, so R068 finds no train merge and prints a false 'no merge commit names #n' for every member" }
+  - { id: R2, severity: P3, status: open, title: "R068 tests survive dropping --first-parent, a second merge overwriting the first, and non-member numbers kept" }
+  - { id: R3, severity: P3, status: open, title: "a deb822 stanza mixing an Ubuntu URI with a foreign one stays enabled, foreign URI included" }
+  - { id: R4, severity: P3, status: open, title: "ci-install tests hold neither the Enabled: no skip, URIs continuation lines nor an indented deb line" }
+  - { id: R5, severity: P3, status: closed, title: "#691/#693 R2: tests/unit/ci-install.test.mjs is guarded by rule v4, proven against main's program" }
+  - { id: R6, severity: P3, status: closed, title: "#691/#693 R3: mixed files filtered by line and stanza, /etc/apt/sources.list read; fails on #691's script" }
+  - { id: R7, severity: P3, status: open, title: "the content command runs the head's program; when GUARDED grows, CI's base program computes another digest" }
