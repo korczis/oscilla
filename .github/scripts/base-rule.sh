@@ -33,6 +33,10 @@ dir="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$dir"' EXIT
 git -C "$repo" archive "$sha" -- scripts | tar -x -C "$dir"
 echo "base-rule: $program of $base (${sha:0:12}) judges this pull request"
+# The copy that runs is <base>'s: review-verdict judges with its own guarded list, not with the
+# list at its --base-branch, which in the merge queue is HEAD^1 (R075). A copy that predates the
+# variable ignores it, and fail-first reads no list.
 status=0
-node "$dir/$program" --repo "$repo" "$@" || status=$?
+REVIEW_VERDICT_RUNS_AS="$base (${sha:0:12})" node "$dir/$program" --repo "$repo" "$@" \
+  || status=$?
 exit "$status"
