@@ -1,0 +1,37 @@
+id: R072
+milestone: M011
+serves:
+  - "release-provenance#gate-runs-every-suite"
+title: "The knowledge job's comments say lundra is its history, not its host"
+slug: knowledge-job-comments-hosted
+priority: p3
+profile: implementation
+objective: "Review of train #685 (R5): after R071 the knowledge job runs on ubuntu-24.04, but the LC_ALL note ('lundra's runners inherit...'), R065's '40, not 15 ... on lundra' and the R065 test's name 'on a loaded lundra' still read as if lundra were its host. They should say these bounds and the locale pin are a defence measured on lundra and kept for a self-hosted runner."
+why: "A comment that names the wrong host sends the next reader to the wrong machine."
+scope:
+  - ".github/workflows/ci.yml"
+  - ".github/workflows/main-checks.yml"
+  - "tests/unit/ci-knowledge-job.test.mjs"
+depends_on: []
+acceptance_criteria:
+  - "No comment or test name in the knowledge jobs or their test says the job runs on lundra; the R065 and R066 notes say what they defend against."
+validation:
+  - "npm run verify"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-13
+started_at: 2026-12-14T00:00:00Z
+started_event: sha256:238f0fceb9f068da18b9d85a435cf9202e397a668bba77dba290ab59f425a15b
+updated_at: 2026-12-14T00:00:37Z
+verified_at: 2026-12-14T00:00:14Z
+verified_event: sha256:4dafac62522f7408a4ad3ee1b60252554c7c924fd66a4ba17e4cd39820bafdca
+completed_at: 2026-12-14T00:00:37Z
+completed_event: sha256:7faa248c58cc3fca442da0f5e36e745a5dc012d2cff7893541a6cee2a51d2445
+evidence:
+  - covers: "tests_pass"
+    type: ci
+    command: "node --test tests/unit/ci-knowledge-job.test.mjs; npm run verify"
+    result: "Landed by train #690 (#688), main 000a7bb5d, released as v3.43.0 and served by Pages (run 49177783492 green). The knowledge jobs' comments and the R065 test name say lundra was the job's host until R071 and the bounds and LC_ALL pin are kept as a defence; with comments stripped ci.yml and main-checks.yml equal main's before (reviewer); ci-knowledge-job 11/11; reviewer verdict .ai/repo/reviews/690.yaml."
+    artifact: "https://github.com/korczis/oscilla/pull/690"
+    commit: 000a7bb5dbf1db1cf604e1396a2bd5a188c22ff7
+    recorded_at: 2026-12-14T00:00:29Z

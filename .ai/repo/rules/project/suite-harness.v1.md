@@ -4,7 +4,7 @@ version: 1
 kind: rule
 title: Every browser suite runs through one harness that never passes vacuously
 description: A browser suite opens its run through tests/browser/lib/suite.cjs, which refuses a selection it cannot run, fails a leg that checked nothing, fails an undeclared skip under CI and holds a start on a loaded machine.
-statement: Every tests/browser entry suite goes through tests/browser/lib/suite.cjs (v3-ui.cjs is pending, by name, in the contract test). It refuses an empty or unknown browser or origin list with exit 2, never maps an unknown name to a default engine, refuses to launch an engine outside the selection and fails a selected browser whose own engine never started. It fails a leg that ran 0 checks, and under CI, or with OSC_STRICT_SKIPS set (release:prepare sets it for the release gate), it fails any skip not listed with a reason in tests/README.md. Outside CI (a no-op when CI is set) it waits, bounded, for the 1-minute loadavg to fall below OSC_LOAD_MAX (default 2 × cores) and prints the load at start and end. A check reads the size of an application collection (templates, the node registry, workspaces, nav items and links, tabs, routes) from its source and never compares it with a number written into the check; the occurrences that predate this are recorded in tests/browser/collection-count-baseline.json, which only loses entries.
+statement: Every tests/browser entry suite goes through tests/browser/lib/suite.cjs (the contract test's PENDING list is empty since v3-ui.cjs joined). It refuses an empty or unknown browser or origin list with exit 2, never maps an unknown name to a default engine, refuses to launch an engine outside the selection and fails a selected browser whose own engine never started. It fails a leg that ran 0 checks, and under CI, or with OSC_STRICT_SKIPS set (release:prepare sets it for the release gate), it fails any skip not listed with a reason in tests/README.md. Outside CI (a no-op when CI is set) it waits, bounded, for the 1-minute loadavg to fall below OSC_LOAD_MAX (default 2 × cores) and prints the load at start and end. A check reads the size of an application collection (templates, the node registry, workspaces, nav items and links, tabs, routes) from its source and never compares it with a number written into the check; the occurrences that predate this are recorded in tests/browser/collection-count-baseline.json, which only loses entries.
 status: active
 class: blocking
 depends_on: [project.bounded-test-timing@2]
@@ -120,11 +120,9 @@ with `project.suite-harness:`.
 
 What the mechanism does not decide:
 
-- `tests/browser/v3-ui.cjs` does not go through the harness yet. It is the one entry of
-  `PENDING` in the test, with the reason (another change owned the file when this rule
-  landed); the list may only shrink, and a pending suite that conforms fails the test until
-  its entry is removed. Until then that suite still parses `OSC_BROWSERS` itself: an unknown
-  name exits 2 there, an empty one runs every browser, and none of the guards above apply.
+- `PENDING` in the test is empty: `tests/browser/v3-ui.cjs`, its last entry, joined the
+  harness with the timing-debt change that removed its fixed sleeps. The list may only
+  shrink, so a new suite outside the harness cannot be listed there.
 - The static test reads spellings; the run-time refusal is what holds. An engine reached
   through a spelling the test does not read (an alias of an alias, a computed property) is
   still refused when it is launched outside the selection, in the browser job and not in
@@ -144,8 +142,8 @@ What the mechanism does not decide:
   limited to some browsers by an `if` is such a case.
 - The load gate reads the 1-minute average once every 5 s before the suite starts. Load that
   arrives during the run is printed at the end and judged by nobody. Each suite has its own
-  gate, so a release gate on a busy machine waits once per suite, and `v3-ui.cjs` and the
-  visual gate are not held at all.
+  gate, so a release gate on a busy machine waits once per suite, and the visual gate is not
+  held at all.
 - Playwright scripts under `scripts/` (the visual gate) are outside the contract.
 
 # Failure behaviour
