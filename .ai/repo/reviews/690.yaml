@@ -1,0 +1,76 @@
+# Review verdict for pull request #690 (train/2026-12-13c, "Merge train 2026-12-13c: #687, #688,
+# #689"): the train's own verdict on its guarded content, which comes from two members: #687
+# (ci/review-verdict-member-reason: b4ec1117d R068, 08b57f1ea R069) and #688
+# (ci/knowledge-comments-hosted: b19488ba3 R072). #689 (chore/plan-662-done, plan records)
+# changes no guarded path. Judged at e386227b4 on merge base 0e30c12a4 (origin/main), 2026-12-13,
+# in the train worktree ~/dev/oscilla-wt/train/2026-12-13c, read-only apart from this file.
+#
+# Reviewer: an independent reviewer subagent of claude-code session d5c540cb-8337-40ff-b1c5-
+# 1dbb5588077f. It wrote none of the members' commits nor the train's merges.
+#
+# The digest: scripts/review-verdict.mjs --content --list --head HEAD --base-branch origin/main,
+# with the head's program and with origin/main's (git archive of origin/main scripts/): both
+# 290f1903... over 5 guarded paths: .github/workflows/ci.yml, .github/workflows/main-checks.yml,
+# scripts/review-verdict.mjs, tests/unit/ci-knowledge-job.test.mjs,
+# tests/unit/review-verdict.test.mjs. `git diff 08b57f1ea HEAD` on them leaves only #688's
+# hunks and `git diff b19488ba3 HEAD` only #687's, so the merges add nothing of their own.
+#
+# #687, R068 (the reason given for a member with no verdict of its own):
+# - `changed`/`guarded` move above the member loop (same computation, same inputs); the member
+#   without a verdict file is now told "judged by the train's verdict, which covers the N
+#   guarded path(s) the train changes" when the train changes a guarded path, and "none
+#   needed: the train changes no guarded path" when it changes none. Both are true in every
+#   case: the first never claims the member changed a guarded path, and a train with a guarded
+#   path cannot pass without its own verdict (missing file -> REFUSED on the next lines), so
+#   such a member does ride on that verdict. N equals reviewedContent's path count (same
+#   filter over the same changedPaths). A member whose train changes none but has an unmet
+#   sibling still prints "none needed", which is true of that member.
+# - Not literally the acceptance criterion: a member that changed no guarded path, in a train
+#   that changes some, is reported as judged by the train's verdict, not as "changing no
+#   guarded path"; per-member attribution is not computed (the code comment says so). R1.
+# #687, R069 (rule v3): GUARDED gains tests/unit/ci-main-browser-gate.test.mjs; the rule's
+#   statement and body name it with ci-knowledge-job.test.mjs; v2 is status deprecated with a
+#   pointer; the rules README row says v3. Program, list test and rule agree. Two P3s: R2, R3.
+# #688, R072: comment-only. With comment lines stripped, ci.yml and main-checks.yml are
+#   identical to origin/main's; the test file changes comments and one test name. No comment or
+#   test name says the job runs on lundra; R065's bound and R066's locale pin are described as
+#   measured on / kept from lundra, the host until R071, and kept for a shared self-hosted
+#   runner, which matches runs-on: ubuntu-24.04 and R071's history.
+#
+# Tests fail on the old code (scratch copies under the session scratchpad from git archive of
+# HEAD, never the worktree): origin/main's review-verdict.mjs fails R069's test and both R068
+# tests (and the list test); dropping the GUARDED entry alone fails R069's test and the list
+# test; forcing the "judged" wording when the train changes nothing fails the second R068 test.
+# (Two other tests read src/ and rule files the partial copy lacked; they fail in the unmodified
+# copy too and are not counted.)
+# Checks at e386227b4 (Node 22.20.0): node --test tests/unit/review-verdict.test.mjs
+# tests/unit/ci-knowledge-job.test.mjs: 40/40; knowledge-integrity, ci-main-browser-gate,
+# main-checks, ci-workflows: 83/83; scripts/ci-workflow-rules.mjs exit 0; no added line in
+# .github, scripts or tests is over 100 characters.
+#
+# Findings:
+# - R1 (P2, open): R068's acceptance criterion asks a member that changed no guarded path to be
+#   reported as such even when the train changes some; the program reports it as judged by the
+#   train's verdict. True, but not the criterion: amend R068's criterion to what was built (or
+#   attribute guarded paths per member) before `plan done R068`.
+# - R2 (P3, open): the version number collides with open plan records: R031 ("project.
+#   review-verdict v3: every tracked src path is guarded ...", Q091) and R033 name
+#   .ai/repo/rules/project/review-verdict.v3.md as their output and "v2 deprecated" as a
+#   criterion; after this train they need v4. Rewire them in a records change.
+# - R3 (P3, open): v3's statement lists "..., their tests under tests/unit/ and
+#   tests/unit/fixtures/git-repo.mjs), the tests that hold the CI jobs' bounds (...) merges"
+#   without an "or"/"and" before the new group.
+#
+# Verdict: merge. No P0 or P1; the new member reasons are true in every case, the guarded list,
+# the rule and the tests agree, the tests fail on the old code, and the workflow edits change
+# comments only.
+
+schema: review-verdict/v1
+pr: 690
+verdict: merge
+reviewer: "independent reviewer subagent of claude-code session d5c540cb-8337-40ff-b1c5-1dbb5588077f, built none of b4ec1117d, 08b57f1ea, b19488ba3 nor the train e386227b4"
+content: 290f1903848f0001fbceabe1a51dfedf9f0e8d2ed8d0da0aeccc8096136e727e
+findings:
+  - { id: R1, severity: P2, status: open, title: "R068's criterion wants a member that changed no guarded path reported as such in a train that changes some; the program says judged by the train's verdict (true, not the criterion); amend R068 or attribute per member before plan done" }
+  - { id: R2, severity: P3, status: open, title: "rule v3 collides with open R031/R033 (Q091), which name review-verdict.v3.md for the every-src-path guard; renumber them to v4" }
+  - { id: R3, severity: P3, status: open, title: "v3 statement lacks an 'or' before 'the tests that hold the CI jobs' bounds'" }

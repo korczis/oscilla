@@ -1,0 +1,20 @@
+id: R068
+milestone: M011
+serves:
+  - "release-provenance#gate-runs-every-suite"
+title: "review-verdict says why a train member has no verdict only when that is true"
+slug: review-verdict-member-reason
+priority: p3
+profile: implementation
+objective: "Train #685's local check printed 'member #682: no verdict of its own (it changed no guarded path)' although #682 changes .github/workflows/main-checks.yml (reviewer of #685, 2026-12-13). scripts/review-verdict.mjs (the member loop, about line 289) appends that reason to every member without a verdict file. The result is right (the train's own verdict judges the content), the sentence is not: it should compute the member's guarded paths (its merge into the train, against the train's base) and say 'judged by the train's verdict' when it changed some."
+why: "A check that states a false reason teaches the reader to stop reading its reasons."
+scope:
+  - "scripts/review-verdict.mjs"
+  - "tests/unit/review-verdict.test.mjs"
+acceptance_criteria:
+  - "A train member without a verdict that changes a guarded path is reported as judged by the train's verdict, and one that changes none as changing no guarded path; a unit test holds both and fails on the current wording."
+validation:
+  - "npm run verify"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-13

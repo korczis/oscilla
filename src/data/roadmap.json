@@ -5,8 +5,8 @@
     {
       "id": "M011",
       "title": "Release engineering, provenance and product graph",
-      "done": 31,
-      "required": 55,
+      "done": 32,
+      "required": 69,
       "phase": "now"
     },
     {
@@ -19,8 +19,8 @@
     {
       "id": "M046",
       "title": "Engineering integrity: orchestration split, structural checks, measured costs",
-      "done": 42,
-      "required": 74,
+      "done": 43,
+      "required": 75,
       "phase": "now"
     },
     {
@@ -47,14 +47,14 @@
     {
       "id": "M055",
       "title": "The whole interface on Flowbite Pro",
-      "done": 1,
+      "done": 2,
       "required": 16,
       "phase": "now"
     },
     {
       "id": "M054",
       "title": "The whole interface shows the current product",
-      "done": 32,
+      "done": 33,
       "required": 86,
       "phase": "now"
     },
@@ -216,7 +216,7 @@
       "id": "M123",
       "title": "Unified controls: one parametrized implementation per control family, no parallel ones",
       "done": 0,
-      "required": 10,
+      "required": 13,
       "phase": "next"
     },
     {
@@ -255,6 +255,13 @@
       "phase": "next"
     },
     {
+      "id": "M124",
+      "title": "One instrument: places, a persistent instrument strip, an observed probe and a palette instead of thirteen workspaces",
+      "done": 4,
+      "required": 37,
+      "phase": "now"
+    },
+    {
       "id": "M096",
       "title": "Live views on WebGL where it pays, Canvas 2D everywhere",
       "done": 1,
@@ -269,17 +276,17 @@
       "phase": "later"
     },
     {
-      "id": "M103",
-      "title": "Instrument kinds, wave 3 and 4: the mini-scope, the DAW kinds under Q062, and the sweep",
-      "done": 0,
-      "required": 6,
-      "phase": "next"
-    },
-    {
       "id": "M098",
       "title": "The public face: README front page, GitHub shell and a measured library decision",
       "done": 10,
       "required": 10,
+      "phase": "next"
+    },
+    {
+      "id": "M103",
+      "title": "Instrument kinds, wave 3 and 4: the mini-scope, the DAW kinds under Q062, and the sweep",
+      "done": 0,
+      "required": 6,
       "phase": "next"
     },
     {

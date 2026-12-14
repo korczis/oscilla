@@ -1,0 +1,23 @@
+id: R071
+milestone: M011
+serves:
+  - "release-provenance#gate-runs-every-suite"
+title: "The .ai layer job runs on a hosted runner"
+slug: knowledge-job-hosted
+priority: p1
+profile: implementation
+objective: "The knowledge job ('.ai layer') of ci.yml and main-checks.yml moved to lundra under Q119 (b23db3808 kept only the short jobs there). It has since lost runs to lundra four ways: doctor past the 15-minute job bound (R065), a comma locale (R066), a lost runner (R070), and on 2026-12-13 `majordomus plan roadmap --json` past its 180 s spawn bound twice in a row (train #685 run 49120400029; Main checks of 1845c21bd), where a developer Mac takes 14 s. Lundra read load 80 on 8 cores and 98 % disk that day. The job runs on ubuntu-24.04 again, as unit, the browser legs and visual already do after b23db3808; changes, fail-first, review-verdict, gate and flake-ledger stay on lundra."
+why: "A gate job that fails on its host and not on its change costs every pull request a full CI round."
+scope:
+  - ".github/workflows/ci.yml"
+  - ".github/workflows/main-checks.yml"
+  - "tests/unit/ci-knowledge-job.test.mjs"
+depends_on: ["Q119"]
+acceptance_criteria:
+  - "Both knowledge jobs run on ubuntu-24.04, held by a unit test that fails on the lundra label."
+  - "The next five OSCILLA runs pass the knowledge job, or fail it on a defect of their change."
+validation:
+  - "npm run verify"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-13
