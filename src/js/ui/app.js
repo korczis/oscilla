@@ -291,7 +291,10 @@ export function workspaceTitle(mode, base) {
 
 export function createOscillaUi({ storedAnalysisTab = storageGet(ANALYSIS_TAB_KEY) } = {}) {
   // Whether the last Enter keydown on a navigation link was an autorepeat (navItem, U156): the
-  // click that keydown activates carries no repeat flag of its own.
+  // click that keydown activates carries no repeat flag of its own. Chromium activates no link
+  // on a repeat, so nothing reads it there: the Enter keyup, the link's blur and every click
+  // clear it, so a later keyless activation (assistive technology, click()) is not taken for
+  // a repeat (#697 R6).
   let navEnterRepeat = false;
   const ui = {
     workspace: 'playground',
@@ -562,7 +565,12 @@ export function createOscillaUi({ storedAnalysisTab = storageGet(ANALYSIS_TAB_KE
         },
         ':aria-current'() { return this.workspace === mode ? 'page' : false; },
         '@keydown'(e) { if (e.key === 'Enter') navEnterRepeat = e.repeat; },
+        '@keyup'(e) { if (e.key === 'Enter') navEnterRepeat = false; },
+        '@blur'() { navEnterRepeat = false; },
         '@click'(e) {
+          // Read once, before any return: a later click is not that keydown's.
+          const repeat = navEnterRepeat;
+          navEnterRepeat = false;
           // The href is the workspace's address (#m=<id>): a modified click opens it in a new
           // tab or window, as the browser does with any link.
           if (e.button > 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -574,8 +582,6 @@ export function createOscillaUi({ storedAnalysisTab = storageGet(ANALYSIS_TAB_KE
           // (WebKit, Chromium), or detail 1 with pointerType '' (Firefox); its keydown said
           // whether it repeats. One Enter does what a click does; the phone's drawer goes on.
           const byKey = e.detail === 0 || e.pointerType === '';
-          const repeat = navEnterRepeat;
-          navEnterRepeat = false; // read once: a later click is not that keydown's
           if (byKey && repeat && this.workspace === mode && !this.drawerOpen) return;
           this.navQuery = '';
           // On a phone the drawer closes over the workspace chosen and focus moves to its

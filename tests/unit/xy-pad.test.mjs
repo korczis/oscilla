@@ -675,6 +675,39 @@ test('the kind without a place reader: the click keeps a held Enter only when it
   }
 });
 
+test('a repeat no click read is cleared by the Enter keyup, the link\'s blur and a modified '
+  + 'click, so a later keyless activation acts (U156, R6 of #697)', async () => {
+  const { createOscillaUi } = await import('../../src/js/ui/app.js');
+  const ui = createOscillaUi({ storedAnalysisTab: null });
+  const calls = [];
+  const cmp = { workspace: 'synth', drawerOpen: false, navQuery: '', closeDrawer() {},
+    setWorkspace: (m) => calls.push(m) };
+  const item = ui.navItem('synth');
+  const on = (type, e = {}) => item[type].call(cmp, { button: 0, preventDefault() {}, ...e });
+  /** A held Enter as Chromium sends it: the press and its repeats, none activating the link. */
+  const held = () => {
+    on('@keydown', { key: 'Enter', repeat: false });
+    on('@click', { detail: 0, pointerType: '' }); // the press activates it once
+    for (let i = 0; i < 3; i += 1) on('@keydown', { key: 'Enter', repeat: true });
+  };
+  const keyless = () => on('@click', { detail: 0, pointerType: '' }); // click(), AT
+  held();
+  on('@keyup', { key: 'a' });
+  on('@keyup', { key: 'Enter' });
+  keyless();
+  assert.deepEqual(calls, ['synth', 'synth'], 'after the Enter keyup a keyless click acts');
+  calls.length = 0;
+  held();
+  on('@blur');
+  keyless();
+  assert.deepEqual(calls, ['synth', 'synth'], 'after the link\'s blur too');
+  calls.length = 0;
+  held();
+  on('@click', { detail: 1, pointerType: 'mouse', ctrlKey: true }); // the browser's new tab
+  keyless();
+  assert.deepEqual(calls, ['synth', 'synth'], 'a modified click reads the flag too');
+});
+
 test('the kind: a pad hidden when the focus left arms no place-change click check (U156, '
   + 'M14 of #697)', async () => {
   let where = 'synth';

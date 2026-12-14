@@ -81,7 +81,9 @@
 //              one Enter on the link of the place already shown does what a click does there
 //              (setWorkspace runs again, which scrolls and rings the panels, and the nav filter
 //              clears), and a fresh hold's first Enter does too while its repeats still do
-//              nothing; the navigation click to another place is x-release-leave's U149 leg
+//              nothing; once that Enter is released, a keyless click() on the link acts too
+//              (#697 R6: Chromium fires no click on a repeat); the navigation click to
+//              another place is x-release-leave's U149 leg
 //   x-release-owner  (K167) a held pad is released when another workspace's player (the
 //              Pattern Sequencer) takes the audio owner: gate closed, no held note, the
 //              transport stopped; once that player stops, silent and census 0
@@ -895,10 +897,17 @@ function defineChecks() {
     for (let i = 0; i < 3; i += 1) await page.keyboard.down('Enter'); // the autorepeat
     await page.keyboard.up('Enter');
     const held = await switched();
+    // #697 R6: Chromium activates no link on a repeat, so no click read the repeat; once the
+    // Enter is released, a keyless activation (click(), assistive technology) still acts.
+    await link.evaluate((a) => a.click());
+    let released = null;
+    await until(async () => (released = await switched()).length === 4,
+      { ms: 5000, what: 'a keyless click after the held Enter\'s release acts as a click' })
+      .catch((e) => { throw new Error(`${e.message}; ${JSON.stringify(released)}`); });
     const ok = repeats && seen.length === 3 && seen.every((r) => r === true)
       && after.length === 1 && held.length === 3;
     return { ok, detail: ok ? undefined : 'a repeated Enter on the focused link switched again',
-      space, seen, after, focus, query, single, held };
+      space, seen, after, focus, query, single, held, released: released.length };
   });
 
   def('x-release-owner', async ({ page }) => {
