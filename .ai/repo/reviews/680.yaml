@@ -1,0 +1,39 @@
+# Review verdict for pull request #680 (train/2026-12-13, "Merge train 2026-12-13: #678, #677,
+# #679"): the train's own verdict on the content of #679, its only guarded content. Judged at
+# 54ddc7e56 on base origin/main 895c4b941 (the merge base), 2026-12-13, in the train worktree
+# ~/dev/oscilla-wt/train/2026-12-13, read-only apart from this file.
+#
+# Reviewer: the independent reviewer subagent of claude-code session d5c540cb (orchestrate) that
+# wrote .ai/repo/reviews/679.yaml (17962b018). It built none of the train's members or merges.
+#
+# The digest: origin/main's scripts/review-verdict.mjs --content --list --head HEAD
+# --base-branch origin/main at 54ddc7e56: f81f3596... over 3 guarded paths,
+# .github/workflows/ci.yml, .github/workflows/main-checks.yml,
+# tests/unit/ci-knowledge-job.test.mjs: the digest #679's verdict records. `git diff
+# origin/ci/ai-layer-margin HEAD` on those three files is empty, so the train carries #679's
+# guarded content unchanged. Nothing else the train changes is guarded: #678's plan records
+# (.ai/repo/project/issues/), #677's browser tests and their harness (tests/browser/,
+# tests/README.md, tests/unit/browser-suite-contract.test.mjs, the suite-harness rule) and
+# #679's verdict file. Everything checked for #679 (bounds, gate, main-checks parity, the
+# `set -e` timing line, the mutation proof, 59/59 and 275/275 unit tests) is in 679.yaml and
+# holds for the same content here.
+#
+# Findings: #679's, carried. R1 is closed by the train itself: records commits 92ab64159 and
+# a86cb9d14 (from chore/plan-ci-lundra-followups, merged in at d75012e08) amend R065 at the
+# head: the title and acceptance criteria now ask for the doctor step's own bound, the steps'
+# bounds plus five minutes within the job's in ci.yml and main-checks.yml, a test proven
+# against the definition that lost run 49071190257, and the printed duration; the objective
+# says "No retry" with its reason; the scope names main-checks.yml. R2-R4 stay open (P3).
+#
+# Verdict: merge. No P0 or P1.
+
+schema: review-verdict/v1
+pr: 680
+verdict: merge
+reviewer: independent reviewer subagent of claude-code session d5c540cb (orchestrate), built none of 25579384e nor of the train 54ddc7e56
+content: f81f3596b5965f8fe293a2bfd7eadb98eb9404a5fabd76862b46715420558d24
+findings:
+  - { id: R1, severity: P2, status: closed, title: "R065 asked for a retry and scoped ci.yml only; closed by 92ab64159 and a86cb9d14 in the train: no retry with its reason, main-checks.yml in scope" }
+  - { id: R2, severity: P3, status: open, title: "the load 70-89 cited for the runs was read at 08:18Z, about 3 h after them; say when" }
+  - { id: R3, severity: P3, status: open, title: "5 min for unbounded steps fits the measured 1.7-2.4 min, not a cold setup-node plus full checkout on lundra (about 6 min)" }
+  - { id: R4, severity: P3, status: open, title: "test's old-definition reconstruction relies on '$15' falling back to $1 + '5'" }

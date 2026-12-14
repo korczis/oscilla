@@ -126,8 +126,13 @@ function defineChecks() {
 
   def('deep-link', async (ctx) => {
     const page = await H.open(ctx, `${ctx.baseUrl}#m=studio&st=filter-automation&sv=timeline`);
-    await sleep(300); // anything that would start late has had its chance
-    const st = await H.state(page);
+    // The link is applied when the Studio says so: its announcement is the last act of the
+    // path that opens a linked template, so anything that path would start has started by then.
+    const st = await until(async () => {
+      const s = await H.state(page);
+      return s.templateId === 'filter-automation'
+        && s.alerts.some((a) => /Studio otevřeno z odkazu/.test(a)) ? s : null;
+    }, { ms: 5000, what: 'deep-link: the Studio announces the linked template' });
     await page.close();
     // The phone layout: the linked subview is the one panel shown.
     const phone = await ctx.browser.newContext({ viewport: { width: 390, height: 844 } });

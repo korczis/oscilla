@@ -218,3 +218,88 @@ test('the policy declares every hook the verdict excuses, and the knowledge bloc
   assert.match(policy, /^knowledge:\n {2}candidates_max_files: \d+/m);
   assert.match(policy, /^ {2}candidate_max_age_minutes: \d+/m);
 });
+
+/**
+ * R065: the bounds of a knowledge job's text, as problems ([] when it keeps its margin). The
+ * margin was measured on lundra, the job's host until R071 and the model of a shared
+ * self-hosted runner: at a load of 70 to 89 the doctor step outlived
+ * the 15-minute job bound while every other check passed (run 49071190257, Main checks of
+ * 895c4b941). The doctor step carries its own bound and prints its duration, and the steps'
+ * bounds plus five minutes for the unbounded ones (checkout, setup-node, their post steps:
+ * 1.5 minutes at that load) fit the job's.
+ */
+export function marginProblems(text) {
+  const problems = [];
+  const jobMin = Number(/^ {4}timeout-minutes: (\d+)$/m.exec(text)?.[1]);
+  if (!(jobMin > 0)) return ['the job has no timeout-minutes'];
+  const steps = text.split(/\n {6}- /).slice(1);
+  const doctor = steps.find((s) => s.startsWith('name: majordomus doctor'));
+  if (!doctor) return ['no majordomus doctor step'];
+  const stepMin = (s) => Number(/^ {8}timeout-minutes: (\d+)$/m.exec(s)?.[1] ?? 0);
+  if (!stepMin(doctor)) problems.push('the doctor step has no timeout-minutes of its own');
+  if (!/\$\(\(SECONDS - start\)\) s/.test(doctor)) {
+    problems.push('the doctor step prints no duration');
+  }
+  const sum = steps.reduce((n, s) => n + stepMin(s), 0);
+  if (sum + 5 > jobMin) {
+    problems.push(`the steps' bounds (${sum} min) and 5 min for the unbounded steps outlast`
+      + ` the job's ${jobMin}`);
+  }
+  return problems;
+}
+
+test('R065: the knowledge job keeps a margin over its steps for a loaded shared runner', () => {
+  const main = readFileSync(path.join(ROOT, '.github/workflows/main-checks.yml'), 'utf8');
+  const mainJob = main.slice(main.indexOf('\n  knowledge:\n') + 1)
+    .split(/\n {2}[a-z][\w-]*:\n/)[0];
+  for (const [file, text] of [['ci.yml', job('knowledge')], ['main-checks.yml', mainJob]]) {
+    assert.deepEqual(marginProblems(text), [], file);
+  }
+  // Proven against the definition that lost run 49071190257: one 15-minute bound for the job,
+  // none on the doctor step, no duration printed.
+  const before = job('knowledge')
+    .replace(/^ {4}timeout-minutes: \d+$/m, '    timeout-minutes: 15')
+    .replace(/(name: majordomus doctor[^\n]*\n(?: {8}#[^\n]*\n)*) {8}timeout-minutes: \d+\n/,
+      '$1')
+    .replace(/^ {10}echo "majordomus doctor: .*\n/m, '')
+    .replace(/(roadmap --json's\n {8}timeout-minutes: )\d+/, '$15');
+  assert.deepEqual(marginProblems(before), [
+    'the doctor step has no timeout-minutes of its own',
+    'the doctor step prints no duration',
+  ], 'the old definition: no own bound, no duration (its 10 bounded minutes fit 15)');
+  const tight = job('knowledge').replace(/^ {4}timeout-minutes: \d+$/m, '    timeout-minutes: 30');
+  assert.match(marginProblems(tight).join(), /outlast the job's 30/, 'a job bound without margin');
+});
+
+test('the knowledge job runs doctor in C numbers on any runner locale', () => {
+  // A defence for any runner (R066): lundra's runners, the job's host until R071, inherit
+  // LC_NUMERIC=hr_HR.UTF-8; the pinned Majordomus reads EPOCHREALTIME,
+  // whose separator follows the locale, and a comma there made doctor exit 1 at random (run
+  // 49098610686). The job's env pins the locale in both workflows.
+  const main = readFileSync(path.join(ROOT, '.github/workflows/main-checks.yml'), 'utf8');
+  const mainJob = main.slice(main.indexOf('\n  knowledge:\n') + 1)
+    .split(/\n {2}[a-z][\w-]*:\n/)[0];
+  for (const [file, text] of [['ci.yml', job('knowledge')], ['main-checks.yml', mainJob]]) {
+    const env = /^ {4}env:\n((?: {6}.*\n)+)/m.exec(text)?.[1] ?? '';
+    assert.match(env, /^ {6}LC_ALL: C\.UTF-8$/m, `${file}: the knowledge job sets LC_ALL`);
+  }
+  const bare = job('knowledge').replace(/^ {6}LC_ALL: .*\n/m, '');
+  assert.doesNotMatch(/^ {4}env:\n((?: {6}.*\n)+)/m.exec(bare)[1], /LC_ALL/,
+    'the check reads the line it guards');
+});
+
+test('R071: the knowledge job runs on a hosted runner in both workflows', () => {
+  // On lundra, shared at loads of 70 to 89, `majordomus plan roadmap --json` outlived its 180 s
+  // spawn bound twice in a row (run 49120400029, Main checks of 1845c21bd) after R065, R066 and
+  // a lost runner (R070); the job runs where the pinned Majordomus was measured to fit.
+  const main = readFileSync(path.join(ROOT, '.github/workflows/main-checks.yml'), 'utf8');
+  const mainJob = main.slice(main.indexOf('\n  knowledge:\n') + 1)
+    .split(/\n {2}[a-z][\w-]*:\n/)[0];
+  const runsOn = (text) => /^ {4}runs-on: (.+)$/m.exec(text)?.[1];
+  for (const [file, text] of [['ci.yml', job('knowledge')], ['main-checks.yml', mainJob]]) {
+    assert.equal(runsOn(text), 'ubuntu-24.04', `${file}: the knowledge job runs hosted`);
+  }
+  const lundra = job('knowledge').replace(/^ {4}runs-on: .+$/m,
+    '    runs-on: [self-hosted, linux, oscilla]');
+  assert.notEqual(runsOn(lundra), 'ubuntu-24.04', 'the check reads the line it guards');
+});

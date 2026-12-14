@@ -1,0 +1,39 @@
+id: U141
+milestone: M124
+serves:
+  - "one-instrument#nothing-obsolete"
+title: "The Synth's leave code that U133 left without callers goes"
+slug: "synth-leave-code-without-callers"
+priority: p3
+profile: implementation
+objective: "U133 (PR #651, owner decision Q114) made the leave policy keep the Synth armed across places, so synthLeave() in src/js/synth/ui.js and leave() in src/js/synth/studio-sink.js have no caller and the comment at src/js/synth/ui.js (~792) \"Leaving the Synth disarms it\" is stale. src/js/synth is a guarded path: a reviewer verdict is needed."
+why: "Coordinator reviews of PRs #651 (U133) and #647 (U126), 2026-11-24."
+scope:
+  - "src/js/synth/ui.js"
+  - "src/js/synth/studio-sink.js"
+  - "tests/"
+depends_on: []
+acceptance_criteria:
+  - "grep finds no definition of synthLeave or of the sink leave() in src/js/synth, and no comment saying leaving the Synth disarms it."
+  - "npm run verify and tests/browser/synth.cjs pass in three engines; a reviewer verdict (.ai/repo/reviews/<pr>.yaml) judges the guarded change."
+validation:
+  - "npm run verify"
+  - "node tests/browser/synth.cjs"
+evidence_required:
+  - "verified"
+created_at: 2026-11-24
+started_at: 2026-12-13T14:19:08Z
+started_event: sha256:15587f89f36374f2d301b13933712925ab5e6270ee7bfdf7245090371ea42a85
+updated_at: 2026-12-13T14:19:44Z
+verified_at: 2026-12-13T14:19:22Z
+verified_event: sha256:3af847f8bc9c557f49e97bbbbdb5aad101518dad77416e3e04f94e6b0b66bd69
+completed_at: 2026-12-13T14:19:44Z
+completed_event: sha256:d55210f2b556299e04cfe76acdc0dc8d706bc924c9a3a4920a054a410232f686
+evidence:
+  - covers: "verified"
+    type: ci
+    command: "grep -rnE 'synthLeave|leave[(][)]' src/js/synth; npm run verify; node tests/browser/synth.cjs (CI browser legs of #662)"
+    result: "Landed by #662, main 1845c21bd, served by Pages (index.html commit 1845c21bd, Public smoke chromium/firefox/webkit green, run 49119835359): no synthLeave or sink leave() in src/js/synth and no comment that leaving disarms; #662's six browser legs green in three engines (run 49102517530, firefox leg 1 and webkit leg 2 green on re-run after a runner timeout); reviewer verdict .ai/repo/reviews/662.yaml."
+    artifact: "https://github.com/korczis/oscilla/pull/662"
+    commit: 1845c21bd7d3787a8432a3d37ce2e95a636213a5
+    recorded_at: 2026-12-13T14:19:36Z
