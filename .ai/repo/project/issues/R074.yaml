@@ -1,0 +1,24 @@
+id: R074
+milestone: M011
+serves:
+  - "release-provenance#gate-runs-every-suite"
+title: "A reviewer computes a verdict's digest with the base branch's program, and trainTip's fallbacks are tested"
+slug: review-verdict-base-digest-and-fallbacks
+priority: p3
+profile: implementation
+objective: "Review of train #696 (verdict .ai/repo/reviews/696.yaml), findings R7 and R8. R7: .ai/repo/reviews/README.md and the header of scripts/review-verdict.mjs tell a reviewer to run the head's program for `content`; when a pull request adds to the GUARDED list (R069, R073), the head's program hashes more paths than the base branch's program CI runs, so a verdict carrying the head's digest is refused as stale (it happened on #685 and #696, each caught by the reviewer by hand). The program should print the base program's digest, or the README should say to run the base copy. R8: two fallbacks of trainTip() (walking HEAD^2 for an unnamed merge whose first parent is not in the base, and for a merge naming another number) have no test; mutating either passes all 38 review-verdict tests."
+why: "A reviewer instruction that yields a digest CI refuses costs a review round each time the guarded list grows."
+scope:
+  - "scripts/review-verdict.mjs"
+  - ".ai/repo/reviews/README.md"
+  - "tests/unit/review-verdict.test.mjs"
+depends_on:
+  - "R068"
+acceptance_criteria:
+  - "The documented way to compute `content` gives the digest CI's base program computes when the pull request adds a GUARDED entry; a unit test holds it."
+  - "Each of trainTip's two untested fallbacks has a unit test that fails when it is mutated."
+validation:
+  - "npm run verify"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-14
