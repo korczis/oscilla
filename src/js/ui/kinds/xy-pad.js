@@ -5,10 +5,12 @@
 // slider per axis (aria-valuetext in its unit). A drag previews live and ends in one commit;
 // the gate is open while the pad is touched (pointer, or Enter held on the surface) and closes
 // on release, blur, page hide and Escape; a focus the browser takes from a pad its place hid
-// keeps it (U142, Q114: focusLeaveEnds). A second touch point sets Y only. An integer axis is
-// a row of equal cells (the pad's scale steps). A disabled pad keeps its dashed frame and its
-// grid at reduced contrast and states its reason above its face (K167, S3). No store, no audio,
-// no timer: the consumer's callbacks do the rest.
+// keeps it (U142, Q114: focusLeaveEnds), and a held Enter keeps it across the click that takes
+// its focus to the navigation or to nothing (U149) only when that click changes the place (U154:
+// placeKeepsKeyed). A second touch point sets Y only. An integer axis is a row of equal cells
+// (the pad's scale steps). A disabled pad keeps its dashed frame and its grid at reduced contrast
+// and states its reason above its face (K167, S3). No store, no audio, no timer: the consumer's
+// callbacks do the rest.
 //
 // The view (S3, pure view: what the pad already sends, drawn): above the surface the gate LED
 // (ui/synth/led.js ledSvg, lit by the model's gate) and the reason of a disabled pad; on it the
@@ -30,8 +32,12 @@
 //   cursorPlace(x, y) -> { anchor, dx, dy }   where the readouts sit beside the point (0..1, y up)
 //   focusLeaveEnds({ inside, shown, keyed, toPlace }) -> whether a focus leaving the pad's
 //     group ends its gate
-//   mountXyPad(host, { label, description, cells, disabled, describedBy, readout,
+//   placeKeepsKeyed({ from, to, shown }) -> whether a held Enter whose focus a place target
+//     took still sounds once the click that took it has run (U154)
+//   mountXyPad(host, { label, description, cells, disabled, describedBy, readout, place,
 //     ...model options }) -> view: view.model, view.update(), view.destroy(), view.trail;
+//     place: () -> the identity of the place shown now (the consumer's workspace), read before
+//     and after a click that took a held Enter's focus; without it the pad's box decides;
 //     cells: [{ label, root }] drawn along X; describedBy: ids of the consumer's own lines that
 //     also describe the surface (K167: the first action), after the axes' description;
 //     readout { x(v), y(v) -> text | null, yEnds: [bottom, top] | () -> [bottom, top] | null }
@@ -177,7 +183,8 @@ export function cursorPlace(x, y) {
  * its own release (the captured pointerup, the Enter keyup, Escape, page hide). A gate held by
  * the Enter key (`keyed`, U149) also survives a focus the user's own place change takes while
  * the pad is still shown (`toPlace`: the navigation's link, or nothing, where WebKit puts the
- * focus of a link's mousedown); the key's keyup, heard on the document, still ends it. Any
+ * focus of a link's mousedown); the key's keyup, heard on the document, still ends it, and the
+ * click that took the focus ends it unless it changed the place (placeKeepsKeyed, U154). Any
  * other focus move ends it ('blur'), a held Enter's too when the focus went to another control
  * (K167).
  */
@@ -187,6 +194,18 @@ export const focusLeaveEnds = ({ inside, shown, keyed = false, toPlace = false }
 /** A focus target that belongs to a place change: none, or a navigation link (nav.*). */
 const placeTarget = (t) => !t || !!(typeof t.closest === 'function'
   && t.closest('[data-osc^="nav."]'));
+
+/**
+ * Whether a held Enter whose focus a place target took (focusLeaveEnds: nothing, or a
+ * navigation link, while the pad was shown) still sounds once the click that took it has run
+ * (U154). Only a place change keeps it: the place read before the click (`from`) differs from
+ * the one after it (`to`). A click on empty page or panel space, a WebKit button click (WebKit
+ * focuses no clicked button) or a click on the link of the place already shown changes no
+ * place, and the note ends as any blur ends it. Without a place reader (`from` and `to`
+ * undefined) the pad's box decides: kept only when the click hid it (not `shown`).
+ */
+export const placeKeepsKeyed = ({ from, to, shown }) =>
+  (from === undefined && to === undefined ? !shown : from !== to);
 
 const SLIDER = 'flex h-11 items-center justify-between gap-2 rounded-lg border border-solid '
   + 'border-gray-300 bg-gray-50 px-3 text-xs text-gray-900 focus:outline-none focus-visible:ring-2 '
@@ -229,7 +248,7 @@ const pct = (f) => `${(100 * f).toFixed(3)}%`;
 
 export function mountXyPad(host, opts) {
   const { label, description = '', cells = [], disabled = null, describedBy = [],
-    readout = {} } = opts;
+    readout = {}, place = null } = opts;
   const model = createXyModel(opts);
   const uid = `xy-pad-${(mounted += 1)}`;
   const n = Math.max(1, cells.length);
@@ -313,6 +332,8 @@ export function mountXyPad(host, opts) {
   let pressing = false; // a pointer is focusing the surface: that focus is not the keyboard's
   let keyGate = false; // Enter on the surface opened the gate
   let keyUp = null; // the Enter keyup's listener while a hidden pad keeps a keyed gate (U142)
+  let placeClick = null; // the window click listener judging a kept keyed gate (U154)
+  const placeNow = () => (typeof place === 'function' ? place() : undefined);
 
   /** The point drawn: the touch point under a pointer, else the value (its cell's centre). */
   const point = () => raw || model.fraction();
@@ -394,6 +415,8 @@ export function mountXyPad(host, opts) {
       keyGate = false;
       if (keyUp) keyUp();
       keyUp = null;
+      if (placeClick) placeClick();
+      placeClick = null;
       raw = null;
       primary = null;
       trail.clear();
@@ -493,14 +516,30 @@ export function mountXyPad(host, opts) {
       const inside = group.contains(e.relatedTarget);
       const keyed = model.gated && keyGate;
       const toPlace = placeTarget(e.relatedTarget);
-      if (focusLeaveEnds({ inside, shown: boxed(), keyed, toPlace })) {
+      const isShown = boxed();
+      if (focusLeaveEnds({ inside, shown: isShown, keyed, toPlace })) {
         model.end('blur');
-      } else if (!inside && keyed && !keyUp) {
-        // The focus left with the Enter key held (U142: the place hid the pad; U149: a click on
-        // the navigation took it first): the key's own release still ends it, wherever the
-        // focus is now.
+        return;
+      }
+      if (inside || !keyed) return;
+      // The focus left with the Enter key held (U142: the place hid the pad; U149: a click on
+      // the navigation took it first): the key's own release still ends it, wherever the
+      // focus is now.
+      if (!keyUp) {
         keyUp = on(host.ownerDocument || document, 'keyup', (k) => {
           if (k.key === 'Enter') model.gate(false);
+        });
+      }
+      // U154: taken from a shown pad, it is kept only if the click that took it changes the
+      // place. The click's own handler (the navigation's setWorkspace) has run by the time it
+      // bubbles to the window.
+      if (isShown && !placeClick) {
+        const from = placeNow();
+        placeClick = on(window, 'click', () => {
+          if (placeClick) placeClick();
+          placeClick = null;
+          if (model.gated && keyGate
+            && !placeKeepsKeyed({ from, to: placeNow(), shown: boxed() })) model.end('blur');
         });
       }
     }),
