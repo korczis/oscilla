@@ -48,6 +48,13 @@ git fetch origin
 node scripts/review-verdict.mjs --content --list  # at the head that was reviewed
 ```
 
+Which paths are guarded is the list of the base branch's copy of the program, because CI
+judges with that copy: `--content` reads `GUARDED` from `origin/main:scripts/review-verdict.mjs`
+(`--base-branch` or `--base` names another) and says on stderr which list it used. A pull
+request that adds a guarded path (R069, R073) is judged by the base's shorter list until it
+lands; the head's own list, which `--own-list` selects, gives a digest CI refuses as stale
+(#685, #696; R074).
+
 It names what the pull request changes, not the head's tree, so it does not move with `main`:
 
 | after the review | the verdict |
@@ -116,6 +123,10 @@ node scripts/review-verdict.mjs --pr <number>     # the committed head against o
 gh pr view <number> --json title,body,headRefName > pr.json
 node scripts/review-verdict.mjs --pr <number> --pr-json pr.json   # a train, with its members
 ```
+
+`--pr` judges with the same list as `--content`, the base copy's (stderr names it), so it
+accepts the digest `--content` printed, as CI does (#696 R9); `--own-list` judges with the
+running copy's list instead.
 
 ## Audits
 

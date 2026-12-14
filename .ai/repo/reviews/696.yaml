@@ -1,0 +1,300 @@
+# Review verdict for pull request #696 (train/2026-12-14b, merge train of #694 and #695): the
+# train's own verdict on its whole guarded diff. #694 (ci/r068-member-reason: ee4c83964, R068)
+# and #695 (ci/r073-ci-install-lines: 94a210695 and 76d996cda, R073, on top of a merge of #691,
+# which rides train #693 ahead of this one) each have no verdict of their own. Judged at
+# 760338a8a on merge base 000a7bb5d (origin/main), 2026-12-14, in the train worktree
+# ~/dev/oscilla-wt/train/2026-12-14b, read-only apart from this file.
+#
+# Reviewer: an independent reviewer subagent of Claude Code (Opus 5.5), dispatched to review the
+# train. It wrote none of ee4c83964, 94a210695, 76d996cda, #691's commits nor the train's
+# merges 06d6abd87 and 760338a8a.
+#
+# The digest. CI judges with the base branch's program (.github/scripts/base-rule.sh), and
+# main's GUARDED does not yet hold tests/unit/ci-install.test.mjs, so the content CI computes
+# is 5d72d33c... over 3 guarded paths: .github/scripts/ci-install.sh, scripts/review-verdict.mjs,
+# tests/unit/review-verdict.test.mjs (git archive of origin/main scripts/, run with --repo on
+# this head). The head's own program gives d6cda266... over 4 (the same plus the ci-install
+# test); that digest would be refused in CI as stale, so this verdict records the base's.
+# Simulated landing of train 2026-12-14a first: the head merged with origin/train/2026-12-14a
+# (no conflict) and judged by that branch's program against it gives 5d72d33c... again, so the
+# verdict stands once #693 is on main and this train has merged it. See R7.
+#
+# #694, R068. memberGuardedPaths reads the train's first-parent merges since the base whose
+# subject names a member (the skill's "Merge #n (branch) into train/date" or GitHub's "Merge
+# pull request #n from ..."), diffs each against its first parent and keeps the train's guarded
+# paths; a member merged twice gets the union, an unnamed member falls back to "judged by the
+# train's verdict ... share not known". It only changes what is printed, never the outcome:
+# the train verdict is still required whenever the train changes a guarded path. Run on this
+# train with the head program: #694 is attributed its 2 guarded paths and #695 its 4 (both
+# true: 76d996cda edits the GUARDED list and its test, and #691's script arrives through #695's
+# merge). The new tests fail on main's program (5 of 33, among them the three R068 checks and
+# the GUARDED list), so the criterion is held locally. But in CI HEAD is GitHub's merge of the
+# train onto main (pull_request merge ref, or the queue's merge), whose first parent is the base:
+# the walk finds no train merge, and every member is printed "no merge commit of the train names
+# #n", which is false. Reproduced on a scratch clone with a merge 28fdf77de of 760338a8a onto
+# 000a7bb5d. R1. Cost is one git log plus one git diff per named merge; no concern.
+#
+# #695, R073. drop_foreign_sources now reads /etc/apt/sources.list, every *.list (one-line:
+# foreign deb and deb-src lines commented out, options such as [arch=...] judged with the line)
+# and every *.sources (deb822: paragraph mode, URIs with continuation lines, an Enabled: no
+# stanza left alone, a foreign stanza's Enabled lines dropped and Enabled: no appended). A file
+# with no Ubuntu entry is moved aside whole; a mixed one is copied to <name>.oscilla-disabled
+# and rewritten in place (cp onto the existing file keeps its owner and mode). Under set -euo
+# pipefail the counts come through read from a process substitution with || true and are
+# validated before use, an unmatched glob is skipped by -f, and the sourced guard returns before
+# the case. Exercised in ubuntu:24.04 (mawk 1.3.4) as root over ubuntu.sources (two stanzas, a
+# comment header), a microsoft-prod list with options, a mixed list with an indented deb-src,
+# a deb822 file with a mixed-URI stanza and a multi-line URIs foreign stanza, an Enabled: no
+# stanza and a comment-only sources.list: run twice, exit 0 both times, the second run changes
+# nothing (idempotent for the browser-then-apt double call in one job); apt-get update
+# --print-uris (offline) then reads archive and security, and the foreign URI of the mixed-URI
+# stanza (R3). apt printed no notice for the .oscilla-disabled copies. The regex under mawk
+# matches mirror+file: and azure.archive.ubuntu.com and not esm.ubuntu.com. Nothing a runner
+# needs is lost: every caller is an ubuntu-24.04 hosted job and no other step runs apt.
+# bash -n and shellcheck: clean. No added line in scripts/, .github/, tests/unit/ or the skill
+# is over 100 characters.
+#
+# The rule. review-verdict.v4.md differs from v3 only in the version, the guarded list (adds
+# tests/unit/ci-install.test.mjs) and its history; v3 is deprecated; the rules index row moves
+# to v4; R031, R033 and R052 (open, the future fail-closed version) move to v5, as #690's R2 asked.
+#
+# Mutations (each restored with git checkout). ci-install.sh, under tests/unit/ci-install.test:
+# foreign line kept (2 fail), old Enabled kept (1), sources.list not read (1), no tolower (2),
+# no backup copy (3), no rewrite (3), security dropped (2), mirror+file dropped (2): caught;
+# the Enabled: no skip removed, the URIs continuation removed, only unindented deb lines
+# matched: survive (R4). review-verdict.mjs, under its test: GitHub subject unread (1), no
+# guarded-path filter (2), diff against the base not the first parent (2), the none-needed
+# branch dropped (2), ci-install test unguarded (2): caught; --first-parent dropped, a second
+# merge overwriting the first, non-member numbers kept: survive (R2).
+#
+# Checks at 760338a8a (Node 22.20.0, Majordomus 1.0.1): node --test tests/unit/ci-install.test.mjs
+# tests/unit/review-verdict.test.mjs 39/39; knowledge-integrity, plan-yaml-strict, ci-workflows,
+# base-rule, yaml-subset, docs-derived, repo-hygiene 123/123; majordomus plan validate 0
+# failures. R073.yaml is not in this tree (it rides #693); its criteria are met here.
+#
+# The first review (above, at 760338a8a, committed as a1a3f3420) found R1 (P2), R2-R4 and R7
+# (P3) open, R5 and R6 closed, verdict merge, content 5d72d33c... (main's program).
+#
+# Re-judged at b0dcf678b, 2026-12-14, by the same reviewer, after the builders answered: two
+# new member merges on top of a1a3f3420, b8a3f9ad0 (Merge #694, bringing 53ee1fc3f) and
+# b0dcf678b (Merge #695, bringing 7c308ef69). The reviewer built neither.
+#
+# 53ee1fc3f (#696 R1, R2). trainTip() picks where the train's first-parent walk starts: the
+# PR JSON's headRefOid when HEAD contains it (the CLI now reads it; the CI step already asks
+# gh for it); else, for a two-parent HEAD, its second parent when the subject names this pull
+# request (the queue's "Merge pull request #696 from ...") or names none and its first parent
+# is in the base (the pull_request ref's "Merge <sha> into <sha>"); else HEAD itself (a train
+# head whose last commit is "Merge #n ..." or a merge of main). R1 reproduced against the new
+# head on a scratch clone: the pull_request merge ref without headRefOid, the same with
+# headRefOid, the queue subject, and the plain train head all print #694 with its 2 guarded
+# paths and #695 with its 4 (both true; #694 is merged twice and keeps the union). R1 closed.
+# New tests: the merge ref, the queue by headRefOid and by subject, a merge inside a member's
+# branch, a member merged twice, a non-member number. Mutations, each now caught: dropping
+# --first-parent (1 fail), a second merge overwriting the first (2), non-member numbers kept
+# (1), trainTip not used (2), headRefOid ignored (1), the queue subject ignored (1), the CLI
+# dropping headRefOid (1). R2 closed. Two of trainTip's guards survive: walking HEAD^2 for an
+# unnamed merge whose first parent is not in the base (a train head ending in a merge of
+# main), and for a merge naming another number (a train head ending in a member's merge):
+# 38/38 pass with either. Wrong there, the output falls back to "share not known" on a local
+# run; CI is not affected. R8.
+#
+# 7c308ef69 (#696 R3, R4). filter_deb822 now splits each URIs field (continuation lines
+# included) into URIs; a stanza with only Ubuntu URIs is kept, one with only foreign URIs is
+# set Enabled: no as before, and a mixed one counts as both and is rewritten with a single
+# "URIs:" line of its Ubuntu URIs, its continuation lines dropped and every other line kept.
+# Continuation lines after another field (an embedded Signed-By key) are not read as URIs and
+# survive the rewrite. In ubuntu:24.04 (mawk 1.3.4), twice over the first review's fixtures
+# plus a stanza with an embedded key: exit 0, the second run silent; apt-get update
+# --print-uris (offline) now reads only archive and security. R3 closed. New tests: the mixed
+# stanza (URIs line and continuation line), an Enabled: no stanza untouched, an indented deb
+# line. Mutations, each now caught: the Enabled: no skip removed (1), continuation not read
+# (1), continuation kept in the rewrite (1), only unindented deb matched (1), a mixed stanza
+# disabled whole (1), foreign URIs not counted (3). R4 closed. The header re-wrap is comment
+# text only. The mixed-stanza test fails on a1a3f3420's script; the two R1 tests fail on
+# a1a3f3420's program. bash -n and shellcheck clean; no added line over 100 characters.
+#
+# The digest, recomputed at b0dcf678b with main's program (git archive of origin/main
+# scripts/): b1649ffc... over the same 3 guarded paths (.github/scripts/ci-install.sh,
+# scripts/review-verdict.mjs, tests/unit/review-verdict.test.mjs); the head's program gives
+# 516dd923... over 4 (R7). With origin/train/2026-12-14a (9c46d1889, which leaves the program
+# unchanged) merged in on a scratch clone, no conflict, its program against it: b1649ffc...
+#
+# Checks at b0dcf678b (Node 22.20.0, Majordomus 1.0.1): node --test on ci-install and
+# review-verdict 47/47 (9 + 38); knowledge-integrity, plan-yaml-strict, ci-workflows,
+# base-rule, yaml-subset, docs-derived, repo-hygiene 123/123.
+#
+# Re-judged at 65afa1eec on merge base a878c9333 (origin/main), 2026-12-14, by an independent
+# reviewer subagent of Claude Code (Opus 5.5) that built none of it. Since b0dcf678b the
+# train committed the second verdict (b1dca0fc4), merged origin/main (0827e3969: #672 and
+# train #693, all on main, so outside the train's diff), merged #698 (ef3754d25, chore/plan-
+# 672-done: plan records R074, U149 and U156 only, no guarded path) and #700 (65afa1eec,
+# ci/r074-base-digest, commit 5c819c534: R074, this verdict's R7 and R8). Members are now
+# #694, #695, #698 and #700; none has a verdict of its own.
+#
+# 5c819c534 (#696 R7). `--content` now reads GUARDED from <base-branch>:scripts/review-
+# verdict.mjs (or <base>:, given --base) with guardedOf(), a regex over the source of
+# `export const GUARDED = [...]` that drops line comments, and hashes with that list;
+# `--own-list`, or a base with no readable copy, uses the running copy's. stdout stays the
+# digest and the paths, the list used goes to stderr; no caller parses --content's stderr
+# (the tests now read stdout alone). Run here: the head program's --content, main's program
+# copied out as the task's command, and .github/scripts/base-rule.sh origin/main ... all give
+# f8e75a7f... over the same 3 paths; --own-list gives a9439f43... over 4 (adds
+# tests/unit/ci-install.test.mjs). guardedOf on main's copy equals main's GUARDED (the test
+# pins it for this copy). R7 closed for --content, but see R9.
+#
+# 5c819c534 (#696 R8). Two tests: a train head that is a merge of main, and one that is its
+# merge of the last member; both assert each member's own reason. Mutating either trainTip
+# fallback to walk HEAD^2 now fails one test each. R8 closed.
+#
+# Mutations of scripts/review-verdict.mjs under tests/unit/review-verdict.test.mjs (43 tests,
+# each restored with git checkout): base list never read (1 fail), --own-list ignored (1),
+# programRef fixed to origin/main (2), isGuarded ignoring its list (1), reviewedContent ignoring
+# its list (1), comments not stripped in guardedOf (1), the "differs" note dropped (1), trainTip
+# unnamed merge to HEAD^2 (1), trainTip other-number merge to HEAD^2 (1): caught. Survive 43/43:
+# --base-branch read before --base for programRef, and an empty base list kept as [] instead
+# of null (R10).
+#
+# The digest at 65afa1eec, with main's program exactly as CI runs it (git show
+# origin/main:scripts/review-verdict.mjs, run with --content --list --head HEAD --base-branch
+# origin/main): f8e75a7f... over .github/scripts/ci-install.sh, scripts/review-verdict.mjs,
+# tests/unit/review-verdict.test.mjs.
+#
+# Checks at 65afa1eec (Node 22.20.0, Majordomus 1.0.1): node --test
+# tests/unit/review-verdict.test.mjs 43/43; npm run verify at 7c1a14d06 (this verdict's first
+# commit): 6217 tests, 6214 pass, 1 fail, 2 skipped; doctor 0 failures. The failure is R12.
+# The head copy's own `--pr 696` refuses this verdict (it hashes with its own, longer list:
+# R9); the base copy via base-rule.sh, which is what CI runs, accepts it.
+#
+# Re-judged a third time at 060b3a459 on merge base a878c9333 (origin/main), 2026-12-14, by
+# the same reviewer, who built none of it. Since 4426b8cb7 one merge: 060b3a459, "Merge #700
+# (ci/r074-base-digest) into train/2026-12-14b", the second merge naming #700, bringing
+# 3341424e2 (R9, R10). Members: #694, #695, #698, #700.
+#
+# 3341424e2. judgingList() picks the list a run judges with: the copy at <base> when given,
+# else at <base-branch>, else this copy's own (--own-list, or no readable list at that ref);
+# the CLI prints its note on stderr in both modes and passes the list to reviewVerdict(),
+# whose guarded filter, member attribution and reviewedContent() all use it. Run here, the head
+# copy's `--pr 696` now judges with main's list (stderr says so) and computes 378db431..., the
+# digest main's program gives. tests/unit/base-rule.test.mjs: the edited copy run from the
+# head now judges with main's list and sees the audio path; only --own-list keeps its own.
+# guardedOf already returned null for an empty list; tests now hold it. Docs: the reviews
+# README, review-a-guarded-pr step 6 and merge-train step 10 say --pr judges with the base list.
+#
+# How CI judges, simulated on a scratch clone. Today main's copy (a878c9333, without R074)
+# judges with its own list: on GitHub's pull_request merge ref of 060b3a459 onto a878c9333
+# with --base-branch origin/main, and on a queue merge "Merge pull request #696 ..." with
+# --base-branch HEAD^1, both compute 378db431... over 4 paths. Once #700 is on main, main's
+# copy reads the list at --base-branch: on pull_request that is origin/<base>, the copy that
+# runs, so nothing changes; on merge_group it is DIFF_BASE, HEAD^1, the queue's state with the
+# pull requests ahead. Reproduced: with the R074 program as main M, a pull request P adding
+# docs/x-limits.md, and a pull request A ahead of it that adds that path to GUARDED, the
+# pull_request run of P says "no verdict needed" and the merge_group run (HEAD^1 = queue merge
+# of A onto M) refuses P without a verdict, its stderr naming HEAD^1's sha as "the copy CI
+# runs", which it is not. R13.
+#
+# R068 with two merges naming #700. With a 4-member pr.json (#694, #698, #700, #695) the head
+# program, on the train head, on the pull_request merge ref without headRefOid and on the
+# queue merge with headRefOid, prints the same reasons: #694 2 guarded paths
+# (scripts/review-verdict.mjs, tests/unit/review-verdict.test.mjs), #698 none needed, #700 3
+# (the union of its two merges: scripts/review-verdict.mjs, tests/unit/base-rule.test.mjs,
+# tests/unit/review-verdict.test.mjs), #695 3 (.github/scripts/ci-install.sh and the two
+# review-verdict files; tests/unit/ci-install.test.mjs is not on main's list). Each path once
+# per member, none attributed to #698.
+#
+# Mutations of scripts/review-verdict.mjs under tests/unit/review-verdict.test.mjs and
+# tests/unit/base-rule.test.mjs (52 tests; each restored with git checkout), all caught: --pr
+# guarded filter on the own list (2 fail), --pr content on the own list (1), CLI not passing the
+# list to reviewVerdict (3), --base-branch read before --base (1), an empty list kept as [] (1),
+# --own-list ignored (4), the stderr note dropped (4), trainTip's unnamed merge to HEAD^2 (1),
+# a member merged twice keeping only its last merge (2).
+#
+# The digest at 060b3a459 with main's program exactly as CI runs it (git show
+# origin/main:scripts/review-verdict.mjs, --content --list --head HEAD --base-branch
+# origin/main): 378db431... over .github/scripts/ci-install.sh, scripts/review-verdict.mjs,
+# tests/unit/base-rule.test.mjs, tests/unit/review-verdict.test.mjs; the head copy's --content
+# gives the same, --own-list gives dba5a514... over 5.
+#
+# Checks at 060b3a459 (Node 22.20.0, Majordomus 1.0.1): review-verdict and base-rule tests
+# 52/52; npm run verify: 6220 tests, 6217 pass, 1 fail, 2 skipped. The failure is P018
+# (zmeny/index.html 483612 B against 480000), R12's, left to #699.
+#
+# Findings:
+# - R1 (P2, closed): the member attribution walks the train under GitHub's merge ref and the
+#   queue's merge (trainTip), reproduced and held by two tests.
+# - R2 (P3, closed): --first-parent, the union of a member merged twice and the member filter
+#   are each held by a test (mutations caught).
+# - R3 (P3, closed): a mixed-host deb822 stanza keeps only its Ubuntu URIs; apt reads no
+#   foreign URI after the filter.
+# - R4 (P3, closed): the Enabled: no skip, URIs continuation lines and an indented deb line are
+#   each held by a test (mutations caught).
+# - R5 (P3, closed): #691 and #693 R2: tests/unit/ci-install.test.mjs is guarded (rule v4).
+# - R6 (P3, closed): #691 and #693 R3: mixed files filtered by line and stanza, sources.list read.
+# - R7 (P3, closed at 65afa1eec by #700): `--content` computes with the base copy's GUARDED,
+#   says so on stderr, and a test holds that the base copy CI runs accepts the printed digest.
+# - R8 (P3, closed at 65afa1eec by #700): both trainTip fallbacks are held by a test each
+#   (mutations caught).
+# - R9 (P3, closed at 060b3a459 by #700, 3341424e2): --pr judges with judgingList's base list,
+#   so the head copy's local check accepts the digest --content prints; two tests, mutations
+#   caught. As first found:
+#   `--pr` mode still hashes with the running copy's GUARDED
+#   (scripts/review-verdict.mjs:363 and :435), so the documented local check run from the head
+#   (.ai/repo/reviews/README.md "Checking one locally", review-a-guarded-pr step 6 and its
+#   finish --verify-command, merge-train step 10 "Check the whole train as CI will") refuses
+#   the digest `--content` now prints whenever a pull request lengthens GUARDED, as here
+#   (a9439f43 against f8e75a7f). CI is not affected. Fix: read the base list in --pr mode too,
+#   or document `.github/scripts/base-rule.sh origin/<base> scripts/review-verdict.mjs --pr`.
+# - R10 (P3, closed at 060b3a459 by #700, 3341424e2): --base before --base-branch and the
+#   empty list are each held by a test (mutations caught); reading the list at <ref> is the
+#   documented behaviour, and its CI side is R13. As first found:
+#   with --base <ref> the list is read from <ref> (scripts/review-verdict.mjs:536),
+#   which is the merge base when a reviewer passes one, while CI runs origin/<base>'s tip; and
+#   that precedence is untested (reading --base-branch first passes 43/43). guardedOf returning
+#   [] for an empty list (:143) is untested too.
+# - R11 (P3, open): PR #696's title and member table on GitHub still name only #694 and #695;
+#   #698 and #700 must be added before the push, or CI and the reviewer of the landing see two
+#   unlisted merged members.
+# - R12 (P2, closed at 060b3a459 as handled outside the train, see its state below): first
+#   found at 65afa1eec: tests/unit/landing-lab.test.mjs:276 (P018 ceilings) fails at 65afa1eec:
+#   zmeny/index.html is 483019 B against its 480000 ceiling (483153 with this verdict). The page
+#   lists every commit since v3.43.0; main a878c9333 (21 such commits) and the train before
+#   its merge of main (b1dca0fc4) each pass, the merge 0827e3969 is already 481947 B. CI's unit
+#   job, on the train merged with main, will fail the same way. Not guarded content and not
+#   #700's: release main first (fewer unreleased commits) or raise the ceiling with a reason.
+#   State at 060b3a459: handled outside the train, not a train finding. #699 bounds the page to
+#   300 listed commits and lands on main first; the train then merges main. P018 still fails
+#   at this head until that merge. Closed here for that reason.
+# - R11 state at 060b3a459: the coordinator reports the title and table fixed locally, to be
+#   pushed with the train; GitHub still shows the old body, so it stays open until pushed.
+# - R13 (P3, open): once #700 is on main, merge_group judges with HEAD^1's list, not the copy
+#   that runs. CI passes --base-branch "$DIFF_BASE" (.github/workflows/ci.yml:512), which on
+#   merge_group is HEAD^1, and judgingList (scripts/review-verdict.mjs:159-160) reads the list
+#   there. A pull request ahead in the queue that changes GUARDED changes the list the entry
+#   behind it is judged with, so its pull_request and merge_group runs can disagree (reproduced:
+#   "no verdict needed" against "REFUSED"), and the stderr note calls HEAD^1's copy "the copy
+#   CI runs". Widening fails closed and narrowing matches what lands, so the gate stays
+#   sound, but nothing tests the merge_group case and the note is false there. Fix: make the
+#   base copy that base-rule.sh runs use its own list (an environment variable base-rule.sh
+#   sets, ignored by older copies, keeps ci.yml's command line), or document and test HEAD^1.
+#
+# Verdict: merge. No P0, P1 or P2 is open; R11 and R13 are P3 and touch neither CI's digest
+# for this train nor the gate's outcome today (main's copy judges it).
+
+schema: review-verdict/v1
+pr: 696
+verdict: merge
+reviewer: "independent reviewer subagent of Claude Code (Opus 5.5), re-judged at 060b3a459, built none of ee4c83964, 94a210695, 76d996cda, 53ee1fc3f, 7c308ef69, 5c819c534, 3341424e2, #691, #698 nor the train merges 06d6abd87, 760338a8a, b8a3f9ad0, b0dcf678b, 0827e3969, ef3754d25, 65afa1eec and 060b3a459"
+content: 378db4310dc7f06d2bfc2bdb4269aae7f1b703a6b799301f83297021704e64c5
+findings:
+  - { id: R1, severity: P2, status: closed, title: "R068 attribution walks the train under GitHub's merge ref and the queue's merge (trainTip); reproduced, two tests" }
+  - { id: R2, severity: P3, status: closed, title: "R068 tests now hold --first-parent, a member merged twice and the member filter (mutations caught)" }
+  - { id: R3, severity: P3, status: closed, title: "a mixed-host deb822 stanza keeps only its Ubuntu URIs; apt reads no foreign URI after the filter" }
+  - { id: R4, severity: P3, status: closed, title: "ci-install tests hold the Enabled: no skip, URIs continuation lines and an indented deb line" }
+  - { id: R5, severity: P3, status: closed, title: "#691/#693 R2: tests/unit/ci-install.test.mjs is guarded by rule v4, proven against main's program" }
+  - { id: R6, severity: P3, status: closed, title: "#691/#693 R3: mixed files filtered by line and stanza, /etc/apt/sources.list read; fails on #691's script" }
+  - { id: R7, severity: P3, status: closed, title: "--content now hashes with the base copy's GUARDED, the list CI judges with (#700, R074); test holds it" }
+  - { id: R8, severity: P3, status: closed, title: "trainTip's fallbacks to HEAD are each held by a test (#700, R074; mutations caught)" }
+  - { id: R9, severity: P3, status: closed, title: "--pr judges with the base copy's list like --content (judgingList, 3341424e2); the local check accepts the printed digest" }
+  - { id: R10, severity: P3, status: closed, title: "--base before --base-branch and guardedOf's empty list are each held by a test (3341424e2; mutations caught)" }
+  - { id: R11, severity: P3, status: open, title: "PR #696's title and member table on GitHub name only #694 and #695; fixed locally, open until pushed" }
+  - { id: R12, severity: P2, status: closed, title: "not a train finding: P018 zmeny ceiling handled by #699 (300 listed commits) landing first; the train then merges main" }
+  - { id: R13, severity: P3, status: open, title: "after #700 lands, merge_group judges with HEAD^1's GUARDED (DIFF_BASE), not the running base copy's; untested, and stderr mislabels it" }
