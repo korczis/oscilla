@@ -19,7 +19,8 @@ const PROGRAMS = ['scripts/review-verdict.mjs', 'scripts/fail-first.mjs',
 const real = (rel) => readFileSync(path.join(ROOT, rel), 'utf8');
 
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
-for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'NODE_TEST_CONTEXT']) delete ENV[k];
+for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'NODE_TEST_CONTEXT',
+  'REVIEW_VERDICT_RUNS_AS']) delete ENV[k];
 
 const sh = (repo, ...args) => {
   const r = spawnSync('bash', [WRAPPER, ...args], { cwd: repo.dir, encoding: 'utf8', env: ENV });
@@ -134,4 +135,38 @@ test('a program started through a symlinked directory still runs, not exit 0 unr
   const rules = spawnSync(process.execPath, [path.join(dir, 'scripts', 'ci-workflow-rules.mjs')],
     { encoding: 'utf8', env: ENV });
   assert.match(rules.stdout + rules.stderr, /project\.ci-bounded:/);
+});
+
+test('R075: in the merge queue the base copy judges with its own list, not HEAD^1\'s', (t) => {
+  // main guards the audio engine. A pull request ahead in the queue lengthens GUARDED by
+  // src/value.mjs; the queue's merge of it is HEAD^1 of the one behind, which changes
+  // src/value.mjs and carries no verdict. CI (.github/workflows/ci.yml) runs main's copy with
+  // --base-branch "$DIFF_BASE", HEAD^1 there. main's copy does not guard src/value.mjs, so
+  // the pull_request run needs no verdict, and the merge_group run must not refuse it.
+  const repo = fixture(t);
+  repo.git('checkout', '-q', 'main');
+  repo.branch('ahead');
+  const longer = real('scripts/review-verdict.mjs').replace("  'src/js/audio/*',\n",
+    "  'src/js/audio/*',\n  'src/value.mjs',\n");
+  assert.notEqual(longer, real('scripts/review-verdict.mjs'));
+  repo.commit('guard the value', { 'scripts/review-verdict.mjs': longer });
+  repo.branch('queue');
+  const queueBase = repo.git('rev-parse', 'HEAD');
+  repo.git('checkout', '-q', 'pr');
+  repo.commit('change the value', { 'src/value.mjs': 'export const value = () => 2;\n' });
+  const prHead = repo.git('rev-parse', 'HEAD');
+  // the pull_request run: main is the base branch
+  const pr = sh(repo, 'main', 'scripts/review-verdict.mjs', ...VERDICT);
+  assert.equal(pr.status, 0, pr.out);
+  assert.match(pr.out, /no verdict needed/);
+  // the merge_group run: HEAD is the queue's merge of the pull request onto HEAD^1
+  repo.git('checkout', '-q', 'queue');
+  repo.git('merge', '-q', '--no-ff', '-m', 'queue merge', prHead);
+  const queued = sh(repo, 'main', 'scripts/review-verdict.mjs', '--pr', '42', '--head', 'HEAD',
+    '--base-branch', queueBase);
+  assert.equal(queued.status, 0, queued.out);
+  assert.match(queued.out, /no verdict needed/);
+  assert.match(queued.out,
+    /guarded list of main \([0-9a-f]{12}\)'s scripts\/review-verdict\.mjs, the copy that runs/);
+  assert.doesNotMatch(queued.out, /the copy CI runs/);
 });

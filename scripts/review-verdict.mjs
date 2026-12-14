@@ -38,7 +38,9 @@
 // digest `--content` prints. A pull request that adds to the list (R069, R073) is judged by
 // the base's shorter list until it lands, and the head's own list would give a digest CI
 // refuses as stale (#685, #696; R074). `--own-list` uses the list of the copy that runs, in
-// either mode, and so does a base with no readable list.
+// either mode, and so does a base with no readable list. Run by base-rule.sh, the copy is told
+// whose it is (REVIEW_VERDICT_RUNS_AS) and judges with its own list: in the merge queue the
+// --base-branch is HEAD^1, whose list may be longer than the copy's (R075).
 // Whether the reviewer is independent of the builder is not something this program can know.
 //
 // A train (.ai/repo/skills/merge-train/SKILL.md, ADR 0055) is also judged by its members' own
@@ -154,9 +156,18 @@ export function guardedAt(repo, ref) {
 /**
  * The guarded list a run judges with (R074): the base's copy's, the one CI runs, read from
  * <base> when given and from <baseBranch> otherwise; this copy's own with `ownList`, or when the
- * base has no readable list. `note` says which, for stderr.
+ * base has no readable list. `runsAs` names the ref whose copy this is when
+ * .github/scripts/base-rule.sh runs it (REVIEW_VERDICT_RUNS_AS, R075): this copy IS the base's,
+ * so its own list judges, whatever <baseBranch> says. In the merge queue <baseBranch> is HEAD^1
+ * (main plus the pull requests ahead), whose list is not the one of the copy that runs.
+ * `note` says which, for stderr.
  */
-export function judgingList(repo, { base, baseBranch = 'origin/main', ownList = false } = {}) {
+export function judgingList(repo, { base, baseBranch = 'origin/main', ownList = false,
+  runsAs = '' } = {}) {
+  if (runsAs && !ownList) {
+    return { guarded: GUARDED, ref: null, note: `review-verdict: guarded list of ${runsAs}'s`
+      + ' scripts/review-verdict.mjs, the copy that runs (.github/scripts/base-rule.sh)' };
+  }
   const ref = base || baseBranch || 'origin/main';
   const baseList = ownList ? null : guardedAt(repo, ref);
   if (!baseList) {
@@ -548,8 +559,10 @@ if (isMain) {
     }
     // CI judges with the base branch's copy of this program, so its list is the one that
     // counts, in both modes (R074; #696 R9); stderr says which list was used.
+    // base-rule.sh names the ref whose copy runs (R075), so the list judging a merge-queue
+    // run is that copy's and not the one at --base-branch (HEAD^1 there).
     const judging = judgingList(opts.repo, { base: opts.base, baseBranch: opts.baseBranch,
-      ownList });
+      ownList, runsAs: process.env.REVIEW_VERDICT_RUNS_AS || '' });
     console.error(judging.note);
     if (contentOnly) {
       const head = git(opts.repo, ['rev-parse', '--verify', `${opts.head || 'HEAD'}^{commit}`]);
