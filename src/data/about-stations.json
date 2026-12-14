@@ -331,8 +331,11 @@
       "datetime": "2026-12-13T21:15:38+01:00"
     },
     {
+      "release": "3.44",
       "title": "Jedna tabulka cílů přehrávání a držený Enter, který přežije změnu místa",
-      "summary": "Mezerník i Přehrát ve stavovém řádku se řídí jednou tabulkou cílů přehrávání pro každé místo: v Sekvenceru spouští a zastavuje sekvenci, ve Studiu transport, v Synthu ho připraví a v Měření spustí hlavní akci, kde nic nehraje, tlačítko zmizí, a Zastavit utiší vše, co zní; Sonda má od tabletu výš ikonu v navigační liště, takže údaj stavového řádku si drží šířku; držený Enter na XY padu přežije jen klik, který opravdu změní místo, jedno stisknutí Enter na odkazu aktuálního místa funguje jako jeho klik a jen jeho automatické opakování se nepočítá; změna místa se čtečce obrazovky ohlásí jednou a jen tehdy, když se něco změnilo"
+      "summary": "Mezerník i Přehrát ve stavovém řádku se řídí jednou tabulkou cílů přehrávání pro každé místo: v Sekvenceru spouští a zastavuje sekvenci, ve Studiu transport, v Synthu ho připraví a v Měření spustí hlavní akci, kde nic nehraje, tlačítko zmizí, a Zastavit utiší vše, co zní; Sonda má od tabletu výš ikonu v navigační liště, takže údaj stavového řádku si drží šířku; držený Enter na XY padu přežije jen klik, který opravdu změní místo, jedno stisknutí Enter na odkazu aktuálního místa funguje jako jeho klik a jen jeho automatické opakování se nepočítá; změna místa se čtečce obrazovky ohlásí jednou a jen tehdy, když se něco změnilo",
+      "commit": "536e8b1",
+      "datetime": "2026-12-14T21:00:49+01:00"
     }
   ]
 }
