@@ -480,6 +480,29 @@ test('a lost pointer capture of a holding pointer cancels; after its pointerup i
 // focus the browser then takes from it (the focus fixup: relatedTarget null, the surface without
 // a box) is no user's move, so the gate stays open until the pad's own release, as a held key
 // sounds on (U133). Any other focus move out of the pad still ends it ('blur').
+/**
+ * Whether an element whose data-osc is `osc` (undefined: none) matches `sel`, a list of
+ * attribute selectors on data-osc ([data-osc], [data-osc="x"], [data-osc^="x"]); any other
+ * selector throws, so a stand-in never answers a selector it does not read (U155).
+ */
+function oscMatches(osc, sel) {
+  return sel.split(',').some((part) => {
+    const m = /^\[data-osc(?:([\^]?=)"([^"]*)")?\]$/.exec(part.trim());
+    if (!m) throw new Error(`the stand-in reads no selector ${part.trim()}`);
+    if (osc === undefined) return false;
+    if (!m[1]) return true;
+    return m[1] === '=' ? osc === m[2] : osc.startsWith(m[2]);
+  });
+}
+
+/**
+ * A focus target outside the pad with its own data-osc (or none): closest() matches the
+ * selector against the element itself, as the element is its own nearest candidate (U155: a
+ * stand-in that read the selector's text passed a widened exemption, #672 review R5, M7).
+ */
+const marked = (osc) => ({ inPad: false, dataset: osc === undefined ? {} : { osc },
+  closest(sel) { return oscMatches(osc, sel) ? this : null; } });
+
 test('focusLeaveEnds: only a focus move out of a shown pad ends its gate (U142, Q114)',
   async () => {
   const { focusLeaveEnds } = await import('../../src/js/ui/kinds/xy-pad.js');
@@ -536,7 +559,7 @@ test('the kind: a pad hidden by a place change keeps a held Enter or pointer unt
     // navigation (its link takes it on mousedown): the note sounds on until the Enter keyup.
     a.gates.length = 0;
     box = { left: 0, top: 0, width: 100, height: 100 };
-    const navLink = { inPad: false, closest: (sel) => (sel.includes('nav.') ? {} : null) };
+    const navLink = marked('nav.studio');
     enter('keydown');
     a.group.fire('focusout', { relatedTarget: navLink });
     assert.equal(a.view.model.gated, true, 'a held Enter survives the navigation\'s click');
@@ -551,12 +574,16 @@ test('the kind: a pad hidden by a place change keeps a held Enter or pointer unt
     assert.equal(a.view.model.gated, true, 'a held Enter survives a focus to nothing');
     doc.fire('keyup', { key: 'Enter' });
     assert.deepEqual(a.gates, [[true, 'touch'], [false, 'release']]);
-    // Enter held and the focus moved to another control on the shown page: it ends (K167).
-    a.gates.length = 0;
-    enter('keydown');
-    a.group.fire('focusout', { relatedTarget: { inPad: false, closest: () => null } });
-    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'blur']]);
-    assert.equal(doc.on.has('keyup'), false);
+    // Enter held and the focus moved to another control on the shown page, a marked one (a
+    // knob, a select of the panel) or one with no data-osc: it ends at once (K167, U155).
+    for (const other of [marked('synth.vcf.cutoff'), marked('studio.add'), marked(undefined)]) {
+      a.gates.length = 0;
+      enter('keydown');
+      a.group.fire('focusout', { relatedTarget: other });
+      assert.deepEqual(a.gates, [[true, 'touch'], [false, 'blur']],
+        `a focus to ${other.dataset.osc || 'an unmarked control'} ends it`);
+      assert.equal(doc.on.has('keyup'), false);
+    }
     // A pointer's gate on the shown pad still ends on a blur (the focus moved elsewhere).
     a.gates.length = 0;
     a.surface.fire('pointerdown', { pointerId: 5, clientX: 50, clientY: 50 });
@@ -591,13 +618,6 @@ test('placeKeepsKeyed: only a click that changes the place keeps a held Enter (U
     assert.equal(placeKeepsKeyed({ shown: false }), true, 'no reader: the click hid the pad');
     assert.equal(placeKeepsKeyed({ shown: true }), false, 'no reader: the pad still shown');
   });
-
-/** A focus target with its own data-osc: closest() matches [data-osc^="…"] against it. */
-const marked = (osc) => ({ inPad: false, dataset: { osc },
-  closest(sel) {
-    const m = /^\[data-osc\^="([^"]+)"\]$/.exec(sel);
-    return m && osc.startsWith(m[1]) ? this : null;
-  } });
 
 test('the kind: a held Enter taken by a click sounds on only when the click changes the place '
   + '(U154)', async () => {
