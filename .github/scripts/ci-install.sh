@@ -22,7 +22,8 @@
 # others). On 2026-12-13 packages.microsoft.com answered 403 and `apt-get update` refused it as
 # "no longer signed", so `playwright install-deps webkit` failed twice in 15 s while every Ubuntu
 # archive answered (train #690, run 49158918342). Every source that is not the Ubuntu archive
-# is set aside before the first apt run, so a third-party repository cannot fail an install.
+# is disabled before the first apt run, line by line (R073), so a third-party repository
+# cannot fail an install.
 set -euo pipefail
 
 DEPS_FIRST_S=240   # over 4x the slowest normal install (54 s, apt and download together)
@@ -31,19 +32,78 @@ DOWNLOAD_S=120     # the Playwright download of all three browsers measured 13 s
 
 log() { echo "ci-install: $*"; }
 
-# Set aside every apt source file that names no Ubuntu archive (archive, security or ports
-# .ubuntu.com, or the runner's mirror+file list); apt ignores the renamed file. The directory
-# and the root runner are variables only so that tests/unit/ci-install.test.mjs can run this.
+# Disable every apt source that names no Ubuntu archive (archive, security or ports
+# .ubuntu.com, or the runner's mirror+file list), judged by line, not by file (R073): a
+# one-line file (*.list and /etc/apt/sources.list) keeps its Ubuntu lines and has each foreign
+# deb or deb-src line commented out; a deb822 file (*.sources) keeps its Ubuntu stanzas and
+# has each foreign one set to `Enabled: no`. A file with no Ubuntu entry is set aside whole
+# (renamed, apt ignores it); a rewritten one leaves its original beside it as
+# <name>.oscilla-disabled. The paths and the root runner are variables only so that
+# tests/unit/ci-install.test.mjs can run this.
+UBUNTU_APT='(archive|security|ports)\.ubuntu\.com|mirror\+file:'
+
+# filter_one_line <file> <out>: prints "<ubuntu entries> <foreign entries>", writes the file
+# with its foreign entries commented out to <out>.
+filter_one_line() {
+  UBUNTU_APT="$UBUNTU_APT" awk -v out="$2" '
+    BEGIN { re = ENVIRON["UBUNTU_APT"] }
+    /^[ \t]*deb(-src)?[ \t]/ {
+      if ($0 ~ re) { kept++; print > out }
+      else { foreign++; print "# oscilla-disabled (not an Ubuntu archive): " $0 > out }
+      next
+    }
+    { print > out }
+    END { print kept + 0, foreign + 0 }' "$1"
+}
+
+# filter_deb822 <file> <out>: the same for deb822 stanzas; an Enabled: no stanza is left as is.
+filter_deb822() {
+  UBUNTU_APT="$UBUNTU_APT" awk -v out="$2" '
+    BEGIN { re = ENVIRON["UBUNTU_APT"]; RS = ""; ORS = "" }
+    {
+      n = split($0, line, "\n"); uris = ""; inuris = 0; off = 0
+      for (i = 1; i <= n; i++) {
+        l = tolower(line[i])
+        if (l ~ /^uris:/) { inuris = 1; uris = uris " " line[i] }
+        else if (inuris && line[i] ~ /^[ \t]/) { uris = uris " " line[i] }
+        else inuris = 0
+        if (l ~ /^enabled:[ \t]*no[ \t]*$/) off = 1
+      }
+      if (NR > 1) print "\n\n" > out
+      if (off || uris == "") { print $0 > out; next }
+      if (uris ~ re) { kept++; print $0 > out; next }
+      foreign++
+      for (i = 1; i <= n; i++) if (tolower(line[i]) !~ /^enabled:/) print line[i] "\n" > out
+      print "Enabled: no" > out
+    }
+    END { print "\n" > out; print kept + 0, foreign + 0 }' "$1"
+}
+
 drop_foreign_sources() {
-  local dir="${OSC_APT_SOURCES_DIR:-/etc/apt/sources.list.d}" f
-  [ -d "$dir" ] || return 0
-  for f in "$dir"/*.list "$dir"/*.sources; do
-    [ -e "$f" ] || continue
-    if grep -qE '^[^#]*((archive|security|ports)\.ubuntu\.com|mirror\+file:)' "$f"; then
-      continue
+  local dir="${OSC_APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
+  local list="${OSC_APT_SOURCES_LIST:-/etc/apt/sources.list}" f tmp kept foreign
+  local as_root="${OSC_AS_ROOT:-sudo}"
+  for f in "$list" "$dir"/*.list "$dir"/*.sources; do
+    [ -f "$f" ] || continue
+    tmp=$(mktemp) kept='' foreign=''
+    case "$f" in
+      *.sources) read -r kept foreign < <(filter_deb822 "$f" "$tmp") || true ;;
+      *) read -r kept foreign < <(filter_one_line "$f" "$tmp") || true ;;
+    esac
+    if ! [[ "$kept $foreign" =~ ^[0-9]+\ [0-9]+$ ]]; then
+      log "could not read $(basename "$f"); left as it is"
+    elif [ "$foreign" -eq 0 ]; then
+      :
+    elif [ "$kept" -eq 0 ]; then
+      $as_root mv "$f" "$f.oscilla-disabled"
+      log "set aside $(basename "$f"): not an Ubuntu archive, no browser needs it"
+    else
+      $as_root cp "$f" "$f.oscilla-disabled"
+      $as_root cp "$tmp" "$f"
+      log "kept the $kept Ubuntu entries of $(basename "$f"), disabled its $foreign foreign" \
+        "one(s); the original is $(basename "$f").oscilla-disabled"
     fi
-    ${OSC_AS_ROOT:-sudo} mv "$f" "$f.oscilla-disabled"
-    log "set aside $(basename "$f"): not an Ubuntu archive, no browser needs it"
+    rm -f "$tmp"
   done
 }
 
