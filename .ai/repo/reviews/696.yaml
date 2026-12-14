@@ -72,41 +72,88 @@
 # base-rule, yaml-subset, docs-derived, repo-hygiene 123/123; majordomus plan validate 0
 # failures. R073.yaml is not in this tree (it rides #693); its criteria are met here.
 #
-# Findings:
-# - R1 (P2, open): in CI the R068 attribution walks GitHub's merge commit, not the train, and
-#   prints a false "no merge commit of the train names #n" for every member. Outcome unchanged.
-#   Walk from HEAD^2 when HEAD^1 is the base (or from the PR JSON's headRefOid, which the CI
-#   step already fetches); hold it with a fixture merge ref. R068 is not done in CI until then.
-# - R2 (P3, open): the R068 tests survive dropping --first-parent, a second merge of a member
-#   overwriting the first, and keeping non-member numbers.
-# - R3 (P3, open): a deb822 stanza whose URIs mix an Ubuntu archive and a foreign host stays
-#   enabled whole, foreign URI included. Not on ubuntu-24.04 today.
-# - R4 (P3, open): the ci-install tests hold neither the Enabled: no skip, nor URIs continuation
-#   lines, nor an indented deb line.
-# - R5 (P3, closed): #691 and #693 R2: tests/unit/ci-install.test.mjs is guarded (rule v4), and
-#   the test that says so fails on main's program.
-# - R6 (P3, closed): #691 and #693 R3: a mixed file is filtered by line or stanza and
-#   /etc/apt/sources.list is read; three checks fail on #691's file-level script.
-# - R7 (P3, open): the reviews README and the program's header tell a reviewer to run the head's
-#   program for content; when a pull request lengthens GUARDED that digest is not the one CI
-#   computes with the base's program (here d6cda266 against 5d72d33c). Say to run the base's.
+# The first review (above, at 760338a8a, committed as a1a3f3420) found R1 (P2), R2-R4 and R7
+# (P3) open, R5 and R6 closed, verdict merge, content 5d72d33c... (main's program).
 #
-# Verdict: merge. No P0 or P1, and R1 does not block: it is a wrong sentence in a CI log, the
-# gate's outcome is the same, and the previous wording it replaces was not more informative in
-# CI. The apt filter keeps every Ubuntu archive source, disables foreign ones by line and
-# stanza, is idempotent and safe under set -euo pipefail and mawk, and its tests fail on both
-# earlier scripts; the guard on its test is in place and proven.
+# Re-judged at b0dcf678b, 2026-12-14, by the same reviewer, after the builders answered: two
+# new member merges on top of a1a3f3420, b8a3f9ad0 (Merge #694, bringing 53ee1fc3f) and
+# b0dcf678b (Merge #695, bringing 7c308ef69). The reviewer built neither.
+#
+# 53ee1fc3f (#696 R1, R2). trainTip() picks where the train's first-parent walk starts: the
+# PR JSON's headRefOid when HEAD contains it (the CLI now reads it; the CI step already asks
+# gh for it); else, for a two-parent HEAD, its second parent when the subject names this pull
+# request (the queue's "Merge pull request #696 from ...") or names none and its first parent
+# is in the base (the pull_request ref's "Merge <sha> into <sha>"); else HEAD itself (a train
+# head whose last commit is "Merge #n ..." or a merge of main). R1 reproduced against the new
+# head on a scratch clone: the pull_request merge ref without headRefOid, the same with
+# headRefOid, the queue subject, and the plain train head all print #694 with its 2 guarded
+# paths and #695 with its 4 (both true; #694 is merged twice and keeps the union). R1 closed.
+# New tests: the merge ref, the queue by headRefOid and by subject, a merge inside a member's
+# branch, a member merged twice, a non-member number. Mutations, each now caught: dropping
+# --first-parent (1 fail), a second merge overwriting the first (2), non-member numbers kept
+# (1), trainTip not used (2), headRefOid ignored (1), the queue subject ignored (1), the CLI
+# dropping headRefOid (1). R2 closed. Two of trainTip's guards survive: walking HEAD^2 for an
+# unnamed merge whose first parent is not in the base (a train head ending in a merge of
+# main), and for a merge naming another number (a train head ending in a member's merge):
+# 38/38 pass with either. Wrong there, the output falls back to "share not known" on a local
+# run; CI is not affected. R8.
+#
+# 7c308ef69 (#696 R3, R4). filter_deb822 now splits each URIs field (continuation lines
+# included) into URIs; a stanza with only Ubuntu URIs is kept, one with only foreign URIs is
+# set Enabled: no as before, and a mixed one counts as both and is rewritten with a single
+# "URIs:" line of its Ubuntu URIs, its continuation lines dropped and every other line kept.
+# Continuation lines after another field (an embedded Signed-By key) are not read as URIs and
+# survive the rewrite. In ubuntu:24.04 (mawk 1.3.4), twice over the first review's fixtures
+# plus a stanza with an embedded key: exit 0, the second run silent; apt-get update
+# --print-uris (offline) now reads only archive and security. R3 closed. New tests: the mixed
+# stanza (URIs line and continuation line), an Enabled: no stanza untouched, an indented deb
+# line. Mutations, each now caught: the Enabled: no skip removed (1), continuation not read
+# (1), continuation kept in the rewrite (1), only unindented deb matched (1), a mixed stanza
+# disabled whole (1), foreign URIs not counted (3). R4 closed. The header re-wrap is comment
+# text only. The mixed-stanza test fails on a1a3f3420's script; the two R1 tests fail on
+# a1a3f3420's program. bash -n and shellcheck clean; no added line over 100 characters.
+#
+# The digest, recomputed at b0dcf678b with main's program (git archive of origin/main
+# scripts/): b1649ffc... over the same 3 guarded paths (.github/scripts/ci-install.sh,
+# scripts/review-verdict.mjs, tests/unit/review-verdict.test.mjs); the head's program gives
+# 516dd923... over 4 (R7). With origin/train/2026-12-14a (9c46d1889, which leaves the program
+# unchanged) merged in on a scratch clone, no conflict, its program against it: b1649ffc...
+#
+# Checks at b0dcf678b (Node 22.20.0, Majordomus 1.0.1): node --test on ci-install and
+# review-verdict 47/47 (9 + 38); knowledge-integrity, plan-yaml-strict, ci-workflows,
+# base-rule, yaml-subset, docs-derived, repo-hygiene 123/123.
+#
+# Findings:
+# - R1 (P2, closed): the member attribution walks the train under GitHub's merge ref and the
+#   queue's merge (trainTip), reproduced and held by two tests.
+# - R2 (P3, closed): --first-parent, the union of a member merged twice and the member filter
+#   are each held by a test (mutations caught).
+# - R3 (P3, closed): a mixed-host deb822 stanza keeps only its Ubuntu URIs; apt reads no
+#   foreign URI after the filter.
+# - R4 (P3, closed): the Enabled: no skip, URIs continuation lines and an indented deb line are
+#   each held by a test (mutations caught).
+# - R5 (P3, closed): #691 and #693 R2: tests/unit/ci-install.test.mjs is guarded (rule v4).
+# - R6 (P3, closed): #691 and #693 R3: mixed files filtered by line and stanza, sources.list read.
+# - R7 (P3, open): the reviews README and the program's header tell a reviewer to run the head's
+#   program for content; when a pull request lengthens GUARDED, CI's base program computes
+#   another digest (here 516dd923 against b1649ffc). Say to run the base's. Not addressed.
+# - R8 (P3, open): trainTip's two fallbacks to HEAD (an unnamed merge off the train, a merge
+#   naming another number) are not held by a test; walking HEAD^2 instead passes 38/38.
+#
+# Verdict: merge. No P0, P1 or P2 is open; R7 and R8 are P3 and touch neither the gate's
+# outcome nor CI's member reasons.
 
 schema: review-verdict/v1
 pr: 696
 verdict: merge
-reviewer: "independent reviewer subagent of Claude Code (Opus 5.5), built none of ee4c83964, 94a210695, 76d996cda, #691 nor the train merges 06d6abd87 and 760338a8a"
-content: 5d72d33c198597f69ad1719f093d450acea3a7333dbbad7b3787dd7b295cafa7
+reviewer: "independent reviewer subagent of Claude Code (Opus 5.5), built none of ee4c83964, 94a210695, 76d996cda, 53ee1fc3f, 7c308ef69, #691 nor the train merges 06d6abd87, 760338a8a, b8a3f9ad0 and b0dcf678b"
+content: b1649ffcd5a7c29ddc4ec946555ce5ac7695479085f610985db5b3d7af7d7b3e
 findings:
-  - { id: R1, severity: P2, status: open, title: "in CI HEAD is the merge onto main, so R068 finds no train merge and prints a false 'no merge commit names #n' for every member" }
-  - { id: R2, severity: P3, status: open, title: "R068 tests survive dropping --first-parent, a second merge overwriting the first, and non-member numbers kept" }
-  - { id: R3, severity: P3, status: open, title: "a deb822 stanza mixing an Ubuntu URI with a foreign one stays enabled, foreign URI included" }
-  - { id: R4, severity: P3, status: open, title: "ci-install tests hold neither the Enabled: no skip, URIs continuation lines nor an indented deb line" }
+  - { id: R1, severity: P2, status: closed, title: "R068 attribution walks the train under GitHub's merge ref and the queue's merge (trainTip); reproduced, two tests" }
+  - { id: R2, severity: P3, status: closed, title: "R068 tests now hold --first-parent, a member merged twice and the member filter (mutations caught)" }
+  - { id: R3, severity: P3, status: closed, title: "a mixed-host deb822 stanza keeps only its Ubuntu URIs; apt reads no foreign URI after the filter" }
+  - { id: R4, severity: P3, status: closed, title: "ci-install tests hold the Enabled: no skip, URIs continuation lines and an indented deb line" }
   - { id: R5, severity: P3, status: closed, title: "#691/#693 R2: tests/unit/ci-install.test.mjs is guarded by rule v4, proven against main's program" }
   - { id: R6, severity: P3, status: closed, title: "#691/#693 R3: mixed files filtered by line and stanza, /etc/apt/sources.list read; fails on #691's script" }
   - { id: R7, severity: P3, status: open, title: "the content command runs the head's program; when GUARDED grows, CI's base program computes another digest" }
+  - { id: R8, severity: P3, status: open, title: "trainTip's fallbacks to HEAD (unnamed merge off the train, merge naming another number) are untested" }
