@@ -1,0 +1,148 @@
+# Review verdict for pull request #672 (fix/u142-keyed-note-survives-nav-click, issue U149): an
+# Enter-held XY pad note survives the user's click on the navigation (R1 of #662's review).
+#
+# Re-judgement, 2026-12-13: head fc6c257e6 (ed95e320 + the verdict commit + two merges of
+# origin/main) on base origin/main 1845c21bd, where #662 (fix/synth-leave-followups) has landed.
+# The only conflict of the last merge was dist/index.html, rebuilt.
+#
+# Reviewer: an independent reviewer subagent of claude-code (scratchpad session 804451657121),
+# working read-only in the PR's worktree except for this file. It built none of fc6c257e6,
+# ed95e320 or a0e87979c and shaped neither U149 nor #662.
+#
+# The digest: scripts/review-verdict.mjs (identical on the head and origin/main) --content --list
+# --head HEAD --base-branch origin/main: 6f8f4732... over one guarded path,
+# src/js/synth/view/xy-wiring.js, whose change against main is the header comment line (`owner`
+# dropped from padReleasePaths' signature: #662's R2). #662's three other guarded files left the
+# set with #662's landing (finding R4 below). The behaviour change is in
+# src/js/ui/kinds/xy-pad.js, not a guarded path; it was read and mutated as part of this review.
+# xy-pad.js, xy-wiring.js, tests/unit/xy-pad.test.mjs and tests/browser/xy-pad.cjs are
+# byte-identical between ed95e320 (the first judgement) and fc6c257e6: the merges brought
+# nothing into the change.
+#
+# What the change does: focusLeaveEnds({ inside, shown, keyed, toPlace }) =
+# !inside && shown && !(keyed && toPlace). keyed is model.gated && keyGate (the gate Enter on the
+# surface opened); toPlace is placeTarget(e.relatedTarget): none, or an element inside
+# [data-osc^="nav."]. In src/index.html only the workspace links match (the <a href="#m=<id>">
+# of lines 284 and 307); the group buttons are nav-group.* and do not. For a kept keyed gate the
+# focusout hangs the document Enter keyup listener (as U142 does for a hidden pad); update()
+# drops it whenever the gate closes. A pointer's gate on a shown pad still ends on any blur;
+# a held Enter whose focus goes to another control still ends ('blur', K167).
+#
+# Against U149: the navigation link's mousedown takes the focus while the pad is shown; keyed
+# and toPlace are both true, so the gate stays and the document keyup ends it. Measured in the
+# builder's browser run below (navLeft: gate open, 2 held, loud in the Studio; navUp: gate
+# closed, 0 held). Where the note must still end: Escape inside the group (model.end('escape'),
+# unchanged), the pad's own release (group keyup, the document keyup, the pointerup), window
+# blur and page hide (unchanged listeners), a focus to another control (focusLeaveEnds true:
+# unit and x-keys). A click inside the panel on a non-focusable spot moves the focus to nothing
+# and keeps a held Enter until its keyup (R1). The pointer half: U149 keeps a pointer's gate on
+# a shown pad ending on a blur by design; one mouse cannot hold the pad and click the navigation,
+# and a second finger on a phone stays unmeasured (#662's R5).
+#
+# How it was judged (Node 22.20.0, the Mac's 1-minute load 23 falling to 9):
+# - node --test xy-pad, xy-wiring, leave-policy, synth-dual-pads: 73/73, exit 0. Every unit file
+#   importing xy-pad.js or xy-wiring.js (14 files: keyboard-dock-yield, phone-font-floor,
+#   synth-dual-pads, synth-phone, synth-review-armed-sink-preset, synth-review-p2,
+#   synth-velocity, ui-kinds, ui-synth-xy, visual-synth, xy-default-patch, xy-pad-view, xy-pad,
+#   xy-wiring): 252/252, exit 0. xy-pad-view + knowledge-integrity: 46/46.
+#   npm run build:check: exit 0 (dist up to date, 3715319 bytes, v3.42.1, source cebfdaafe380).
+# - fail-first, GITHUB_BASE_REF=main GITHUB_EVENT_NAME=pull_request node scripts/fail-first.mjs
+#   --pr-json <gh pr view 672> --head HEAD --base-branch origin/main: exit 0, "proven by 1 of 1
+#   file(s)": tests/unit/xy-pad.test.mjs fails on the merge base 1845c21bd (assertion; the
+#   focusLeaveEnds test and the mounted-kind test) and passes on the head.
+# - Mutations of src/js/ui/kinds/xy-pad.js, each applied in place and restored with git
+#   checkout at once (diffs kept under the scratchpad's mut672/), against the four unit files:
+#   M1  no exemption (!inside && shown)                          caught, 2 fail
+#   M2  a nav link not exempt (only nothing)                     caught, 1 fail
+#   M3  nothing not exempt (only a nav link)                     caught, 1 fail
+#   M4  toPlace always true (every target exempt, K167 broken)   caught, 1 fail
+#   M5  keyed = model.gated (a pointer gate exempt)              caught, 1 fail
+#   M6  the document keyup only for a hidden pad                 caught, 1 fail
+#   M7  selector widened to '[data-osc^="nav."],[data-osc]'      SURVIVES the units (R5)
+#   M8  `shown` dropped (U142's hidden-pad rule broken)          caught, 2 fail
+#   M9  the document keyup ends the gate on any key              caught, 1 fail
+#   M10 the document keyup listener never fires                  caught, 1 fail
+# - Browser: not run by the reviewer (the builder's run on this head, below).
+#
+# Findings:
+# - R1 (P3, open): the "nothing" half of toPlace is wider than a place change: a click on any
+#   non-focusable spot of the page (the panel's own space included) and, in WebKit, a click on
+#   most buttons move the focus to nothing and keep a held Enter; a later focus to a control
+#   then ends nothing (no second focusout from the group). The note always keeps an end: the
+#   Enter keyup heard on the document, the page Escape, window blur and page hide (the first
+#   judgement's probes P1-P6, chromium and webkit). U149 names "or nothing" on purpose (WebKit
+#   focuses the body on a link's mousedown). Unchanged since the first judgement.
+# - R2 (P3, open): a keyup the page never hears with the window still focused (macOS drops the
+#   keyup of a key released while Cmd is held; a native context menu) leaves the note until the
+#   next Enter keyup, Escape or Stop; pre-existing for a hidden pad, widened to a shown pad whose
+#   focus left to nothing or a nav link.
+# - R3 (P3, open): documentation lags, rechecked on fc6c257e6: tests/README.md's rows for
+#   unit/xy-pad.test.mjs (line 424) and browser/xy-pad.cjs x-release-leave (line 402) name U142
+#   only, not U149's keyed exemption and the navigation click; xy-pad.js's file header (lines
+#   7-8) likewise.
+# - R4 (P3, closed): the first digest (26fcecca...) included #662's guarded files; #662 landed
+#   as 1845c21bd, the branch merged main, the set shrank to xy-wiring.js and this re-judgement
+#   records the moved digest.
+# - R5 (P3, open, new): the unit tests' relatedTarget stand-ins answer closest() from the
+#   selector's text (navLink returns {} for any selector containing 'nav.', the other control
+#   null for every selector), so a placeTarget selector widened to match other controls (M7:
+#   ',[data-osc]', which exempts #osc-synth-preset and every marked control, i.e. K167 broken
+#   for them) passes all 252 units. Only the browser's x-keys (focus to #osc-synth-preset,
+#   data-osc="synth.preset", "blur releases the held pad") would catch it. A stand-in that
+#   matches the selector against its own data-osc (e.g. 'nav.studio' vs 'synth.preset') would
+#   close the gap in the units.
+# - R6 (P3, open, new, unmeasured): with the note kept, the focus stays on the clicked
+#   navigation link (chromium, firefox) while Enter is still held; a real keyboard's autorepeat
+#   (Playwright sends none) then lands on that link, and each activation re-runs
+#   setWorkspace('studio') for the place already shown (no enterWorkspace, but markWorkspace,
+#   emit('mode') and focusWorkspace's scroll per repeat). Holding Enter on a link did this
+#   before #672 too; #672 makes it reachable with a sounding note. A note, not a defect shown.
+# #662's R1 (the navigation click ends a held Enter) is fixed here for the Enter gate, measured
+# in chromium, firefox and webkit (below); #662's R2 is fixed by the xy-wiring.js line.
+#
+# Builder's browser run on this head (node tests/browser/xy-pad.cjs, three engines, file://),
+# log /private/tmp/claude-501/s/804451657121/scratchpad/b672.log, as read by the reviewer:
+#   PASS chromium/file/desktop/xy-pad: 12/12 checks (30.7 s)
+#   PASS chromium/file/laptop/xy-pad: 1/1 checks (1.1 s)
+#   PASS chromium/file/phone/xy-pad: 4/4 checks (5.0 s)
+#   PASS chromium/file/phone-cold/xy-pad: 3/3 checks (4.0 s)
+#   PASS chromium/file/phone-dock/xy-pad: 2/2 checks (2.6 s)
+#   PASS chromium/file/phone-dock-se/xy-pad: 1/1 checks (1.7 s)
+#   PASS firefox/file/desktop/xy-pad: 12/12 checks (37.3 s)
+#   PASS firefox/file/laptop/xy-pad: 1/1 checks (2.8 s)
+#   PASS firefox/file/phone/xy-pad: 2/2 checks, 2 skipped (2.9 s)
+#   PASS firefox/file/phone-cold/xy-pad: 3/3 checks (6.3 s)
+#   PASS firefox/file/phone-dock/xy-pad: 1/1 checks, 1 skipped (3.8 s)
+#   PASS firefox/file/phone-dock-se/xy-pad: 1/1 checks (3.5 s)
+#   PASS webkit/file/desktop/xy-pad: 12/12 checks (36.4 s)
+#   PASS webkit/file/laptop/xy-pad: 1/1 checks (1.7 s)
+#   PASS webkit/file/phone/xy-pad: 3/3 checks, 1 skipped (4.5 s)
+#   PASS webkit/file/phone-cold/xy-pad: 3/3 checks (4.9 s)
+#   PASS webkit/file/phone-dock/xy-pad: 2/2 checks (3.1 s)
+#   PASS webkit/file/phone-dock-se/xy-pad: 1/1 checks (2.1 s)
+#   No FAIL line; the skips are the suite's declared engine skips (x-touch, x-first on firefox
+#   phone, x-dock-handle-hold on firefox). Load 13.71 at start, 13.04 at end (OSC_LOAD_MAX 14).
+#   x-release-leave ok in all three; navLeft (the real nav.studio click): gate "true", held 2,
+#   -39.6 / -39.4 / -39.6 dB (chromium / firefox / webkit) in the Studio; navUp: held 0, gate
+#   closed (the log truncates the detail line at "pressed":"fa..."). x-keys (K167, "blur
+#   releases the held pad") ok in all three. The run's exit code is not in the log.
+#
+# Verdict: merge. The guarded change is one comment line; the behaviour change in the unguarded
+# kind is narrow, does what U149 asks (a real navigation click keeps a held Enter in the three
+# engines, its keyup ends it), K167's focus-to-a-control path and every pointer blur still end,
+# fail-first holds on the new merge base, and nine of ten mutations are caught by the units
+# (the tenth, by reading, only by the browser's x-keys; not run mutated). R1-R3, R5 and R6 are
+# reach and documentation notes.
+
+schema: review-verdict/v1
+pr: 672
+verdict: merge
+reviewer: "independent reviewer subagent of claude-code (scratchpad session 804451657121), built none of fc6c257e6e6b7802ac9ab02b4b30d6ffbf56fbec"
+content: 6f8f47328fbc2756fa18650da210d2e2f3840efb01a23f20ed275f91a70eecd4
+findings:
+  - { id: R1, severity: P3, status: open, title: "the 'focus to nothing' exemption also keeps a held Enter on a click on page or panel space (all engines) and on most button clicks in WebKit; a later focus to a control then ends nothing; the keyup, Escape, window blur and page hide still end it" }
+  - { id: R2, severity: P3, status: open, title: "a keyup lost with the window still focused (Cmd held on macOS, a native context menu) leaves the note until the next Enter keyup, Escape or Stop; widened to a shown pad whose focus left to nothing or a nav link" }
+  - { id: R3, severity: P3, status: open, title: "tests/README.md rows (unit/xy-pad.test.mjs, x-release-leave) and the kind's file header name U142 only, not U149" }
+  - { id: R4, severity: P3, status: closed, title: "the first digest included #662's guarded files; #662 landed (1845c21bd) and this re-judgement records the moved digest over xy-wiring.js alone" }
+  - { id: R5, severity: P3, status: open, title: "unit stand-ins answer closest() from the selector text: a placeTarget selector widened to every [data-osc] control (K167 broken) passes all units; only browser x-keys catches it" }
+  - { id: R6, severity: P3, status: open, title: "unmeasured: a held Enter's autorepeat lands on the focused nav link (chromium, firefox) and re-activates it per repeat while the kept note sounds" }
