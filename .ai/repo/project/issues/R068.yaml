@@ -18,3 +18,18 @@ validation:
 evidence_required:
   - "tests_pass"
 created_at: 2026-12-13
+started_at: 2026-12-14T09:43:12Z
+started_event: sha256:d7b7e480524521e4460d4989f4f9316c5a483ed7aec0cf1c0006e88552f8620d
+updated_at: 2026-12-14T09:43:48Z
+verified_at: 2026-12-14T09:43:26Z
+verified_event: sha256:49587d8047369061b24fb304133080c938bf477c7f13a41a605d38c4350d2539
+completed_at: 2026-12-14T09:43:48Z
+completed_event: sha256:09a36942ddbd43ffd64a134fb5c44b41f5a8cef268f54bb12eb31ce253d0e32a
+evidence:
+  - covers: "tests_pass"
+    type: ci
+    command: "node --test tests/unit/review-verdict.test.mjs"
+    result: "Landed by #694 in train #696, main 745ea8ea2; the member reason is stated only when the member changed no guarded path, tested in review-verdict.test.mjs; served by Pages (index.html commit 745ea8ea2, run 49251667301: deploy and Public smoke chromium/firefox/webkit green); train #696's CI gate green in every leg, review-verdict passed on .ai/repo/reviews/696.yaml."
+    artifact: "https://github.com/korczis/oscilla/pull/696"
+    commit: 745ea8ea23395698696a54607b365d321cfa0874
+    recorded_at: 2026-12-14T09:43:40Z

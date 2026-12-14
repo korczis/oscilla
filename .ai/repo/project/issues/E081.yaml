@@ -1,0 +1,22 @@
+id: E081
+milestone: M046
+serves:
+  - "engineering-integrity#browser-suites-harnessed"
+title: "A suite run with --only a check one engine skips ends green, not as an engine that ran nothing"
+slug: suite-only-engine-skips-check
+priority: p3
+profile: implementation
+objective: "Review of train #705 (verdict .ai/repo/reviews/705.yaml), finding F1: `node tests/browser/xy-pad.cjs --only x-cancel-leave` (and `--only x-touch`, so it predates the train) exits 1, because firefox runs 0 checks (Playwright holds no touch there, so the check skips itself) and tests/browser/lib/suite.cjs refuses an engine that ran nothing. The full suite passes. Let the harness tell an engine whose every selected check skipped itself with a stated reason from one that ran nothing, so `--only` on such a check passes with the skips listed, while a leg that silently runs nothing still fails."
+why: "A focused re-run of one check is how a reviewer or builder proves a fix; when it fails for a reason the check states, the proof costs a full run."
+scope:
+  - "tests/browser/lib/suite.cjs"
+  - "tests/unit/browser-suite-contract.test.mjs"
+depends_on: []
+acceptance_criteria:
+  - "`node tests/browser/xy-pad.cjs --only x-cancel-leave` exits 0 and lists firefox's skip with its reason."
+  - "An engine that runs no check and skips none still fails, held by a unit test."
+validation:
+  - "npm run verify"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-14
