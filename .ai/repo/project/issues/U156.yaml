@@ -1,0 +1,29 @@
+id: U156
+milestone: M124
+serves:
+  - "one-instrument#see-what-sounds"
+title: "Enter on the current place's link behaves as a click; only its autorepeat is ignored"
+slug: nav-enter-repeat-only
+priority: p3
+profile: implementation
+objective: "Review of #697 (U154, verdict .ai/repo/reviews/697.yaml), findings R1 and R2. R1: the guard in src/js/ui/app.js skips every keyboard activation of the navigation link of the place already shown, not only a held Enter's autorepeat, so a single Enter no longer scrolls and rings the panels (768-1535 px) or clears the nav filter while a mouse click still does; U154 asked for repeats only. Read the keydown's repeat flag so one Enter and one click do the same. R2: no test holds the condition that arms the place-change click check only for a shown pad; removing it (mutation M14) passes the unit tests, and a note held on a hidden pad (U142) would then end on the next click anywhere."
+why: "The keyboard and the mouse must do the same thing on the same link, and a guard no test can fail on is not a guard."
+scope:
+  - "src/js/ui/app.js"
+  - "src/js/ui/kinds/xy-pad.js"
+  - "tests/unit/xy-pad.test.mjs"
+  - "tests/browser/xy-pad.cjs"
+  - "tests/browser/navigation.cjs"
+  - "dist/index.html"
+depends_on:
+  - "U154"
+acceptance_criteria:
+  - "A single Enter on the navigation link of the place already shown does what a click does there (the panels scroll and ring, the nav filter clears), and an Enter with repeat:true does nothing; a browser check holds both in chromium, firefox and webkit."
+  - "A unit test fails when the place-change click check is armed for a hidden pad (mutation M14)."
+validation:
+  - "npm run verify"
+  - "node tests/browser/xy-pad.cjs"
+  - "node tests/browser/navigation.cjs"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-14

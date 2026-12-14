@@ -59,10 +59,14 @@ test('a PR that deletes the audio entry from GUARDED is judged by main\'s list',
   assert.match(r.out, /base-rule: scripts\/review-verdict\.mjs of main \([0-9a-f]{12}\) judges/);
   assert.match(r.out, /src\/js\/audio\/audio-engine\.js/);
   assert.match(r.out, /REFUSED: \.ai\/repo\/reviews\/42\.yaml is not in the head commit/);
-  // and the edited copy still sees its own file as guarded, since the list names it
+  // the edited copy, run from the head, judges with main's list too (R074, #696 R9); only
+  // --own-list judges with its own, which still sees its own file as guarded
   const self = own(repo, 'scripts/review-verdict.mjs', ...VERDICT);
   assert.equal(self.status, 1, self.out);
-  assert.doesNotMatch(self.out, /audio-engine/);
+  assert.match(self.out, /src\/js\/audio\/audio-engine\.js/);
+  const ownList = own(repo, 'scripts/review-verdict.mjs', ...VERDICT, '--own-list');
+  assert.equal(ownList.status, 1, ownList.out);
+  assert.doesNotMatch(ownList.out, /audio-engine/);
 });
 
 test('a PR that replaces the program with one that always accepts is refused', (t) => {
