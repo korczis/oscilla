@@ -5,8 +5,8 @@
     {
       "id": "M011",
       "title": "Release engineering, provenance and product graph",
-      "done": 32,
-      "required": 69,
+      "done": 37,
+      "required": 74,
       "phase": "now"
     },
     {
@@ -20,7 +20,7 @@
       "id": "M046",
       "title": "Engineering integrity: orchestration split, structural checks, measured costs",
       "done": 43,
-      "required": 75,
+      "required": 76,
       "phase": "now"
     },
     {
@@ -257,8 +257,8 @@
     {
       "id": "M124",
       "title": "One instrument: places, a persistent instrument strip, an observed probe and a palette instead of thirteen workspaces",
-      "done": 4,
-      "required": 37,
+      "done": 9,
+      "required": 39,
       "phase": "now"
     },
     {
