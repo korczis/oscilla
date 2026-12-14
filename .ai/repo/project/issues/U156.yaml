@@ -27,3 +27,18 @@ validation:
 evidence_required:
   - "tests_pass"
 created_at: 2026-12-14
+started_at: 2026-12-14T14:08:28Z
+started_event: sha256:1a4448e1eda68dbf47b2575571490ffed675ab499657812b4f4e8866adefba4c
+updated_at: 2026-12-14T14:09:05Z
+verified_at: 2026-12-14T14:08:42Z
+verified_event: sha256:3bdb2e74e15a0068cbfbf2b33faee0a864ae1e24f141c863d464e98db3b7619b
+completed_at: 2026-12-14T14:09:05Z
+completed_event: sha256:85fbacb6a6a1b2b746743ba3d58086b72116cd5adf38157cb11e8da13334094e
+evidence:
+  - covers: "tests_pass"
+    type: ci
+    command: "node --test tests/unit/xy-pad.test.mjs (M14, U156); node tests/browser/xy-pad.cjs (CI browser legs of #697)"
+    result: "Landed by #697, main 42349b512; served by Pages (index.html commit 42349b512, run 49299299448: deploy and Public smoke chromium/firefox/webkit green); #697's CI gate green in every browser leg, its reviewer's verdict .ai/repo/reviews/697.yaml (digest 3710052ec2cc) accepted by review-verdict. One Enter on the link of the place shown acts as its click; only the autorepeat is ignored, and the repeat flag clears on the Enter keyup, the link's blur and the start of every click."
+    artifact: "https://github.com/korczis/oscilla/pull/697"
+    commit: 42349b5124ad45bf27ea4bbd6402316d3065e595
+    recorded_at: 2026-12-14T14:08:58Z
