@@ -196,6 +196,9 @@ This skill is the one procedure for a train; `project.fail-first` judges what it
     node scripts/review-verdict.mjs --pr <train-pr> --pr-json pr.json
     ```
 
+    It judges with main's copy's guarded list too, so it accepts the digest `--content`
+    printed (#696 R9).
+
 11. Land by a merge commit, never squash, so every included head reaches main, its pull
     request is marked merged and its commits stay in the history:
 

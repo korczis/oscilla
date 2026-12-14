@@ -88,6 +88,9 @@ reviewer's own.
    git push origin <head-branch>
    ```
 
+   Both commands judge with the guarded list of `origin/<base>`'s copy of the program, as CI
+   does, so the check accepts the digest step 3 printed (#696 R9).
+
 7. After the builder merges the base or adds commits, run step 6's check again. It still
    passes when no guarded path of the pull request moved (a rebuilt `dist/index.html`, docs,
    UI code, a merge of main that left those files alone). It refuses when a guarded path

@@ -124,6 +124,10 @@ gh pr view <number> --json title,body,headRefName > pr.json
 node scripts/review-verdict.mjs --pr <number> --pr-json pr.json   # a train, with its members
 ```
 
+`--pr` judges with the same list as `--content`, the base copy's (stderr names it), so it
+accepts the digest `--content` printed, as CI does (#696 R9); `--own-list` judges with the
+running copy's list instead.
+
 ## Audits
 
 An audit of the findings still marked open lives here as `audit-<date>.yaml` (schema
