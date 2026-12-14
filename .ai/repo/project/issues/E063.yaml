@@ -11,6 +11,7 @@ why: "Review-findings audit of 2026-11-10 (rev-seat-2 oscilla-c3, ordered by osc
 scope:
   - "tests/unit/fail-first.test.mjs"
   - ".ai/repo/project/issues/E063.yaml"
+current_state: "Four cases added to tests/unit/fail-first.test.mjs (27/27 on the real script), each applied alone against scripts/fail-first.mjs and reverted on branch test/e063-fail-first-mutants: R4 TRAIN_BRANCH /train\\// fails 252 R4 (chore/train/x, docs/merge-train/notes, x-train/y judged as trains); R5 the --head-branch line removed (exit 2) or its value dropped fails 252 R5 (a train/x branch given on the command line); R6 /#\\d+/ fails 252 R6 (see #1, #1a, #1 #2, PR #12 accepted) and 252 R1; R7 TYPED without its bracketed-tag prefix fails 252 R7 ([WIP] docs(x) and [skip ci] [x] chore refused). Each run: 26 or 25 pass, 1 or 2 fail."
 depends_on: []
 acceptance_criteria:
   - "Each of the four mutants, applied alone, fails at least one test of fail-first.test.mjs."
