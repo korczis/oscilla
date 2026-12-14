@@ -2313,7 +2313,9 @@ function defineChecks() {
     await page.evaluate(() => { window.OSCILLA.app.setWorkspace('playground'); });
     await until(() => page.evaluate(() => document.querySelector('#osc-app').dataset.mode
       === 'playground'), { ms: 5000, what: 'play-stop: the Playground is the workspace' });
-    await page.evaluate(() => window.OSCILLA.app.statusPlay());
+    // The instrument's own Play (Podržet a hrát / Spustit). The status bar's Play is not it any
+    // more: it stops whatever sounds, the Studio transport included (U127, Q114).
+    await page.evaluate(() => window.OSCILLA.app.statusPlayInstrument());
     const excl = await H.until(() => H.counts(page), (c) => !c.playing, 2000);
     const instrument = await page.evaluate(() => !!window.OSCILLA.app.isSounding);
     await page.evaluate(() => window.OSCILLA.app.stopNow());

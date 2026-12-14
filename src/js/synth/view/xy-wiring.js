@@ -350,6 +350,9 @@ export function padReleasePaths({ transport, app, output, release }) {
   };
 }
 
+/** The pad's place reader (mountXyPad `place`): the app's workspace, or none without an app. */
+const placeOf = (app) => (app ? () => app.workspace : null);
+
 export function mountSynthXy(host, { store, transport = null, panel, owner = XY_OWNER, app = null,
   arm = null, say = () => {}, jackName = (id) => String(id), dispatch = null, notes = null,
   mountPad = mountXyPad, sampleRate = () => null, claim = true } = {}) {
@@ -541,6 +544,8 @@ export function mountSynthXy(host, { store, transport = null, panel, owner = XY_
         + 'Šipky posouvají kurzor; podržte Enter nebo se dotkněte a nota zazní; Escape '
         + 'ji uvolní.',
       describedBy: [`${uid}-first`],
+      // U154: a held Enter outlives the click that took its focus only when it changed the place.
+      place: placeOf(app),
       // Each cell's note, as the runtime quantises its x: the full name where the row has room,
       // else on the roots (the key at each octave) and the note letter between them.
       cells: Array.from({ length: steps }, (_, i) => {
@@ -715,6 +720,7 @@ export function mountPadL(host, { store, transport = null, panel, app = null, ar
     description: `X ladí ${nx}, nízké vlevo; Y ladí ${ny}, nízké dole. Šipky posouvají kurzor; `
       + 'podržte Enter nebo se dotkněte a pad ladí; puštěním se X i Y vrátí do klidu.',
     describedBy: [`${uid}-line`],
+    place: placeOf(app),
     disabled: null,
     x: { key: 'x', label: nx, type: 'number', min: 0, max: 1, default: 0 },
     y: { key: 'y', label: ny, type: 'number', min: 0, max: 1, default: 0 },

@@ -134,10 +134,13 @@ This skill is the one procedure for a train; `project.fail-first` judges what it
      ```bash
      git diff --name-only --diff-filter=U          # empty
      node --test tests/unit/repo-hygiene.test.mjs
-     git commit --no-edit
+     git commit -m "Merge #<n> (<branch>) into train/<date>"
      ```
 
-   Never put the merge and the commit in one command line.
+   Never put the merge and the commit in one command line. The subject names the member:
+   `scripts/review-verdict.mjs` reads it to say which guarded paths each member without a
+   verdict of its own brought into the train (R068); a member no merge names is reported as
+   judged by the train's verdict with its share unknown.
 
 7. After the last merge, rebuild once, commit, and verify the train head:
 
@@ -180,9 +183,10 @@ This skill is the one procedure for a train; `project.fail-first` judges what it
    pull request shows merged once its head is in the pushed train.
 
 10. Review. `node scripts/review-verdict.mjs --content --list` lists the guarded paths the
-    train changes against main; when it lists any, or a member's own verdict is not `merge`,
-    a session that built none of it writes `.ai/repo/reviews/<train-pr>.yaml` (skill
-    `review-a-guarded-pr`), with the `members` block of step 3 for each member it judges. A
+    train changes against main, by main's copy's guarded list, the one CI judges with (R074);
+    when it lists any, or a member's own verdict is not `merge`, a session that built none
+    of it writes `.ai/repo/reviews/<train-pr>.yaml` (skill `review-a-guarded-pr`), with the
+    `members` block of step 3 for each member it judges. A
     fold-in after the verdict that touches a guarded path makes the verdict stale. The
     reviewer also checks that each member row's title is its member's and that every merged
     member is listed, which neither job can see. Check the whole train as CI will:
@@ -191,6 +195,9 @@ This skill is the one procedure for a train; `project.fail-first` judges what it
     gh pr view <train-pr> --json title,body,headRefName > pr.json
     node scripts/review-verdict.mjs --pr <train-pr> --pr-json pr.json
     ```
+
+    It judges with main's copy's guarded list too, so it accepts the digest `--content`
+    printed (#696 R9).
 
 11. Land by a merge commit, never squash, so every included head reaches main, its pull
     request is marked merged and its commits stay in the history:
