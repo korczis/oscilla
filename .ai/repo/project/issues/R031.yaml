@@ -2,7 +2,7 @@ id: R031
 milestone: M011
 serves:
   - "release-provenance#gate-runs-every-suite"
-title: "project.review-verdict v3: every tracked src path is guarded fail-closed, the allowance is read from the base and only shrinks, and named seats judge screens"
+title: "project.review-verdict v4: every tracked src path is guarded fail-closed, the allowance is read from the base and only shrinks, and named seats judge screens"
 slug: review-verdict-v3-every-tracked-src-path-guarded-fail-closed
 priority: p0
 profile: implementation
@@ -15,7 +15,7 @@ scope:
   - "scripts/ui-flowbite-pro-measure.mjs"
   - "tests/unit/review-verdict.test.mjs"
   - ".ai/repo/rules/project/review-verdict.v2.md"
-  - ".ai/repo/rules/project/review-verdict.v3.md"
+  - ".ai/repo/rules/project/review-verdict.v4.md"
   - ".ai/repo/rules/project/README.md"
   - ".github/workflows/ci.yml"
   - "CLAUDE.md"
