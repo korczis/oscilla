@@ -39,7 +39,9 @@
 // branch, a train title) or when its body carries a `| member | what |` table: a feature train
 // titled as one feat (#367). Its members are the `#<n>` rows of that table. Each member's
 // .ai/repo/reviews/<n>.yaml at the head, where one exists, must say `verdict: merge`; a member
-// with none changed no guarded path of its own and passes. A member whose verdict is anything
+// with none passes, and the output says why: the guarded paths its merge into the train
+// changes, which the train's own verdict judges, or none (the train's merge commit names it,
+// `Merge #<n> (<branch>) into train/<date>`; R068). A member whose verdict is anything
 // else (#303 rode #367 at `changes` with an open P1) refuses the train unless the train's own
 // verdict, valid as above, judges that member's content by name:
 //
@@ -247,6 +249,34 @@ export function trainOf({ title = '', body = '', headBranch = '' } = {}) {
   return { by, members, table: rows !== null };
 }
 
+/**
+ * The guarded paths each train member brought (R068), from the train's own merge commits:
+ * those on its first-parent history since the base whose subject names a member, "Merge #691
+ * (ci/x) into train/..." (merge-train skill, step 6) or GitHub's "Merge pull request #691
+ * from ...". Each merge is compared with its first parent and kept to the train's guarded
+ * paths, so what a member's branch took from main is not counted. A member no merge names is
+ * absent from the map: which guarded path came from it is not known.
+ * @returns {Map<number, string[]>}
+ */
+export function memberGuardedPaths(repo, baseSha, headSha, members, guarded) {
+  const want = new Set(members);
+  const inTrain = new Set(guarded);
+  const out = new Map();
+  const log = git(repo, ['log', '--first-parent', '--merges', '--format=%H %P%x09%s',
+    `${baseSha}..${headSha}`]);
+  for (const line of log ? log.split('\n') : []) {
+    const [shas, subject = ''] = line.split('\t');
+    const [sha, first] = shas.split(' ');
+    const m = /^Merge (?:pull request )?#(\d+)\b/.exec(subject);
+    if (!m || !want.has(Number(m[1]))) continue;
+    const n = Number(m[1]);
+    const paths = new Set(out.get(n) || []);
+    for (const c of changedPaths(repo, first, sha)) if (inTrain.has(c.path)) paths.add(c.path);
+    out.set(n, [...paths].sort());
+  }
+  return out;
+}
+
 /** A member's own verdict at the head: { n, verdict } (null verdict: no file) or { n, bad }. */
 function memberVerdict(repo, headSha, n) {
   const show = spawnSync('git', ['-C', repo, 'show', `${headSha}:${REVIEWS_DIR}/${n}.yaml`],
@@ -277,14 +307,17 @@ export function reviewVerdict({ repo, pr, head = 'HEAD', base, baseBranch = 'ori
   const guarded = changed.filter(isGuarded);
 
   // A train's members, each by its own verdict at the head; `unmet` are those not on merge.
-  // A member without one is judged by the train's verdict when the train changes a guarded
-  // path, and needs none when it changes none (R068: the reason said "it changed no guarded
-  // path" of every such member, of #682 too, which changed a workflow). Which guarded path
-  // came from which member is not known here: the train's verdict covers them all.
+  // A member without one is judged by the train's verdict when its merge into the train
+  // changes a guarded path, and needs none when it changes none (R068: the reason said "it
+  // changed no guarded path" of every such member, of #682 too, which changed a workflow).
+  // A member no merge commit names is judged by the train's verdict whenever the train
+  // changes a guarded path, since which of them came from it is not known.
   const train = trainOf({ title, body, headBranch });
   const unmet = [];
   if (train) {
     const members = train.members.filter((n) => n !== Number(pr));
+    const own = guarded.length
+      ? memberGuardedPaths(repo, baseSha, headSha, members, guarded) : new Map();
     say(`review-verdict: a train (${train.by}) of ${members.length} member(s)`
       + `${train.table ? '' : ' (its body has no `| member | what |` table)'};`
       + ' their own verdicts at the head:');
@@ -294,11 +327,21 @@ export function reviewVerdict({ repo, pr, head = 'HEAD', base, baseBranch = 'ori
         say(`  member #${n}: ${m.bad}`);
         unmet.push({ n, why: m.bad, own: m.bad });
       } else if (m.verdict === null) {
-        say(guarded.length
-          ? `  member #${n}: no verdict of its own; judged by the train's verdict, which covers`
-            + ` the ${guarded.length} guarded path(s) the train changes`
-          : `  member #${n}: no verdict of its own, and none needed: the train changes no`
+        const mine = own.get(n);
+        if (!guarded.length) {
+          say(`  member #${n}: no verdict of its own, and none needed: the train changes no`
             + ' guarded path');
+        } else if (mine && mine.length) {
+          say(`  member #${n}: no verdict of its own; judged by the train's verdict: its merge`
+            + ` into the train changes ${mine.length} guarded path(s): ${mine.join(', ')}`);
+        } else if (mine) {
+          say(`  member #${n}: no verdict of its own, and none needed: its merge into the train`
+            + ' changes no guarded path');
+        } else {
+          say(`  member #${n}: no verdict of its own; judged by the train's verdict, which covers`
+            + ` the ${guarded.length} guarded path(s) the train changes (no merge commit of the`
+            + ` train names #${n}, so its own share is not known)`);
+        }
       } else if (m.verdict === 'merge') {
         say(`  member #${n}: its own verdict is merge`);
       } else {

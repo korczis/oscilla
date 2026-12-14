@@ -134,10 +134,13 @@ This skill is the one procedure for a train; `project.fail-first` judges what it
      ```bash
      git diff --name-only --diff-filter=U          # empty
      node --test tests/unit/repo-hygiene.test.mjs
-     git commit --no-edit
+     git commit -m "Merge #<n> (<branch>) into train/<date>"
      ```
 
-   Never put the merge and the commit in one command line.
+   Never put the merge and the commit in one command line. The subject names the member:
+   `scripts/review-verdict.mjs` reads it to say which guarded paths each member without a
+   verdict of its own brought into the train (R068); a member no merge names is reported as
+   judged by the train's verdict with its share unknown.
 
 7. After the last merge, rebuild once, commit, and verify the train head:
 

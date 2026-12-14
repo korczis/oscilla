@@ -527,6 +527,63 @@ test('R068: in a train that changes no guarded path a member needs no verdict', 
   assert.match(r.out, /none of the 1 changed path\(s\) is guarded; no verdict needed/);
 });
 
+// R068 (review R1 of #690): the reason is the member's own. The train's merge commit names the
+// member (`Merge #<n> (<branch>) into train/<date>`, merge-train skill step 6), and what that
+// merge changes against its first parent is the member's share of the train's guarded paths.
+/** A train of two members merged by name: #303 changes the engine, #304 only the README. */
+function namedTrain(t, subject = (n, b) => `Merge #${n} (${b}) into train/2026-11-01`) {
+  const repo = gitRepo('oscilla-review-verdict-');
+  t.after(() => repo.dispose());
+  repo.commit('base', {
+    'src/js/audio/audio-engine.js': 'export const gain = 1;\n',
+    'README.md': 'fixture\n',
+  });
+  repo.branch('m303');
+  repo.commit('engine', { 'src/js/audio/audio-engine.js': 'export const gain = 0.5;\n' });
+  repo.git('checkout', '-q', 'main');
+  repo.branch('m304');
+  repo.commit('readme', { 'README.md': 'changed\n' });
+  repo.git('checkout', '-q', 'main');
+  repo.branch('train');
+  for (const [n, b] of [[303, 'm303'], [304, 'm304']]) {
+    repo.git('merge', '-q', '--no-ff', '-m', subject(n, b), b);
+  }
+  repo.commit('train verdict', { [VERDICT_FILE]: trainVerdict(content(repo)) });
+  return repo;
+}
+const JUDGED_303 = new RegExp('member #303: no verdict of its own; judged by the train\'s'
+  + ' verdict: its merge into the train changes 1 guarded path\\(s\\):'
+  + ' src/js/audio/audio-engine\\.js');
+const NONE_304 = new RegExp('member #304: no verdict of its own, and none needed: its merge'
+  + ' into the train changes no guarded path');
+
+test('R068: each member\'s reason is what its own merge into the train changes', (t) => {
+  const r = trainCheck(namedTrain(t), prJson(t));
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, JUDGED_303);
+  assert.match(r.out, NONE_304);
+  assert.doesNotMatch(r.out, /member #304: [^\n]*judged by the train's verdict/);
+});
+
+test('R068: GitHub\'s "Merge pull request #<n>" subject names the member too', (t) => {
+  const repo = namedTrain(t, (n, b) => `Merge pull request #${n} from korczis/${b}`);
+  const r = trainCheck(repo, prJson(t));
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, JUDGED_303);
+  assert.match(r.out, NONE_304);
+});
+
+test('R068: a member no merge commit names is judged by the train, its share unknown', (t) => {
+  const repo = namedTrain(t, (n, b) => `Merge branch '${b}' into train`);
+  const r = trainCheck(repo, prJson(t));
+  assert.equal(r.status, 0, r.out);
+  for (const n of [303, 304]) {
+    assert.match(r.out, new RegExp(`member #${n}: no verdict of its own; judged by the train's`
+      + ` verdict, which covers the 1 guarded path\\(s\\) the train changes \\(no merge commit`
+      + ` of the train names #${n}, so its own share is not known\\)`));
+  }
+});
+
 test('a train whose members\' own verdicts are all merge passes', (t) => {
   const { repo, digest } = train(t, { 303: 'merge', 304: 'merge' });
   repo.commit('train verdict', { [VERDICT_FILE]: trainVerdict(digest) });
