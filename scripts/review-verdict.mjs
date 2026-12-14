@@ -108,6 +108,7 @@ export const GUARDED = [
   'tests/unit/ci-workflows.test.mjs',
   'tests/unit/ci-knowledge-job.test.mjs',
   'tests/unit/ci-main-browser-gate.test.mjs',
+  'tests/unit/ci-install.test.mjs',
   'tests/unit/yaml-subset.test.mjs',
   'tests/unit/base-rule.test.mjs',
   'tests/unit/fixtures/git-repo.mjs',
