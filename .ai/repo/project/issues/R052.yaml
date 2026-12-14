@@ -2,7 +2,7 @@ id: R052
 milestone: M011
 serves:
   - "release-provenance#one-version-authority"
-title: "review-verdict v4 guards what verify-deploy expects: scripts/landing.mjs, scripts/landing/ and scripts/facts.mjs"
+title: "review-verdict v5 guards what verify-deploy expects: scripts/landing.mjs, scripts/landing/ and scripts/facts.mjs"
 slug: review-verdict-guards-the-landing-generator
 priority: p3
 profile: implementation
