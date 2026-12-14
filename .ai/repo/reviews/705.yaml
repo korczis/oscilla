@@ -1,0 +1,93 @@
+# Review verdict for merge train #705 (train/2026-12-14c): members #702 (U152, U155: XY pad
+# proofs, tests only), #703 (R076: the Pages artifact named per run attempt) and #704 (R075: a
+# merge-queue run of review-verdict judges with the list of the copy that runs).
+#
+# Judged: head 453101b26 on base origin/main 42349b512 (#697). Members as merged into the
+# train: d096ed76a (#702), c7268186f (#703, 36fc4f5f3), 453101b26 (#704, 543fcacaa). No member
+# carries its own verdict file; this verdict judges all three, so no `members` entry is needed.
+#
+# Reviewer: an independent reviewer subagent of claude-code (scratchpad session 804451657121),
+# working in the train's worktree, read-only except for this file. It built none of the
+# members' commits and did not shape R075, R076, U152 or U155.
+#
+# The digest: origin/main's scripts/review-verdict.mjs (the copy CI runs) --content --list
+# --head HEAD --base-branch origin/main prints effb9e61... over six guarded paths:
+# .github/scripts/base-rule.sh, .github/workflows/pages.yml, scripts/review-verdict.mjs,
+# tests/unit/base-rule.test.mjs, tests/unit/ci-workflows.test.mjs,
+# tests/unit/review-verdict.test.mjs.
+#
+# What the members do:
+# - #704 (R075): base-rule.sh runs the base's copy with REVIEW_VERDICT_RUNS_AS="<base> (<sha>)";
+#   judgingList() then returns the running copy's own GUARDED (unless --own-list) and stderr
+#   names "<base> (<sha>)'s scripts/review-verdict.mjs, the copy that runs". In the merge queue
+#   --base-branch is HEAD^1, so the list no longer comes from the pull requests ahead; on
+#   pull_request the copy is origin/main's, whose list is the one guardedAt(origin/main) read,
+#   so nothing changes there. An older base copy ignores the variable (the old behaviour);
+#   fail-first ignores it; the fallback (base without the program) sets no variable. The rule's
+#   statement ("the guarded list that applies is the base branch's") now holds on merge_group.
+# - #703 (R076): upload-pages-artifact@v5 `name` and deploy-pages@v5 `artifact_name` are both
+#   github-pages-${{ github.run_attempt }}; both inputs exist in the actions' v5 action.yml
+#   (default github-pages). A re-run (failed jobs or all) gets a new attempt and so its own
+#   single artifact. No other workflow or script reads the artifact by name; the environment
+#   name github-pages is unchanged. The header says which recovery applies to which failure.
+# - #702 (U152, U155): x-cancel-leave (phone leg, 390x844 touch): a touch held across the place
+#   change sounds on one audio-clock second later and its pointercancel on the hidden pad ends
+#   it (chromium by CDP touchCancel, webkit by a dispatched pointercancel; firefox skips it, as
+#   x-touch does); away()/ended() hoisted out of x-release-leave unchanged. The unit stand-in
+#   marked() matches the selector list against its own data-osc and throws on an unknown
+#   selector; the K167 leg now covers marked and unmarked other controls. U152's header half
+#   and U155's xy-pad.js header half were already on main (xy-wiring.js:100 names
+#   padReleasePaths({ transport, app, output, release }); xy-pad.js:8-9 names U149).
+#
+# How it was judged (Node 22.20.0, Mac load 4.6-6.7):
+# - node --test ci-workflows, review-verdict, base-rule, xy-pad units: 118/118, exit 0. Every
+#   unit file naming tests/README, pages.yml, base-rule, review-verdict, xy-pad, timing-baseline
+#   or lib/suite.cjs (43 files): 916/916, exit 0. npm run build:check: dist up to date (3715950
+#   bytes, v3.43.0, source be1e61add0be).
+# - Fail-first, in a scratchpad copy of the head with origin/main's file put back:
+#   pages.yml -> the R076 test fails; base-rule.sh alone -> the base-rule R075 test fails;
+#   review-verdict.mjs -> both R075 tests (base-rule, review-verdict) fail.
+# - U155 mutation M7 (exemption '[data-osc^="nav."],[data-osc]'): the train's test fails in
+#   the K167 test (1 fail); M7b ('[data-osc^="s"]'): 3 fail.
+# - OSC_LOAD_MAX=16 node tests/browser/xy-pad.cjs (head dist): exit 0, 18 PASS lines, no FAIL;
+#   chromium phone 5/5, webkit phone 4/4 (1 skipped), firefox phone 2/2 (3 skipped);
+#   x-cancel-leave: left held 2, -33 dB; cancelled held 0, gate closed, -76.9 / -75.6 dB;
+#   after Escape census 0, in chromium (cdp) and webkit (dispatch).
+# - Browser mutations, dist rebuilt in a scratchpad copy (worktree untouched):
+#   B1 pointercancel handler a no-op: webkit fails, chromium passes (its lostpointercapture
+#      after the cancel ends the note through the kind's other cancel path; see F2);
+#   B2 B1 plus lostpointercapture a no-op: chromium and webkit fail.
+#
+# Findings (all P3, none blocking):
+# - F1: `xy-pad.cjs --only x-cancel-leave` exits 1: the firefox leg then runs 0 checks and
+#   project.suite-harness refuses it. Pre-existing for every engine-skipped check (`--only
+#   x-touch` the same); the full suite passes.
+# - F2: in chromium x-cancel-leave proves the note ends on a real touch cancel, not that the
+#   kind's pointercancel handler does it: with that handler removed, the browser's
+#   lostpointercapture still ends it (B1). Only the webkit leg holds the handler itself.
+# - F3: the webkit leg dispatches the pointercancel on the surface directly, so it proves the
+#   kind's handling, not WebKit's delivery of a cancel to a hidden captured element; real
+#   delivery is proved in chromium only.
+# - F4: the R075 base-rule test's pull_request leg asserts "no verdict needed" but not the
+#   stderr line for that event (R075 asks it named correctly in both); the merge_group leg and
+#   the review-verdict unit assert its shape.
+# - F5: REVIEW_VERDICT_RUNS_AS is honoured from any environment: exported in a local shell it
+#   makes --content and --pr judge with the running copy's list (stderr says so), which on a
+#   head that lengthens GUARDED gives a digest CI refuses as stale.
+#
+# Verdict: merge. Each member does what its issue asks, the R075 and R076 tests fail on main's
+# sources and pass on the head, the U152 check is caught by mutation in both engines it runs
+# in, and nothing here changes the pull_request judging, the merge_group judging of older base
+# copies or the Pages deploy beyond the artifact name.
+
+schema: review-verdict/v1
+pr: 705
+verdict: merge
+reviewer: "independent reviewer subagent of claude-code (scratchpad session 804451657121); built none of #702, #703, #704"
+content: effb9e61013c8d6629116e9619acb18f3d7ad92668e900f19e9c05f55f81f3cb
+findings:
+  - { id: F1, severity: P3, status: open, title: "xy-pad.cjs --only x-cancel-leave exits 1 (firefox leg runs 0 checks); pre-existing for every engine-skipped check" }
+  - { id: F2, severity: P3, status: open, title: "in chromium the browser's lostpointercapture ends the note even with the kind's pointercancel handler removed; only webkit's leg holds the handler" }
+  - { id: F3, severity: P3, status: open, title: "webkit's pointercancel is dispatched on the surface, so WebKit's delivery to a hidden captured element is unproved" }
+  - { id: F4, severity: P3, status: open, title: "the R075 base-rule test's pull_request leg does not assert the stderr line naming the copy" }
+  - { id: F5, severity: P3, status: open, title: "REVIEW_VERDICT_RUNS_AS is honoured from any environment; exported locally it silently switches --content to the running copy's list" }

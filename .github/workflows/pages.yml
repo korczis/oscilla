@@ -5,6 +5,11 @@
 # page is proven to be the committed dist, the public smoke (tests/browser/live-smoke.cjs, spec
 # V3.1 §269-§270) runs against it in chromium, firefox and webkit; a failed check fails the
 # workflow.
+#
+# Recovery when the deploy job fails (R076). deploy-pages can miss an artifact the upload step
+# made (GitHub's metadata lags: "No artifacts named ..."): re-run the failed job; it uploads
+# under its own attempt's name and deploys that one. Any other failure, or a re-run that fails
+# again: dispatch a new run on main (workflow_dispatch), which deploys main's head.
 name: Deploy to GitHub Pages
 
 on:
@@ -108,11 +113,16 @@ jobs:
           node scripts/landing.mjs --out _site/lab --commit "$GITHUB_SHA" --require-majordomus
           touch _site/.nojekyll
       - uses: actions/configure-pages@v6
+      # One artifact per run attempt (R076): a re-run of this job uploads again, and under one
+      # fixed name the run would hold two artifacts that deploy-pages refuses.
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
+          name: github-pages-${{ github.run_attempt }}
       - id: deployment
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
       - name: Verify the live deployment (fatal)
         timeout-minutes: 5
         # 10 attempts, 10 s apart: normalised live == committed dist, commit == GITHUB_SHA,
