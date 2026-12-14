@@ -35,5 +35,5 @@ evidence:
     command: "node --test tests/unit/leave-announcement.test.mjs; node tests/browser/navigation.cjs --only leave-announces-once (CI browser legs of #659)"
     result: "Landed by #659, main a3b555801; served by Pages (index.html commit a3b555801, run 49283780331: deploy and Public smoke chromium/firefox/webkit green; the push run 49279362891's deploy failed twice on GitHub's artifact metadata and was replaced by a dispatched run). The status bar's live region names an armed Synth carried through places once and says the stop once (leave-announces-once in navigation.cjs, all engines in #659's CI). The base program found no guarded path for #659 (digest e3b0c44298fc), no verdict needed."
     artifact: "https://github.com/korczis/oscilla/pull/659"
-    commit: b3b3910aacc3f02c75fa097dd97a3ef08b9e8eb8
+    commit: a3b5558014534f4351cc8b57029c8af018d2e9a7
     recorded_at: 2026-12-14T13:12:18Z
