@@ -8,6 +8,9 @@
 //     files: { 'src/js/...': text }   families: the FAMILIES table
 //   readSources(root) -> { 'src/js/...': text }   every .js file under src/js
 //   problemKey(p) -> 'family|file|kind'   the identity a baseline entry names
+//   baselineGrowth(head, base) -> [problem text]   what the head's baseline adds to the base
+//     branch's copy (G032): a duplicate or rendered entry the base does not list, or a total
+//     above the base's; removing entries and lowering the total add nothing
 //
 // A marker is a line comment among the first MARKER_LINES lines of a module:
 //   // ui-family: <id> model | // ui-family: <id> skin <name> | // ui-family: <id> not: <reason>
@@ -179,6 +182,28 @@ export function familyCensus(files, families) {
 }
 
 export const problemKey = (p) => `${p.family}|${p.file}|${p.kind}`;
+
+/**
+ * The growth of the duplicate baseline against the base branch's copy (G032, review F1 of #449):
+ * a pull request may not add a duplicate and its baseline entry together. head and base are
+ * { total, duplicates: [{ family, file, kind }], rendered: [{ key }] }; an entry is the same
+ * when its problemKey (duplicates) or key (rendered) is. Returns one text per growth.
+ */
+export function baselineGrowth(head, base) {
+  const out = [];
+  const had = new Set((base.duplicates || []).map(problemKey));
+  for (const d of head.duplicates || []) {
+    if (!had.has(problemKey(d))) out.push(`a new duplicate: ${d.family} ${d.file} (${d.kind})`);
+  }
+  const hadKeys = new Set((base.rendered || []).map((r) => r.key));
+  for (const r of head.rendered || []) {
+    if (!hadKeys.has(r.key)) out.push(`a new rendered entry: ${r.key}`);
+  }
+  if ((head.total || 0) > (base.total || 0)) {
+    out.push(`the total rose: ${base.total || 0} -> ${head.total}`);
+  }
+  return out;
+}
 
 export function readSources(root) {
   const out = {};

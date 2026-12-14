@@ -872,9 +872,10 @@ export function historyProblems(current, history) {
 /**
  * { versions, baseHolds } or { error } from baselineHistory, and whether this runs in CI -> what
  * the check does: 'introduce' when the base's tree at the fork holds no record (the change that
- * brings the record), 'judge' when it does and versions were read.
+ * brings the record), 'judge' when it does and versions were read. `file` names the record in
+ * the reason.
  */
-export function historyGate(history, ci) {
+export function historyGate(history, ci, file = BASELINE_REL) {
   if (history.error) {
     return ci ? { verdict: 'fail', reason: `git failed in CI: ${history.error}` }
       : { verdict: 'skip', reason: `no git history here (${history.error})` };
@@ -884,7 +885,7 @@ export function historyGate(history, ci) {
       + `${history.fork}: this change introduces it` };
   }
   if (!history.versions.length) {
-    return ci ? { verdict: 'fail', reason: `no commit holds ${BASELINE_REL}: the CI unit job `
+    return ci ? { verdict: 'fail', reason: `no commit holds ${file}: the CI unit job `
       + 'checks out with fetch-depth: 0' } : { verdict: 'skip', reason: 'no committed version' };
   }
   return { verdict: 'judge', reason: '' };
@@ -1052,9 +1053,10 @@ export const baseBranch = (env = process.env) => env.GITHUB_BASE_REF || 'main';
  * that HEAD contains (the merge base when the branch forked from or merged that chain), so the
  * walk never leaves the base's chain for the branch's, even once the base holds the branch.
  * { versions, base, fork, baseHolds } or { error }; a shallow clone is an error, since its
- * chain is cut.
+ * chain is cut. `file` is the record's path (this record by default; G032's family baseline
+ * reads its own through the same walk).
  */
-export function baselineHistory({ root = ROOT, base = baseBranch() } = {}) {
+export function baselineHistory({ root = ROOT, base = baseBranch(), file = BASELINE_REL } = {}) {
   const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
   const head = git('rev-parse', '--verify', '-q', 'HEAD^{commit}');
   if (head.status !== 0) return { error: `git rev-parse HEAD: ${head.stderr || head.error}` };
@@ -1077,14 +1079,14 @@ export function baselineHistory({ root = ROOT, base = baseBranch() } = {}) {
   if (git('merge-base', '--is-ancestor', fork, 'HEAD').status !== 0) {
     return { error: `the fork ${fork.slice(0, 12)} of ${ref} is not an ancestor of HEAD` };
   }
-  const log = git('log', '--first-parent', '--format=%H', fork, '--', BASELINE_REL);
+  const log = git('log', '--first-parent', '--format=%H', fork, '--', file);
   if (log.status !== 0) return { error: `git log: ${log.stderr || log.error}` };
   const versions = [];
   for (const sha of log.stdout.split('\n').filter(Boolean)) {
-    const shown = git('show', `${sha}:${BASELINE_REL}`);
+    const shown = git('show', `${sha}:${file}`);
     if (shown.status !== 0) return { error: `git show ${sha}: ${shown.stderr}` };
     versions.push({ sha: sha.slice(0, 12), baseline: JSON.parse(shown.stdout) });
   }
-  const baseHolds = git('cat-file', '-e', `${fork}:${BASELINE_REL}`).status === 0;
+  const baseHolds = git('cat-file', '-e', `${fork}:${file}`).status === 0;
   return { versions, base: ref, fork: fork.slice(0, 12), baseHolds };
 }

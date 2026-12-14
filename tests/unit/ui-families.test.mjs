@@ -10,10 +10,18 @@
 // Fails on 67daeff3: neither the family table, the census nor the baseline exists.
 // Mutations: fixtures below add an unmarked knob, a second model, a skin with value logic, a
 // model without its marker, a bad marker, and a baseline entry whose duplicate is gone.
+// G032 (review F1 of #449): the baseline is also judged against the base branch's copy (the
+// same first-parent walk as the Flowbite record, scripts/ui-flowbite-pro-measure.mjs
+// baselineHistory), so a duplicate cannot arrive together with its baseline entry; a fixture
+// git repository proves the walk, and fixtures add a duplicate, a rendered key and a total.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { baselineHistory, historyGate } from '../../scripts/ui-flowbite-pro-measure.mjs';
 
 const ROOT = new URL('../../', import.meta.url);
 const at = (p) => new URL(p, ROOT);
@@ -50,6 +58,19 @@ test('the tree: every family problem is a listed duplicate and every listed one 
      assert.equal(baseline.total, baseline.duplicates.length + baseline.rendered.length,
       'total is the duplicates and the rendered keys counted (scripts/facts.mjs baselineTotal)');
   });
+
+test('the baseline only shrinks against the base branch\'s copy (G032)', async (t) => {
+  const { census, baseline } = await load();
+  const history = baselineHistory({ file: BASELINE });
+  const gate = historyGate(history, process.env.GITHUB_ACTIONS === 'true', BASELINE);
+  assert.notEqual(gate.verdict, 'fail', gate.reason);
+  if (gate.verdict === 'skip') { t.skip(gate.reason); return; }
+  if (gate.verdict === 'introduce') { t.diagnostic(gate.reason); return; }
+  const [newest] = history.versions;
+  t.diagnostic(`judged against ${history.base} at ${newest.sha} (fork ${history.fork})`);
+  assert.deepEqual(census.baselineGrowth(baseline, newest.baseline), [],
+    'the baseline grew against the base branch: remove the duplicate instead of listing it');
+});
 
 test('the table: nine families, each model named exists with its marker, each with its slice',
   async () => {
@@ -205,3 +226,81 @@ test('mutation: the switch signature counts rendered roles, not attribute select
     assert.deepEqual(census.familyCensus(files, sw).problems.map((p) => p.file),
       ['src/js/b.js', 'src/js/c.js', 'src/js/d.js']);
   });
+
+// G032 fixtures: the growth of the baseline against the base branch's copy.
+const BASE_COPY = Object.freeze({ total: 3,
+  duplicates: [{ family: 'knob', file: 'src/js/k/a.js', kind: 'unmarked' },
+    { family: 'slider', file: 'src/js/s/b.js', kind: 'unmarked' }],
+  rendered: [{ key: 'slider x.gain' }] });
+const withCopy = (over) => ({ ...structuredClone(BASE_COPY), ...over });
+
+test('mutation (G032): a new duplicate with its baseline entry fails against the base copy',
+  async () => {
+    const { census } = await load();
+    const head = withCopy({ total: 4, duplicates: [...BASE_COPY.duplicates,
+      { family: 'switch', file: 'src/js/w/c.js', kind: 'unmarked' }] });
+    assert.deepEqual(census.baselineGrowth(head, BASE_COPY),
+      ['a new duplicate: switch src/js/w/c.js (unmarked)', 'the total rose: 3 -> 4']);
+    // the same file with another kind is another problem, so another entry
+    const kind = withCopy({ duplicates: [...BASE_COPY.duplicates,
+      { family: 'knob', file: 'src/js/k/a.js', kind: 'skin-logic' }] });
+    assert.deepEqual(census.baselineGrowth(kind, BASE_COPY),
+      ['a new duplicate: knob src/js/k/a.js (skin-logic)']);
+  });
+
+test('mutation (G032): a new rendered key or a raised total alone fails', async () => {
+  const { census } = await load();
+  assert.deepEqual(census.baselineGrowth(withCopy({ rendered: [...BASE_COPY.rendered,
+    { key: 'switch y.toggle' }] }), BASE_COPY), ['a new rendered entry: switch y.toggle']);
+  assert.deepEqual(census.baselineGrowth(withCopy({ total: 5 }), BASE_COPY),
+    ['the total rose: 3 -> 5']);
+});
+
+test('fixture (G032): removing rows and lowering the total passes', async () => {
+  const { census } = await load();
+  const fewer = withCopy({ total: 1, duplicates: [BASE_COPY.duplicates[1]], rendered: [] });
+  assert.deepEqual(census.baselineGrowth(fewer, BASE_COPY), []);
+  assert.deepEqual(census.baselineGrowth(structuredClone(BASE_COPY), BASE_COPY), []);
+});
+
+test('fixture (G032): the walk reads the base branch\'s copy, not the branch\'s', async () => {
+  const { census } = await load();
+  const dir = mkdtempSync(path.join(tmpdir(), 'ui-families-g032-'));
+  const git = (...a) => {
+    const r = spawnSync('git', a, { cwd: dir, encoding: 'utf8' });
+    assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  const put = (b) => {
+    writeFileSync(path.join(dir, path.basename(BASELINE)), JSON.stringify(b));
+    git('add', '-A');
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'x');
+  };
+  try {
+    git('init', '-q', '-b', 'main');
+    put(BASE_COPY);
+    git('checkout', '-q', '-b', 'pr');
+    const grown = withCopy({ total: 4, duplicates: [...BASE_COPY.duplicates,
+      { family: 'switch', file: 'src/js/w/c.js', kind: 'unmarked' }] });
+    put(grown);
+    const file = path.basename(BASELINE);
+    const history = baselineHistory({ root: dir, base: 'main', file });
+    assert.equal(historyGate(history, true, file).verdict, 'judge');
+    assert.deepEqual(history.versions[0].baseline, BASE_COPY,
+      'the base copy, not the branch commit that grew it');
+    assert.deepEqual(census.baselineGrowth(grown, history.versions[0].baseline),
+      ['a new duplicate: switch src/js/w/c.js (unmarked)', 'the total rose: 3 -> 4']);
+    // a base that holds no baseline yet: the change introduces it, nothing is judged
+    git('checkout', '-q', '--orphan', 'empty');
+    git('rm', '-q', '-rf', '.');
+    writeFileSync(path.join(dir, 'README'), 'x');
+    git('add', '-A');
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'root');
+    git('checkout', '-q', 'pr');
+    git('branch', '-q', '-f', 'main', 'empty');
+    const none = baselineHistory({ root: dir, base: 'main', file });
+    assert.equal(historyGate(none, true, file).verdict, 'introduce');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
