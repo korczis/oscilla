@@ -1,268 +1,6 @@
 {
   "schema": 1,
   "environments": {
-    "darwin-arm64": {
-      "browser": {
-        "name": "chromium",
-        "version": "153.0.8010.12"
-      },
-      "viewport": {
-        "width": 1536,
-        "height": 1024
-      },
-      "reference": "sha256:100b813abff64ef87ec029907f196786b10f76ee4b17746f9562b0709960c9d5",
-      "runs": 3,
-      "total": 3.12,
-      "totalExclData": 3.34,
-      "regions": {
-        "header": {
-          "mismatch": 3.11,
-          "mismatchExclData": 3.11,
-          "runToRunPct": 0,
-          "dataPp": 0.5
-        },
-        "sentence": {
-          "mismatch": 11.45,
-          "mismatchExclData": 11.45,
-          "runToRunPct": 0,
-          "dataPp": 0.5
-        },
-        "source": {
-          "mismatch": 3.6,
-          "mismatchExclData": 3.6,
-          "runToRunPct": 0,
-          "dataPp": 0.5
-        },
-        "analysis": {
-          "mismatch": 1.91,
-          "mismatchExclData": 2.58,
-          "runToRunPct": 0,
-          "dataPp": 0.5
-        },
-        "mic": {
-          "mismatch": 3.34,
-          "mismatchExclData": 3.79,
-          "runToRunPct": 0,
-          "dataPp": 0.5
-        },
-        "device": {
-          "mismatch": 6.94,
-          "mismatchExclData": 6.94,
-          "runToRunPct": 0,
-          "dataPp": 0.5
-        },
-        "measure": {
-          "mismatch": 3.15,
-          "mismatchExclData": 3.15,
-          "runToRunPct": 0,
-          "dataPp": 0.5
-        },
-        "sequencer": {
-          "mismatch": 1.58,
-          "mismatchExclData": 0.99,
-          "runToRunPct": 0,
-          "dataPp": 0.5
-        },
-        "studio": {
-          "mismatch": 5.61,
-          "mismatchExclData": 5.61,
-          "runToRunPct": 0,
-          "dataPp": 0.5
-        },
-        "statusbar": {
-          "mismatch": 3.69,
-          "mismatchExclData": 3.69,
-          "runToRunPct": 0,
-          "dataPp": 0.5
-        }
-      },
-      "controls": {
-        "export": [
-          1440,
-          13,
-          81,
-          35
-        ],
-        "theme": [
-          1302,
-          13.5,
-          34,
-          34
-        ],
-        "sourceSeg": [
-          23,
-          133.88,
-          290,
-          32
-        ],
-        "waveTiles": [
-          23,
-          173.88,
-          290,
-          55
-        ],
-        "freqSlider": [
-          23,
-          298.88,
-          290,
-          16
-        ],
-        "fineRow": [
-          23,
-          343.88,
-          290,
-          27
-        ],
-        "modeSeg": [
-          98,
-          383.88,
-          215,
-          29
-        ],
-        "playRow": [
-          23,
-          453.88,
-          290,
-          40
-        ],
-        "analysisTabs": [
-          346,
-          103.88,
-          427.84,
-          32
-        ],
-        "timeSelect": [
-          821,
-          103.88,
-          93,
-          32
-        ],
-        "waveformHost": [
-          343,
-          155.88,
-          610,
-          114
-        ],
-        "spectrumHost": [
-          343,
-          280.88,
-          617,
-          170
-        ],
-        "scaleSeg": [
-          346,
-          466.88,
-          125,
-          28
-        ],
-        "maxSelect": [
-          483,
-          466.88,
-          104,
-          28
-        ],
-        "micUse": [
-          1194,
-          98.88,
-          110,
-          32
-        ],
-        "micTabs": [
-          990,
-          135.88,
-          351,
-          33
-        ],
-        "micHost": [
-          984,
-          181.88,
-          360,
-          185
-        ],
-        "micReadout": [
-          989,
-          374.88,
-          352,
-          77
-        ],
-        "devAlert": [
-          1366,
-          334.22,
-          154,
-          95
-        ],
-        "seqTransport": [
-          218,
-          680.39,
-          117,
-          32
-        ],
-        "seqTempo": [
-          851,
-          680.39,
-          108,
-          32
-        ],
-        "seqAdd": [
-          851,
-          807.39,
-          108,
-          30
-        ],
-        "seqEditor": [
-          20,
-          845.39,
-          939,
-          96
-        ],
-        "measureSteps": [
-          23,
-          555.88,
-          1492,
-          60.52
-        ],
-        "measurePrimary": [
-          23,
-          624.39,
-          150,
-          28
-        ],
-        "studioExpand": [
-          1162.66,
-          719.39,
-          114.27,
-          30
-        ]
-      },
-      "acceptedRises": [
-        {
-          "region": "reference.png",
-          "rise": null,
-          "reason": "feature train #367: the first screen of #278 (P002, Q004 option A) adds the sentence, measure and studio regions and regenerates tests/visual/reference.png; the F001/F002 Flowbite Pro shell restyles the chrome",
-          "date": "2026-11-01",
-          "from": "sha256:47ccceb65ef93d9611bdf59d3a7063e1d54b6202ab61f07e579004f952985d1c",
-          "to": "sha256:100b813abff64ef87ec029907f196786b10f76ee4b17746f9562b0709960c9d5"
-        },
-        {
-          "region": "sentence",
-          "rise": 11.45,
-          "reason": "feature train #367: the first screen of #278 (P002, Q004 option A) adds the sentence, measure and studio regions and regenerates tests/visual/reference.png; the F001/F002 Flowbite Pro shell restyles the chrome",
-          "date": "2026-11-01"
-        },
-        {
-          "region": "measure",
-          "rise": 3.15,
-          "reason": "feature train #367: the first screen of #278 (P002, Q004 option A) adds the sentence, measure and studio regions and regenerates tests/visual/reference.png; the F001/F002 Flowbite Pro shell restyles the chrome",
-          "date": "2026-11-01"
-        },
-        {
-          "region": "studio",
-          "rise": 5.61,
-          "reason": "feature train #367: the first screen of #278 (P002, Q004 option A) adds the sentence, measure and studio regions and regenerates tests/visual/reference.png; the F001/F002 Flowbite Pro shell restyles the chrome",
-          "date": "2026-11-01"
-        }
-      ]
-    },
     "linux-x64": {
       "browser": {
         "name": "chromium",
@@ -272,14 +10,26 @@
         "width": 1536,
         "height": 1024
       },
-      "reference": "sha256:100b813abff64ef87ec029907f196786b10f76ee4b17746f9562b0709960c9d5",
+      "reference": "sha256:d491b55ddc5190cee391316839e631d512a4c30bfccb3184a384cbce17f82a0e",
       "runs": 3,
-      "total": 0.02,
-      "totalExclData": 0.03,
+      "total": 0,
+      "totalExclData": 0,
       "regions": {
         "header": {
-          "mismatch": 0.16,
-          "mismatchExclData": 0.16,
+          "mismatch": 0,
+          "mismatchExclData": 0,
+          "runToRunPct": 0,
+          "dataPp": 0.5
+        },
+        "sidebar": {
+          "mismatch": 0,
+          "mismatchExclData": 0,
+          "runToRunPct": 0,
+          "dataPp": 0.5
+        },
+        "pageHeader": {
+          "mismatch": 0,
+          "mismatchExclData": 0,
           "runToRunPct": 0,
           "dataPp": 0.5
         },
@@ -320,8 +70,8 @@
           "dataPp": 0.5
         },
         "sequencer": {
-          "mismatch": 0.02,
-          "mismatchExclData": 0.03,
+          "mismatch": 0,
+          "mismatchExclData": 0,
           "runToRunPct": 0,
           "dataPp": 0.5
         },
@@ -332,167 +82,185 @@
           "dataPp": 0.5
         },
         "statusbar": {
-          "mismatch": 0.05,
-          "mismatchExclData": 0.05,
+          "mismatch": 0,
+          "mismatchExclData": 0,
           "runToRunPct": 0,
           "dataPp": 0.5
         }
       },
       "controls": {
         "export": [
-          1440,
-          13,
-          81,
-          35
+          1404.25,
+          10,
+          111.75,
+          44
         ],
         "theme": [
-          1302,
-          13.5,
-          34,
-          34
+          1256.25,
+          10,
+          44,
+          44
+        ],
+        "sidebarToggle": [
+          12,
+          10,
+          44,
+          44
+        ],
+        "search": [
+          353.91,
+          10,
+          320,
+          44
+        ],
+        "navActive": [
+          12,
+          85,
+          231,
+          44
         ],
         "sourceSeg": [
-          23,
-          133.88,
-          290,
+          284,
+          198.88,
+          233.58,
           32
         ],
         "waveTiles": [
-          23,
-          173.88,
-          290,
+          284,
+          238.88,
+          233.58,
           55
         ],
         "freqSlider": [
-          23,
-          298.88,
-          290,
+          284,
+          363.88,
+          233.58,
           16
         ],
         "fineRow": [
-          23,
-          343.88,
-          290,
-          27
+          284,
+          408.88,
+          233.58,
+          59
         ],
         "modeSeg": [
-          98,
-          383.88,
-          215,
+          359,
+          481.88,
+          158.58,
           29
         ],
         "playRow": [
-          23,
-          453.88,
-          290,
+          284,
+          551.88,
+          233.58,
           40
         ],
         "analysisTabs": [
-          346,
-          103.88,
-          420.61,
+          550.58,
+          168.88,
+          436.83,
           32
         ],
         "timeSelect": [
-          821,
-          103.88,
+          911.52,
+          206.88,
           93,
           32
         ],
         "waveformHost": [
-          343,
-          155.88,
-          610,
+          547.58,
+          258.88,
+          495.94,
           114
         ],
         "spectrumHost": [
-          343,
-          280.88,
-          617,
+          547.58,
+          383.88,
+          502.94,
           170
         ],
         "scaleSeg": [
-          346,
-          466.88,
+          550.58,
+          569.88,
           125,
           28
         ],
         "maxSelect": [
-          483,
-          466.88,
+          687.58,
+          569.88,
           104,
           28
         ],
         "micUse": [
-          1194,
-          98.88,
+          1217.38,
+          163.88,
           110,
           32
         ],
         "micTabs": [
-          990,
-          135.88,
-          351,
+          1080.52,
+          200.88,
+          283.86,
           33
         ],
         "micHost": [
-          984,
-          181.88,
-          360,
+          1074.52,
+          246.88,
+          292.86,
           185
         ],
         "micReadout": [
-          989,
-          374.88,
-          352,
+          1079.52,
+          439.88,
+          284.86,
           77
         ],
         "devAlert": [
-          1366,
-          334.22,
-          154,
-          95
+          1389.38,
+          487.22,
+          123.61,
+          127
         ],
         "seqTransport": [
-          218,
-          680.39,
+          479,
+          813.23,
           117,
           32
         ],
         "seqTempo": [
-          851,
-          680.39,
+          941.52,
+          813.23,
           108,
           32
         ],
         "seqAdd": [
-          851,
-          807.39,
+          941.52,
+          940.23,
           108,
           30
         ],
         "seqEditor": [
-          20,
-          845.39,
-          939,
+          281,
+          978.23,
+          768.52,
           96
         ],
         "measureSteps": [
-          23,
-          555.88,
-          1492,
-          60.52
+          284,
+          675.22,
+          1224,
+          74.02
         ],
         "measurePrimary": [
-          23,
-          624.39,
+          284,
+          757.23,
           150,
           28
         ],
         "studioExpand": [
-          991,
-          719.39,
-          104.13,
+          1207.16,
+          852.23,
+          101,
           30
         ]
       },
@@ -522,6 +290,126 @@
           "rise": 0,
           "reason": "feature train #367: the first screen of #278 (P002, Q004 option A) adds the sentence, measure and studio regions and regenerates tests/visual/reference.png; the F001/F002 Flowbite Pro shell restyles the chrome",
           "date": "2026-11-01"
+        },
+        {
+          "region": "reference.png",
+          "rise": null,
+          "reason": "F002 Pro admin shell merged into lane A with wave 3's registry page header: the navbar, sidebar and page header replace the V2 header (rule project.visual-identity-lock: a migrated view gets a new reference); reference.png is the merged first screen, regions remeasured from the DOM",
+          "date": "2026-11-02",
+          "from": "sha256:100b813abff64ef87ec029907f196786b10f76ee4b17746f9562b0709960c9d5",
+          "to": "sha256:9810048c8325f6dedc0b9c1e584bdaa2a1484c1ee91ece7c5177601337cf725b"
+        },
+        {
+          "region": "header",
+          "rise": 2.02,
+          "reason": "F002 Pro admin shell merged into lane A with wave 3's registry page header: the navbar, sidebar and page header replace the V2 header (rule project.visual-identity-lock: a migrated view gets a new reference); reference.png is the merged first screen, regions remeasured from the DOM",
+          "date": "2026-11-02"
+        },
+        {
+          "region": "sidebar",
+          "rise": 1.49,
+          "reason": "F002 Pro admin shell merged into lane A with wave 3's registry page header: the navbar, sidebar and page header replace the V2 header (rule project.visual-identity-lock: a migrated view gets a new reference); reference.png is the merged first screen, regions remeasured from the DOM",
+          "date": "2026-11-02"
+        },
+        {
+          "region": "pageHeader",
+          "rise": 6.82,
+          "reason": "F002 Pro admin shell merged into lane A with wave 3's registry page header: the navbar, sidebar and page header replace the V2 header (rule project.visual-identity-lock: a migrated view gets a new reference); reference.png is the merged first screen, regions remeasured from the DOM",
+          "date": "2026-11-02"
+        },
+        {
+          "region": "sentence",
+          "rise": 13.81,
+          "reason": "F002 Pro admin shell merged into lane A with wave 3's registry page header: the navbar, sidebar and page header replace the V2 header (rule project.visual-identity-lock: a migrated view gets a new reference); reference.png is the merged first screen, regions remeasured from the DOM",
+          "date": "2026-11-02"
+        },
+        {
+          "region": "source",
+          "rise": 3.84,
+          "reason": "F002 Pro admin shell merged into lane A with wave 3's registry page header: the navbar, sidebar and page header replace the V2 header (rule project.visual-identity-lock: a migrated view gets a new reference); reference.png is the merged first screen, regions remeasured from the DOM",
+          "date": "2026-11-02"
+        },
+        {
+          "region": "analysis",
+          "rise": 2.1,
+          "reason": "F002 Pro admin shell merged into lane A with wave 3's registry page header: the navbar, sidebar and page header replace the V2 header (rule project.visual-identity-lock: a migrated view gets a new reference); reference.png is the merged first screen, regions remeasured from the DOM",
+          "date": "2026-11-02"
+        },
+        {
+          "region": "mic",
+          "rise": 3.8,
+          "reason": "F002 Pro admin shell merged into lane A with wave 3's registry page header: the navbar, sidebar and page header replace the V2 header (rule project.visual-identity-lock: a migrated view gets a new reference); reference.png is the merged first screen, regions remeasured from the DOM",
+          "date": "2026-11-02"
+        },
+        {
+          "region": "device",
+          "rise": 20.36,
+          "reason": "F002 Pro admin shell merged into lane A with wave 3's registry page header: the navbar, sidebar and page header replace the V2 header (rule project.visual-identity-lock: a migrated view gets a new reference); reference.png is the merged first screen, regions remeasured from the DOM",
+          "date": "2026-11-02"
+        },
+        {
+          "region": "measure",
+          "rise": 3.46,
+          "reason": "F002 Pro admin shell merged into lane A with wave 3's registry page header: the navbar, sidebar and page header replace the V2 header (rule project.visual-identity-lock: a migrated view gets a new reference); reference.png is the merged first screen, regions remeasured from the DOM",
+          "date": "2026-11-02"
+        },
+        {
+          "region": "sequencer",
+          "rise": 2.33,
+          "reason": "F002 Pro admin shell merged into lane A with wave 3's registry page header: the navbar, sidebar and page header replace the V2 header (rule project.visual-identity-lock: a migrated view gets a new reference); reference.png is the merged first screen, regions remeasured from the DOM",
+          "date": "2026-11-02"
+        },
+        {
+          "region": "studio",
+          "rise": 4.16,
+          "reason": "F002 Pro admin shell merged into lane A with wave 3's registry page header: the navbar, sidebar and page header replace the V2 header (rule project.visual-identity-lock: a migrated view gets a new reference); reference.png is the merged first screen, regions remeasured from the DOM",
+          "date": "2026-11-02"
+        },
+        {
+          "region": "statusbar",
+          "rise": 4.51,
+          "reason": "F002 Pro admin shell merged into lane A with wave 3's registry page header: the navbar, sidebar and page header replace the V2 header (rule project.visual-identity-lock: a migrated view gets a new reference); reference.png is the merged first screen, regions remeasured from the DOM",
+          "date": "2026-11-02"
+        },
+        {
+          "region": "header",
+          "rise": 13.56,
+          "reason": "lane A's Pro shell (F002/#386: sidebar, page header with Related, phone hamburger header) and v4's Tailwind gray palette, merged with main's train 3",
+          "date": "2026-11-04"
+        },
+        {
+          "region": "sidebar",
+          "rise": 4.13,
+          "reason": "lane A's Pro shell (F002/#386: sidebar, page header with Related, phone hamburger header) and v4's Tailwind gray palette, merged with main's train 3",
+          "date": "2026-11-04"
+        },
+        {
+          "region": "pageHeader",
+          "rise": 2.19,
+          "reason": "lane A's Pro shell (F002/#386: sidebar, page header with Related, phone hamburger header) and v4's Tailwind gray palette, merged with main's train 3",
+          "date": "2026-11-04"
+        },
+        {
+          "region": "sequencer",
+          "rise": 3.95,
+          "reason": "train B on lane A (#437): pageHeader carries U085 summary wording (ui/shell.js); sequencer: U022 name-width floor binds in the ~776 px first-screen lane beside the Pro sidebar, the lane scrolls; geometry unchanged",
+          "date": "2026-11-06"
+        },
+        {
+          "region": "reference.png",
+          "rise": null,
+          "reason": "F002 shell:main, owner decision Q110: the one Pro page frame moves the first screen's panels to the Pro inset (x+5, y+17, w-12; the first row +16 px as its content re-wraps 12 px narrower); reference.png and regions.json are regenerated from this linux-x64 scene (PR #601, linux-x64 per c3 consensus); the replaced reference was the darwin capture of 2026-11-02, before the Czech prose pass",
+          "date": "2026-11-18",
+          "from": "sha256:9810048c8325f6dedc0b9c1e584bdaa2a1484c1ee91ece7c5177601337cf725b",
+          "to": "sha256:3a8a342c1d6c9ad871bc7e786a68c7310edcb1030ad8a44c68f9ef29e828bff3"
+        },
+        {
+          "region": "reference.png",
+          "rise": null,
+          "reason": "Q113/#619: the sentence region's text became Czech (geometry 0, 13.12 %); reference.png regenerated from CI run 44650431485's linux-x64 current.png at #601",
+          "date": "2026-11-20",
+          "from": "sha256:3a8a342c1d6c9ad871bc7e786a68c7310edcb1030ad8a44c68f9ef29e828bff3",
+          "to": "sha256:d491b55ddc5190cee391316839e631d512a4c30bfccb3184a384cbce17f82a0e"
         }
       ]
     }

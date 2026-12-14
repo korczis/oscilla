@@ -6,8 +6,12 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { WORKSPACES, workspaceTitle } from '../../src/js/ui/app.js';
+import { modesOf, NAV_TREE } from '../../src/js/ui/shell.js';
+import { expandStations } from '../../scripts/about-stations.mjs';
 
-const html = readFileSync(new URL('../../src/index.html', import.meta.url), 'utf8');
+// The About stations are data the build renders (R032): the tests read what it renders.
+const html = expandStations(
+  readFileSync(new URL('../../src/index.html', import.meta.url), 'utf8'));
 const aboutView = html.slice(html.indexOf('id="osc-view-about"'), html.indexOf('</main>'));
 const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
 
@@ -38,19 +42,22 @@ function git(...args) {
 
 test('About is the last workspace and the last primary navigation item', () => {
   assert.equal(WORKSPACES.at(-1), 'about');
-  const nav = html.slice(html.indexOf('id="osc-nav"'), html.indexOf('</nav>'));
-  const items = [...nav.matchAll(/data-osc="(nav\.[a-z]+)"/g)].map((m) => m[1]);
-  assert.equal(items.at(-1), 'nav.about');
-  assert.equal(new Set(items).size, items.length);
-  assert.match(nav, /x-bind="navItem\('about'\)">About<\/a><\/li>\s*<\/ul>/);
+  // The sidebar is rendered from the registry (shell.js NAV_TREE, issue F002).
+  assert.equal(NAV_TREE.at(-1).id, 'about');
+  assert.equal(NAV_TREE.at(-1).label, 'O aplikaci'); // Czech since U106 (c3, Q090)
+  assert.equal(new Set(WORKSPACES).size, WORKSPACES.length);
+  assert.match(html, /<template x-for="entry in navTree" :key="entry\.id">/);
 });
 
 test('the About view is a full-width view keyed on the workspace, not the V1 mode', () => {
-  assert.match(aboutView, /:hidden="workspace !== 'about'"/);
+  // The shell registry shows it on its own workspace (ui/shell.js, U129), not the V1 mode.
+  assert.deepEqual(modesOf('about-view'), ['about']);
+  assert.match(aboutView,
+    /^id="osc-view-about" data-osc="about-view"\s+data-osc-modes="about" hidden\s/);
   assert.match(aboutView, /aria-labelledby="osc-about-title"/);
   assert.equal((aboutView.match(/<h2\b/g) || []).length, 1, 'one primary heading');
   assert.ok(!html.includes('osc-dlg-about'), 'the modal About dialog is retired');
-  assert.match(html, /data-osc="header\.about" @click="setWorkspace\('about'\)"/);
+  assert.match(html, /data-osc="header\.about" data-osc-link="jump" @click="setWorkspace\('about'\)"/);
 });
 
 test('external and contact links point exactly where they say', () => {
@@ -75,9 +82,9 @@ test('decorative visuals are hidden from assistive technology', () => {
 });
 
 test('every workspace has a document title of its own (link audit B9)', () => {
-  assert.equal(workspaceTitle('about', 'BASE'), 'OSCILLA · About');
-  assert.equal(workspaceTitle('measure', 'BASE'), 'OSCILLA · Measure');
-  assert.equal(workspaceTitle('filter', 'BASE'), 'OSCILLA · Filter Lab');
+  assert.equal(workspaceTitle('about', 'BASE'), 'OSCILLA · O aplikaci');
+  assert.equal(workspaceTitle('measure', 'BASE'), 'OSCILLA · Měření');
+  assert.equal(workspaceTitle('filter', 'BASE'), 'OSCILLA · Filtry');
   // The Playground keeps the product title (the page's own <title>).
   assert.equal(workspaceTitle('playground', 'BASE'), 'BASE');
   const titles = WORKSPACES.map((ws) => workspaceTitle(ws, 'BASE'));

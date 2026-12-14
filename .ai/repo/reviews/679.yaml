@@ -1,0 +1,88 @@
+# Review verdict for pull request #679 (ci/ai-layer-margin): the `knowledge` job (".ai layer
+# (majordomus doctor, the pinned release)") of ci.yml and main-checks.yml goes from a 15- to a
+# 40-minute bound, the roadmap step from 5 to 10 minutes, and the doctor step gets its own
+# timeout-minutes 20 and prints its duration; tests/unit/ci-knowledge-job.test.mjs adds "R065:
+# the knowledge job keeps a margin over its steps on a loaded lundra" (marginProblems).
+# Judged at 25579384e on base origin/main 895c4b941 (the merge base), 2026-12-13, in the
+# builder's worktree ~/dev/oscilla-wt/ci/ai-layer-margin, read-only apart from this file.
+#
+# Reviewer: an independent reviewer subagent of claude-code session d5c540cb (orchestrate). It
+# wrote none of the change: `git log origin/main..25579384e` holds 25579384e only.
+#
+# The digest: origin/main's scripts/review-verdict.mjs (identical to the head's, with
+# fail-first.mjs and yaml-subset.mjs) --content --list --head HEAD --base-branch origin/main:
+# f81f3596... over 3 guarded paths: .github/workflows/ci.yml, .github/workflows/main-checks.yml,
+# tests/unit/ci-knowledge-job.test.mjs.
+#
+# What was checked, at 25579384e (Node 22.20.0):
+# - Every changed line read. Bounded (project.ci-bounded v3): the job keeps a numeric
+#   timeout-minutes (40); the install step keeps its 5 and its 285 s download budget; no step
+#   gains curl, wget, gh or an install; scripts/ci-workflow-rules.mjs exits 0. The rule's
+#   convention (a job's limit is the sum of its steps', rounded up) now holds and is tested:
+#   5 + 10 + 20 = 35, plus 5 for the unbounded steps, = 40. gate is unchanged and still needs
+#   knowledge; main-checks' knowledge job equals ci.yml's from runs-on down (diffed), and
+#   tests/unit/main-checks.test.mjs mirrors its fields and steps, timeout-minutes included.
+# - `start=$SECONDS` and `$((SECONDS - start))` run under the workflows' `shell: bash`
+#   (-eo pipefail): an assignment cannot fail, and the duration line prints after `set -e` is
+#   restored (simulated locally with doctor failing: prints, exit code kept). The line prints
+#   only when doctor ends; a step killed at 20 min shows its time in the step's own timing.
+# - New lines: the longest is 99 characters.
+# - The comments against the run data (3 API reads): run 49071190257 attempt 1, knowledge on
+#   lundra-oscilla-2 05:21:27-05:37:28Z, roadmap step 3 min 51 s (of 5), doctor cancelled
+#   after 9 min 46 s; Main checks 49070221805 on 895c4b941, lundra-oscilla-1 05:09:58-05:25:53Z,
+#   roadmap 2 min 51 s, doctor cancelled after 11 min 30 s, every other job green and the
+#   report red on it; attempt 2 on lundra-oscilla-4, roadmap step failed at its 5-minute bound
+#   07:22:20-07:27:29Z. The unbounded steps (checkout, setup-node, post steps, set-up) took
+#   1.7 and 2.4 min, inside the 5 allowed. The browser legs of 49071190257 ran 25 to 49 min each
+#   (05:47-07:14Z), so a 40-minute knowledge job is off that run's critical path; on a pull
+#   request whose browser legs are path-gated off, it is the critical path, worst 40 min. The
+#   doctor's 20 min is about 1.7 times the longest observed lower bound (11.5 min, cancelled);
+#   no completed doctor run at that load exists to derive it from.
+# - The test fails on the real old definition: a scratch copy with origin/main's ci.yml and
+#   main-checks.yml fails it ("the doctor step has no timeout-minutes of its own", "the doctor
+#   step prints no duration"). It catches regressions, each in a scratch copy (never
+#   committed), each failing only that test (8 of 9 pass): ci.yml's doctor bound removed,
+#   main-checks' duration line removed, main-checks' doctor bound 30, ci.yml's job bound 15,
+#   ci.yml's job bound 39, ci.yml's roadmap bound 15. Unmodified copy: 9/9.
+# - node --test tests/unit/ci-knowledge-job.test.mjs tests/unit/main-checks.test.mjs
+#   tests/unit/ci-workflows.test.mjs tests/unit/majordomus-pin-one-source.test.mjs: 59/59,
+#   exit 0. Every other unit suite that reads the two workflows (about, browser-shards,
+#   ci-changes, ci-gates-model, docs-derived, facts-majordomus, flake-ledger,
+#   knowledge-integrity, majordomus-pin, release-publish, review-verdict, visual-synth) plus
+#   release-ci-receipt and yaml-subset: 275/275, exit 0.
+# - No Markdown names the knowledge job's old 15-minute bound (git grep), so none went stale.
+#
+# Findings:
+# - R1 (P2, open): plan issue R065 (on origin/chore/plan-ci-lundra-followups, not on main)
+#   accepts "one bounded retry" of the doctor step; the PR leaves the retry out on purpose
+#   (its body: the cause is CPU load, a second run only doubles the time), which is a sound
+#   reason, but R065 still asks for it, and its scope lists ci.yml without main-checks.yml.
+#   Amend R065's acceptance criteria and scope to what landed before `plan done R065`.
+# - R2 (P3, open): the comments place the runs "at a load of 70 to 89"; R065 records that load
+#   at 08:18Z, about three hours after the runs (05:09-05:37Z), and no sample taken during them
+#   is cited. Say when the load was read. (The PR body's "4 to 10 min" on lundra is likewise a
+#   range, not a run.)
+# - R3 (P3, open): the 5 minutes allowed for the unbounded steps fit the measured 1.7 and 2.4
+#   min but not a cold runner (#671's review: setup-node 3 min 59 s cold plus a 2 min 08 s
+#   full-history checkout on lundra, about 6 min). With every bounded step at its limit too,
+#   the job bound, not a named step, would end it; the job stays bounded either way. The test
+#   also allows a fixed 5 min however many unbounded steps the job has.
+# - R4 (P3, open, a note): the test's reconstructed old definition writes the roadmap bound
+#   with the replacement '$15', which works only because there is no group 15 and ECMAScript
+#   falls back to $1 followed by "5"; a function replacement would say it plainly. The
+#   reconstruction is backed by the run against origin/main's real files above.
+#
+# Verdict: merge. No P0 or P1; the change is bounded, its comments match the run data save the
+# timing of the load figure, gate and main-checks parity are intact, and the new test fails on
+# the old definition and on each regression tried.
+
+schema: review-verdict/v1
+pr: 679
+verdict: merge
+reviewer: independent reviewer subagent of claude-code session d5c540cb (orchestrate), built none of 25579384e
+content: f81f3596b5965f8fe293a2bfd7eadb98eb9404a5fabd76862b46715420558d24
+findings:
+  - { id: R1, severity: P2, status: open, title: "R065 accepts one bounded retry of doctor and scopes ci.yml only; the PR drops the retry for a stated reason and changes main-checks.yml too: amend R065 before plan done" }
+  - { id: R2, severity: P3, status: open, title: "the load 70-89 cited for the runs was read at 08:18Z, about 3 h after them; say when" }
+  - { id: R3, severity: P3, status: open, title: "5 min for unbounded steps fits the measured 1.7-2.4 min, not a cold setup-node plus full checkout on lundra (about 6 min)" }
+  - { id: R4, severity: P3, status: open, title: "test's old-definition reconstruction relies on '$15' falling back to $1 + '5'" }

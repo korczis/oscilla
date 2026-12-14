@@ -1,0 +1,208 @@
+// Declarations: the Flowbite Pro admin shell (src/index.html; its Alpine part ui/shell.js and
+// the page header helpers of ui/app.js): the navbar, the sidebar with the phone drawer and its
+// backdrop, the workspace column, and the page header rendered from the workspace registry
+// (breadcrumb, summary, Related strip and menu, actions, empty state). The sidebar's entries are
+// declared in decl/navigation.js (plan issues G001, F002, U006).
+// Trace: scripts/ui-catalog/trace/shell.mjs.
+
+import { defineComponent } from '../define.js';
+
+export default [
+  // ---- navbar
+  defineComponent({
+    id: 'header',
+    kind: 'panel',
+    label: 'Horní lišta',
+    docs: 'Drží přepínače postranního panelu, značku, hledání pracovní plochy a akce stránky.',
+    state: { none: 'lišta rozvrhuje svá ovládání a žádnou hodnotu nevlastní' },
+  }),
+  defineComponent({
+    id: 'header.sidebar',
+    kind: 'switch',
+    label: 'Sbalit postranní panel',
+    docs: 'Sbalí postranní panel na počítači na ikony, nebo ho zase rozbalí; volba se pamatuje.',
+    state: 'ui.sidebarCollapsed',
+    in: 'header',
+    related: ['sidebar'],
+  }),
+  defineComponent({
+    id: 'header.menu',
+    kind: 'open',
+    label: 'Nabídka pracovních ploch',
+    docs: 'Pod šířkou počítače otevře výsuvnou nabídku pracovních ploch, nebo ji zavře.',
+    state: 'ui.drawerOpen',
+    in: 'header',
+    links: { opens: ['sidebar'] },
+  }),
+  defineComponent({
+    id: 'header.brand',
+    kind: 'open',
+    label: 'OSCILLA',
+    docs: 'Vrátí se domů do Playgroundu a přesune fokus na jeho nadpis.',
+    state: 'ui.workspace',
+    effect: { route: 'playground' },
+    in: 'header',
+  }),
+  defineComponent({
+    id: 'header.search',
+    kind: 'param',
+    label: 'Najít pracovní plochu',
+    docs: 'Filtruje postranní panel podle názvu, skupiny nebo účelu; Enter otevře první shodu.',
+    state: 'ui.navQuery',
+    in: 'header',
+    related: ['sidebar.search'],
+  }),
+  defineComponent({
+    id: 'header.actions',
+    kind: 'panel',
+    label: 'Akce horní lišty',
+    docs: 'Seskupí ovládání motivu, nápovědy, další nabídky a exportu na konci horní lišty.',
+    state: { none: 'skupina rozvrhuje svá tlačítka a žádnou hodnotu nevlastní' },
+    in: 'header',
+  }),
+  // ---- shell body: the sidebar beside the workspace column
+  defineComponent({
+    id: 'shell',
+    kind: 'panel',
+    label: 'Tělo aplikace',
+    docs: 'Umístí postranní panel pracovních ploch vedle sloupce, který pracovní plochu ukazuje.',
+    state: { none: 'tělo rozvrhuje jen postranní panel a sloupec' },
+  }),
+  defineComponent({
+    id: 'sidebar',
+    kind: 'panel',
+    label: 'Postranní panel',
+    docs: 'Vypíše všechny pracovní plochy po skupinách; na počítači sloupec, na telefonu výsuvná '
+      + 'nabídka.',
+    state: { none: 'postranní panel rozvrhuje položky a hodnotu nevlastní' },
+    in: 'shell',
+    links: { openedBy: ['header.menu'] },
+  }),
+  defineComponent({
+    id: 'sidebar.search',
+    kind: 'param',
+    label: 'Najít pracovní plochu (nabídka na telefonu)',
+    docs: 'Filtruje pracovní plochy výsuvné nabídky na telefonu podle názvu, skupiny nebo účelu.',
+    state: 'ui.navQuery',
+    in: 'sidebar',
+    related: ['header.search'],
+  }),
+  defineComponent({
+    id: 'sidebar.noMatch',
+    kind: 'readout',
+    label: 'Žádná pracovní plocha neodpovídá',
+    docs: 'Říká, že hledanému textu neodpovídá žádná pracovní plocha postranního panelu.',
+    state: { none: 'hlásí jen prázdný výsledek hledání' },
+    in: 'sidebar',
+  }),
+  defineComponent({
+    id: 'sidebar.backdrop',
+    kind: 'action',
+    label: 'Pozadí výsuvné nabídky',
+    docs: 'Ťuknutí mimo otevřenou výsuvnou nabídku na telefonu ji zavře a vrátí fokus na nabídku.',
+    state: 'ui.drawerOpen',
+    related: ['header.menu'],
+  }),
+  defineComponent({
+    id: 'shell.content',
+    kind: 'panel',
+    label: 'Sloupec pracovní plochy',
+    docs: 'Drží oznámení, záhlaví stránky, zobrazenou pracovní plochu a stavový řádek.',
+    state: { none: 'sloupec rozvrhuje pracovní plochu a hodnotu nevlastní' },
+    in: 'shell',
+  }),
+  // ---- page header (from the registry of ui/shell.js)
+  defineComponent({
+    id: 'page.header',
+    kind: 'panel',
+    label: 'Záhlaví stránky',
+    docs: 'Ukazuje, kde pracovní plocha leží, k čemu slouží a které stránky s ní souvisejí.',
+    state: { none: 'záhlaví vykresluje řádky rejstříku a hodnotu nevlastní' },
+    in: 'shell.content',
+  }),
+  defineComponent({
+    id: 'page.home',
+    kind: 'open',
+    label: 'Drobečková navigace OSCILLA',
+    docs: 'Otevře Playground z první položky drobečkové navigace v záhlaví stránky.',
+    state: 'ui.workspace',
+    effect: { route: 'playground' },
+    in: 'page.header',
+  }),
+  defineComponent({
+    id: 'page.title',
+    kind: 'readout',
+    label: 'Název pracovní plochy',
+    docs: 'Jmenuje zobrazenou pracovní plochu jako poslední položku drobečkové navigace.',
+    state: 'ui.workspace',
+    in: 'page.header',
+  }),
+  defineComponent({
+    id: 'page.summary',
+    kind: 'readout',
+    label: 'Shrnutí pracovní plochy',
+    docs: 'Řekne jednou větou, k čemu zobrazená pracovní plocha slouží, podle jejího řádku '
+      + 'rejstříku.',
+    state: 'ui.workspace',
+    in: 'page.header',
+  }),
+  defineComponent({
+    id: 'page.related',
+    kind: 'panel',
+    label: 'Související',
+    docs: 'Vypíše stránky, na které pracovní plocha navazuje a na které její panely ještě '
+      + 'neodkazují.',
+    state: { none: 'pruh vykresluje související řádky rejstříku' },
+    in: 'page.header',
+  }),
+  defineComponent({
+    id: 'page.relatedLink',
+    kind: 'open',
+    label: 'Související stránka',
+    docs: 'Otevře související pracovní plochu nebo šablonu Studia a přesune fokus na její nadpis.',
+    state: 'ui.workspace',
+    effect: { route: 'související pracovní plocha nebo šablona Studia' },
+    in: 'page.related',
+  }),
+  defineComponent({
+    id: 'page.relatedMenu',
+    kind: 'open',
+    label: 'Nabídka souvisejících stránek',
+    docs: 'Otevře na telefonu nabídku souvisejících stránek, každou s důvodem, proč souvisí.',
+    state: 'ui.menus',
+    in: 'page.header',
+  }),
+  defineComponent({
+    id: 'page.relatedItem',
+    kind: 'open',
+    label: 'Položka nabídky souvisejících stránek',
+    docs: 'Otevře související stránku z nabídky na telefonu, která se přitom zavře.',
+    state: 'ui.workspace',
+    effect: { route: 'související pracovní plocha nebo šablona Studia' },
+    in: 'page.relatedMenu',
+  }),
+  defineComponent({
+    id: 'page.actions',
+    kind: 'panel',
+    label: 'Akce stránky',
+    docs: 'Drží akce celé stránky, například znovuotevření upozornění k bezpečnému poslechu.',
+    state: { none: 'skupina rozvrhuje svá tlačítka a hodnotu nevlastní' },
+    in: 'page.header',
+  }),
+  defineComponent({
+    id: 'page.empty',
+    kind: 'panel',
+    label: 'Prázdný stav',
+    docs: 'Vysvětlí stránku, která zatím nemá co ukázat, a nabídne jediný krok, který ji naplní.',
+    state: { none: 'kdy se ukáže, rozhoduje podmínka v rejstříku' },
+  }),
+  defineComponent({
+    id: 'page.emptyAction',
+    kind: 'open',
+    label: 'Akce prázdného stavu',
+    docs: 'Otevře pracovní plochu, kterou prázdný stav jmenuje jako cestu k naplnění stránky.',
+    state: 'ui.workspace',
+    effect: { route: 'pracovní plocha akce prázdného stavu' },
+    in: 'page.empty',
+  }),
+];

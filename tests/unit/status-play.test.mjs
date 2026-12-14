@@ -10,7 +10,7 @@ import { createWorkbench } from '../../src/js/ui/workbench.js';
 // stopPlayback does what main.js's does for these two sources: stop the sequence when its
 // editor plays (and clear the copy), stop the instrument when it plays.
 function rig({ editorPlaying = false, seqPlaying = false, playing = false,
-  continuousAllowed = false, isProgrammed = false } = {}) {
+  continuousAllowed = false, isProgrammed = false, workspace = 'playground' } = {}) {
   const calls = { stopPlayback: 0, editorStop: 0, stopNow: 0, trigger: 0, toggleLatch: 0 };
   const editor = {
     playing: editorPlaying,
@@ -25,13 +25,16 @@ function rig({ editorPlaying = false, seqPlaying = false, playing = false,
     stopPlayback(cmp) {
       calls.stopPlayback += 1;
       assert.equal(cmp, wb, 'stopPlayback is handed the component');
-      if (sequencerPlaying()) { labs.sequencer.editor.stop(); cmp.seqPlaying = false; }
+      if (sequencerPlaying()) { labs.sequencer.editor.stop(); cmp.playback = { owner: null, since: 0 }; }
       if (cmp.playing) cmp.stopNow();
     },
   };
   wb = createWorkbench(svc);
   Object.assign(wb, {
-    seqPlaying, playing, continuousAllowed, isProgrammed,
+    playback: { owner: seqPlaying ? 'sequencer' : null, since: 0 }, // the bus's state (C051)
+    // U127: the status Play starts the place's play target (core/play-target.js); these cases
+    // are the instrument's (the Playground), tests/unit/play-target-table.test.mjs the others.
+    workspace, playing, continuousAllowed, isProgrammed,
     stopNow() { calls.stopNow += 1; this.playing = false; },
     trigger() { calls.trigger += 1; this.playing = true; },
     toggleLatch() { calls.toggleLatch += 1; this.playing = true; },
@@ -52,9 +55,9 @@ test('statusPlay: a sequence started inside the poll window is stopped and nothi
   assert.equal(wb.seqPlaying, false);
 });
 
-test('statusPlay: while only the sequence plays ("Stop playback") it stops, starts nothing', () => {
+test('statusPlay: while only the sequence plays ("Zastavit") it stops, starts nothing', () => {
   const { wb, editor, calls } = rig({ editorPlaying: true, seqPlaying: true });
-  assert.equal(wb.isSounding, true, 'the key reads Stop playback');
+  assert.equal(wb.isSounding, true, 'the key reads Zastavit přehrávání');
   wb.statusPlay();
   assert.equal(editor.playing, false);
   assert.equal(started(calls), 0, 'a stop never triggers or latches the instrument');

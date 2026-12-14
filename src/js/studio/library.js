@@ -7,7 +7,9 @@
 //   createStudioLibrary(store) -> library
 //     library.persistent                         false on the memory store (say so in the UI)
 //     saveProject(model, { id, now }) -> Promise<summary>      overwrites the project `id`
-//     loadProject(id) -> Promise<{ model, warnings, migratedFrom, summary } | null>
+//     loadProject(id) -> Promise<{ model, warnings, migratedFrom, hashMigration, summary } | null>
+//       hashMigration: { from, originalHash } when the record was saved under an earlier hash
+//       epoch (schema.js hashEpochOf; K022), else null
 //     savePatch(patch, { id, now, overwrite = false }) -> Promise<summary>
 //       an existing patch is never silently overwritten (§155): ExperimentStoreError 'exists'
 //     loadPatch(id) -> Promise<{ patch, warnings, migratedFrom, summary } | null>
@@ -29,6 +31,7 @@
 //     exportSequenceFile(model, { trackId, sampleRate }) -> { name, type, text, issues,
 //     trackId }: one event track as a V2 sequence file (`.sequence.json`), plan K004.
 //   Dirty state (§156, §254): createDirtyTracker(baseline) -> { markSaved(model, info),
+//     rebaseFresh(before, after) (an automatic change to a fresh, unsaved, unchanged document),
 //     markUnsaved(), isDirty(model), status(model) }. Dirty = execution or presentation state
 //     differs from the last explicit save (schema.js semanticState); pan, zoom, timeline scale
 //     and selection never make a document dirty. markUnsaved: the saved copy is gone (its
@@ -41,13 +44,14 @@ import { canonicalJson } from '../experiments/canonical-json.js';
 import { ExperimentStoreError } from '../experiments/store.js';
 import { toIsoTimestamp } from '../experiments/schema.js';
 import {
-  STUDIO_FILE_EXTENSION, STUDIO_KIND, semanticState, serializeStudio, studioHash,
+  STUDIO_FILE_EXTENSION, STUDIO_HASH_VERSION, STUDIO_KIND, hashEpochOf, semanticState,
+  serializeStudio, studioHash,
 } from './schema.js';
 import { STUDIO_IMPORT_LIMITS, readUntrustedInput, validateStudioCommit } from './validate.js';
 import { importStudio } from './migrate.js';
 import { exportSequence, importSequenceDocument, isSequenceDocument } from './sequence-import.js';
 import {
-  PATCH_FILE_EXTENSION, PATCH_KIND, importPatch, patchHash, serializePatch,
+  PATCH_FILE_EXTENSION, PATCH_KIND, importPatch, patchHash, patchHashEpoch, serializePatch,
 } from './patches.js';
 
 export const STUDIO_FILE_TYPE = 'application/json';
@@ -57,6 +61,15 @@ const invalid = (what, why) => new ExperimentStoreError('invalid', `${what} not 
 const corrupt = (id, why) => new ExperimentStoreError('corrupt', `stored Studio record ${id} `
   + `cannot be loaded: ${why}`);
 const firstMessage = (errors) => (errors && errors[0] ? errors[0].message : 'invalid');
+
+/**
+ * What a record saved under an earlier hash epoch says when it opens (K022, D2): the epoch it was
+ * saved under, that it was migrated, and its original hash, which the stored record keeps.
+ */
+export function hashMigrationText(m) {
+  return `Uloženo pod hashem v${m.from}, převedeno na v${STUDIO_HASH_VERSION}; původní hash `
+    + `${m.originalHash.slice(0, 12)}… zůstává v uloženém záznamu.`;
+}
 
 /** The library over an experiment store (openExperimentStoreOrMemory().store). */
 export function createStudioLibrary(store) {
@@ -97,11 +110,16 @@ export function createStudioLibrary(store) {
       if (!r) return null;
       const imported = importStudio(r.rec.doc);
       if (!imported.ok) throw corrupt(id, firstMessage(imported.errors));
-      if (studioHash(imported.model) !== r.rec.studioHash) {
+      // A record saved under an earlier hash epoch (K022, D2) matches that epoch's hash: it is
+      // migrated, its original hash kept beside the model, never rewritten in the store.
+      const epoch = hashEpochOf(imported.model, r.rec.studioHash);
+      if (epoch === null) {
         throw corrupt(id, 'its content does not match its stored studioHash');
       }
+      const hashMigration = epoch === STUDIO_HASH_VERSION ? null
+        : { from: epoch, originalHash: r.rec.studioHash };
       return { model: imported.model, warnings: imported.warnings,
-        migratedFrom: imported.migratedFrom, summary: r.summary };
+        migratedFrom: imported.migratedFrom, hashMigration, summary: r.summary };
     },
 
     async savePatch(patch, { id, now, overwrite = false } = {}) {
@@ -128,11 +146,14 @@ export function createStudioLibrary(store) {
       if (!r) return null;
       const imported = importPatch(r.rec.doc);
       if (!imported.ok) throw corrupt(id, firstMessage(imported.errors));
-      if (patchHash(imported.patch) !== r.rec.studioHash) {
+      const epoch = patchHashEpoch(imported.patch, r.rec.studioHash);
+      if (epoch === null) {
         throw corrupt(id, 'its content does not match its stored studioHash');
       }
+      const hashMigration = epoch === STUDIO_HASH_VERSION ? null
+        : { from: epoch, originalHash: r.rec.studioHash };
       return { patch: imported.patch, warnings: imported.warnings,
-        migratedFrom: imported.migratedFrom, summary: r.summary };
+        migratedFrom: imported.migratedFrom, hashMigration, summary: r.summary };
     },
 
     list: ({ kind } = {}) => store.listStudio({ kind }),
@@ -246,18 +267,37 @@ export function createDirtyTracker(baseline) {
   };
   let saved = digest(baseline);
   let info = null;
+  // States the app reached on a fresh document by itself (rebaseFresh): each is clean, so an
+  // Undo of the Synth's automatic panel back to the untouched document is clean too (#21 F2).
+  let fresh = new Set();
+  const clean = (model) => {
+    const d = digest(model);
+    return d === saved || (!info && fresh.has(d));
+  };
   return Object.freeze({
     /** The model was explicitly saved (or exported) now. */
     markSaved(model, { id = null, savedAt = null, target = 'local' } = {}) {
       saved = digest(model);
       info = { id, savedAt, target };
+      fresh = new Set();
+    },
+    /** The app (never the user) changed a document nothing of the user's is in, e.g. the
+     *  Synth's automatic panel on a fresh document: the new model is the baseline, still with
+     *  no save, and the state before it stays clean. Refused (false) once the document was
+     *  saved or changed. */
+    rebaseFresh(before, after) {
+      if (info || digest(before) !== saved) return false;
+      fresh.add(saved);
+      saved = digest(after);
+      return true;
     },
     /** The saved copy no longer exists (deleted): nothing is saved until the next save. */
     markUnsaved() {
       saved = null;
       info = null;
+      fresh = new Set();
     },
-    isDirty: (model) => digest(model) !== saved,
-    status: (model) => ({ dirty: digest(model) !== saved, lastSave: info }),
+    isDirty: (model) => !clean(model),
+    status: (model) => ({ dirty: !clean(model), lastSave: info }),
   });
 }

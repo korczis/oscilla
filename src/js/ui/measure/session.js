@@ -6,7 +6,6 @@
 
 import { MEASUREMENT_STATES as S, isActiveState } from '../../measurement/state-machine.js';
 import { createMeasurementEngine, assessMeasurement } from '../../measurement/engine.js';
-import { MIC_UNAVAILABLE_TEXT } from '../../audio/microphone.js';
 import { createCaptureIo, createLoopbackIo, LOOPBACK_LABEL } from '../../measurement/capture.js';
 import {
   measureFlow, expertFields, recipeFromFields, CHARACTERIZE_PLAYBACK_CHAIN, OUTPUT_LEVEL_CHOICES,
@@ -20,18 +19,22 @@ import {
 } from '../../measurement/views/announcements.js';
 import { PROFILE_CONVENTIONS } from '../../calibration/profile.js';
 import {
-  isValidLevelCalibration, levelCalibrationApplies, LEVEL_LIMITS, LEVEL_SCALE,
+  isValidLevelCalibration, levelCalibrationApplies, LEVEL_LIMITS, LEVEL_SCALE, LEVEL_NOT_VALID_TEXT,
+  LEVEL_PENDING_INDICATOR, LEVEL_OFFSET_APPLIED_TEXT,
 } from '../../calibration/level.js';
 import { REFERENCE_CAPTURE_S } from '../../calibration/reference.js';
+import { calibrationShown } from '../../calibration/display.js';
+import { measureShown } from '../../measurement/views/display.js';
 import { describeStimulus } from '../../experiments/schema.js';
 import { setupRecipe } from '../../experiments/definition.js';
 import { canonicalJson } from '../../experiments/canonical-json.js';
 import { evidenceChanges } from '../measure-experiment.js';
+import { frequencyIndicator } from '../../measurement/views/calibration-indicator.js';
 import { createResponseChart, createIrChart, createRtaChart } from '../../charts/measure-charts.js';
 import {
   MEASURE_RESULT_TABS, IR_SPANS, RTA_MODE_CHOICES, RTA_AVERAGING_CHOICES, RESPONSE_QUANTITIES,
   LIVE_RTA_FIELDS, LIVE_FIELD_HELP, LEVEL_FROM_TEST_CONTEXT, LEVEL_FROM_MICROPHONE,
-  MANUAL_TEST_CONTEXT_LABEL, FIELD_DEFAULTS, plain, levelId,
+  MANUAL_TEST_CONTEXT_LABEL, FIELD_DEFAULTS, plain, levelId, rtaLiveAvailability,
 } from './constants.js';
 
 /** The closure state of one MEASURE workspace (never Alpine-reactive). */
@@ -109,6 +112,7 @@ export function createSession(ctx, svc, ops) {
     m.cal.level = null;
     m.cal.useLevel = false;
     m.cal.levelVoid = null;
+    m.cal.levelVoidDifferences = [];
   }
 
   /**
@@ -290,6 +294,8 @@ export function measureStatePart(ctx, svc, ops) {
     OUTPUT_LEVEL_CHOICES,
     ROOM_NOTES,
     CHARACTERIZE_PLAYBACK_CHAIN,
+    calibrationShown, // U114 b: a calibration state as the page shows it (data stays English)
+    measureShown, // U115 7b: a Measure state word as the page shows it (data stays English)
     LEVEL_LIMITS,
     LEVEL_SCALE,
     RESPONSE_QUANTITIES,
@@ -320,8 +326,7 @@ export function measureStatePart(ctx, svc, ops) {
       normAvail: { none: { ok: true, reason: null }, '1k': { ok: true, reason: null },
         band: { ok: true, reason: null } },
       rtaLive: { running: false, starting: false, error: null, kind: null,
-        available: !!svc.loopback || ops.microphoneAvailable(),
-        unavailableText: MIC_UNAVAILABLE_TEXT },
+        ...rtaLiveAvailability(!!svc.loopback || ops.microphoneAvailable()) },
       response: null,
       ir: null,
       rta: null,
@@ -330,7 +335,7 @@ export function measureStatePart(ctx, svc, ops) {
       testContext: null,
       loopback: !!svc.loopback,
       cal: { useFrequency: true, useLevel: false, profile: null, level: null, errors: [],
-        warnings: [], levelVoid: null, levelPending: null },
+        warnings: [], levelVoid: null, levelVoidDifferences: [], levelPending: null },
       levelForm: { referenceHz: '1000', referenceDb: '94', observedDb: '', conditions: '',
         error: '', manual: false, capturing: false, reading: null },
       calImport: null,
@@ -373,15 +378,15 @@ export function measureDerivedPart(ctx, svc, ops) {
       const pending = this.meas.cal.levelPending;
       const a = ops.levelApplies();
       if (this.meas.cal.levelVoid || !a.applies) return 'UNCALIBRATED';
-      return pending || !a.checked ? 'PENDING INPUT CHECK' : 'CALIBRATED';
+      return pending || !a.checked ? LEVEL_PENDING_INDICATOR : 'CALIBRATED';
     },
     /** The "Levels" row of the setup summary, in words. */
     get measureLevelsText() {
-      if (!(this.meas.cal.level && this.meas.cal.useLevel)) return 'relative (dBFS-like)';
+      if (!(this.meas.cal.level && this.meas.cal.useLevel)) return 'relativní (obdoba dBFS)';
       const ind = this.measureCalIndicator;
-      if (ind === 'CALIBRATED') return 'CALIBRATED (reference offset applied)';
-      if (ind === 'PENDING INPUT CHECK') return 'relative until the input is checked';
-      return 'UNCALIBRATED (the calibration is not valid for this input)';
+      if (ind === 'CALIBRATED') return LEVEL_OFFSET_APPLIED_TEXT;
+      if (ind === LEVEL_PENDING_INDICATOR) return 'relativní, dokud se vstup nezkontroluje';
+      return LEVEL_NOT_VALID_TEXT;
     },
     /**
      * What differs between the completed result's evidence and the workspace now (calibration,
@@ -401,9 +406,22 @@ export function measureDerivedPart(ctx, svc, ops) {
       return evidenceChanges(ev, { calibration: { frequency, level }, notes: m.notes,
         saved: m.saved ? { annotation: m.savedAnnotation } : null });
     },
-    get measureFreqIndicator() {
-      return this.meas.cal.useFrequency && this.meas.cal.profile ? 'CALIBRATED' : 'UNCALIBRATED';
+    /**
+     * What the frequency profile covers of the measurement (T036): the completed result's grid,
+     * else the requested sweep span; never CALIBRATED for a profile that covers none of it.
+     */
+    get measureFreqCoverage() {
+      const m = this.meas;
+      // Read first, so the binding follows them (ctx is not reactive).
+      const deps = [m.cal.useFrequency, m.cal.profile, m.state, m.evidenceRun, m.values.f1,
+        m.values.f2];
+      const r = ctx.result;
+      const frequencies = deps[2] === S.COMPLETE && r && r.state === S.COMPLETE && r.transfer
+        ? r.transfer.frequencies : null;
+      return frequencyIndicator({ profile: deps[1] ? ctx.profile : null, inUse: deps[0],
+        frequencies, span: [Number(deps[4]), Number(deps[5])] });
     },
+    get measureFreqIndicator() { return this.measureFreqCoverage.text; },
     get measureLevelId() { return levelId(this.meas.values.level); },
     get measurePrimary() { return this.meas.flow.primaryAction; },
     get measureCanStop() { return this.meas.active; },
@@ -459,6 +477,14 @@ export function measureLifecyclePart(ctx, svc, ops) {
     /** True while a measurement owns the output (main.js refuses instrument playback). */
     measureOwnsOutput() {
       return !!ctx.me && isActiveState(ctx.me.state) && ctx.me.state !== S.READY;
+    },
+    /**
+     * True while a microphone level-reference capture runs (C024): it stopped the other owners
+     * when it started (calibration.js), and no claim may start one under the reading. The
+     * loopback TEST CONTEXT captures the instrument's own output, so it refuses nothing.
+     */
+    measureReferenceOwnsOutput() {
+      return !!ctx.refCapture && ctx.ioKind !== 'loopback';
     },
     /**
      * Abort from Escape, page hide or leaving the workspace (a measurement and the live RTA);

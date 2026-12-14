@@ -1,0 +1,43 @@
+id: U092
+milestone: M054
+serves:
+  - "ui-current#about-tells-the-project"
+title: "A roadmap item reads title first, then how many issues are done"
+slug: a-roadmap-item-reads-title-first-then-how-many-issues-are-do
+priority: p1
+profile: implementation
+objective: "Lands as fix(about). Each item renders its count before its title with no unit (src/index.html:2930-2962). After: title first, then 'N of M issues done', on desktop and phone."
+why: "The owner pasted the live About page (https://korczis.github.io/oscilla/#m=about, sections B What comes next, C Origin, D Engineering) on 2026-11-05 with 'vylad vse, deploy often, issue by issue, milestone by milestone, intent by intent' after complaining the top-nav pages are obsolete, not connected, not live and poor. af's read-only About audit (workflow wf_8aea8491-b53, three maps each adversarially verified, main 68b117f3; synthesis in the af session scratchpad about-audit-synthesis.md) found the live page byte-identical to main and the defects this issue names."
+scope:
+  - "src/index.html"
+  - "src/styles/about.css"
+  - "tests/unit/about-current.test.mjs"
+  - "dist"
+depends_on: []
+acceptance_criteria:
+  - "A test asserts the title node precedes the count and the count matches /issues done/; it fails today."
+  - "tests/unit/ui-flowbite-pro-baseline.json does not grow."
+  - "Fail-first: the named unit test fails on the merge base (project.fail-first)."
+  - "No new ISO time or SHA in roadmap.json (tests/unit/about-current.test.mjs:323); src/index.html stays under its size cap or the PR records a raises entry; tests/unit/ui-flowbite-pro-baseline.json does not grow."
+  - "Done only after each criterion is re-checked on a main commit (b0's rule of 2026-11-05)."
+validation:
+  - "node --test tests/unit/about-current.test.mjs"
+  - "npm test"
+evidence_required:
+  - "verified"
+created_at: '2026-11-05'
+updated_at: 2026-11-09T22:46:46Z
+started_at: 2026-11-09T22:44:01Z
+started_event: sha256:c131b553d4001e3084893d159ab5cce3abdc44316a41f0325f460b76dabac180
+verified_at: 2026-11-09T22:44:37Z
+verified_event: sha256:2fc53ca57d6a12afa5b08540a879a727ba2f3cedefad023aa15205950eb4900c
+completed_at: 2026-11-09T22:46:46Z
+completed_event: sha256:f8f489f8970067624b04dac802db203e39e20c89b32d2a95218eec0ac998ff3e
+evidence:
+  - covers: "verified"
+    type: test
+    command: "node --test tests/unit/about-current.test.mjs (origin/main b8bfd3b6); the same file of #424's head 75d31638 over #424's merge base a19f1ff6"
+    result: "Re-checked on main b8bfd3b6 by oscilla-ce on 2026-11-09: 'U092: each roadmap item reads its title first, then \"N of M issues done\"' passes. On a19f1ff6 it fails as an assertion (fail-first). The ui-flowbite-pro baseline, the roadmap ISO/SHA check and source-size tests pass. Delivered by #424 (train #437, d51f9b2d), verdict merge."
+    artifact: "tests/unit/about-current.test.mjs"
+    commit: b8bfd3b613b9e4aac63267343c14bd1ee91f2a02
+    recorded_at: 2026-11-09T22:45:24Z

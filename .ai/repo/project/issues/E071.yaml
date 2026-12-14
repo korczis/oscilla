@@ -1,0 +1,36 @@
+id: E071
+milestone: M046
+serves:
+  - "engineering-integrity#browser-suites-harnessed"
+title: "synth-engines.cjs e-poly's 'the note past the cap takes the oldest voice' settles in WebKit"
+slug: e-poly-voice-steal-settles-in-webkit
+priority: p3
+profile: implementation
+objective: "e-poly (K180's voice cap) failed once in WebKit desktop on the Mac (2026-11-11, T7b's tree): 'the note past the cap takes the oldest voice: not reached within 8000 ms', then passed 3 of 3 alone; CI did not show it. Measure its rate on main in WebKit (10 runs) and, if it recurs, wait on the engine's own voice-steal signal rather than a level reading."
+why: "A rare flake is cheapest to pin down before it lands on a train's leg."
+current_state: "Built by oscilla-43 in task t-20261111084619-87fe (train T9). Measured on main in Mac WebKit: 5 of 56 runs failed. A probe of every engine _soon() value across the burst found 4-6 ties among the 8 notes (WebKit's clock moves in coarse steps) and in one run a step 17 ms back. The pool judged age by those times and broke ties by slot index, and a released voice keeps the lowest slot until its release ends, so a later note looked older than C6 and was stolen instead (a product defect, not the check's). Fix 66b0c2c5: the pool keeps the arrival and release order beside the slots and judges age by it alone; two unit tests fail on main's pool. After: e-poly 25 of 25. Observation, not changed: AudioEngine._soon() (clock.js renderedTimeAtLeast, readings only) can return an earlier time than it returned a moment before, because a reading ages out or a newer one tightens the bound; a floor there would mix the readings-only estimate with the output-timestamp one, so it is left to the clock's owner."
+scope:
+  - "tests/browser/synth-engines.cjs"
+depends_on: []
+acceptance_criteria:
+  - "Its rate on main in WebKit is recorded here; if above 0, a fix passes 10 of 10."
+validation:
+  - "node tests/browser/synth-engines.cjs --browsers webkit --only e-poly"
+evidence_required:
+  - "verified"
+created_at: '2026-11-11'
+updated_at: 2026-11-15T17:24:09Z
+started_at: 2026-11-15T17:22:50Z
+started_event: sha256:f635923ef4437035693911711bb9086f6bde8c7127c3af7fc7e8a5e741db4f99
+verified_at: 2026-11-15T17:23:22Z
+verified_event: sha256:cd6025e23b16d5b9a714e5a6f2c58f7ce387c76569b90d1ceec853ccda9b0a72
+completed_at: 2026-11-15T17:24:09Z
+completed_event: sha256:c7fb6a72b830536d6abccd9f8ce45b3a6dd662a42b8718054ea0a3cd7e7aef79
+evidence:
+  - covers: "verified"
+    type: ci
+    command: "node --test tests/unit/synth-voice-pool.test.mjs"
+    result: "On main 474ce9c3, the voice pool judges age by arrival order (tests/unit/synth-voice-pool.test.mjs 9/9, case 8 fails on 66b0c2c5^; e-poly in tests/browser/synth-engines.cjs runs in test:synth); E071 records the WebKit rate 5/56 before and e-poly 25/25 after, landed in T9 (#531), and 531.yaml records 15/15 at the T9 head with verdict merge. Audit of 2026-11-15 by oscilla-ff (session cae276ab-2d90-45d2-babb-a1f8023668d2) on the owner's order to finish unfinished work, criterion by criterion."
+    artifact: ".ai/repo/reviews/531.yaml"
+    commit: 474ce9c351e979bac15bcfd77f9a8c6ca638f16b
+    recorded_at: 2026-11-15T17:23:54Z

@@ -4,10 +4,10 @@ serves:
   - "coherent-state#views-describe-what-sounds"
 title: "Keyboard and MIDI notes register with outputOwner, so the scope and its description match what sounds"
 slug: keyboard-and-midi-notes-register-with-outputowner
-priority: p2
+priority: p0
 profile: implementation
 objective: "Lands as fix(visualization). After C013 the scope and Spectrum follow outputOwner (src/js/ui/workbench.js outputOwnerOf({ instrument, sequencer, studio })), but keyboard and MIDI notes are not an owner: they reach the scope only through a vizInputs override (src/js/midi/keyboard-ui.js:159-162, vizInputsWithNotes) that outputOwner does not know. Before: while a key is held and nothing else plays, the scope draws the live note while the canvas description and the status bar name no owner (or the instrument at its set frequency). After: held notes (MIDI, computer keys, on-screen keys, in every route) register with the one output-owner computation, the visualization bridge reads outputOwner alone, the vizInputs override is removed, and the drawing, the canvas description and the status bar name the same owner. The newest-action-wins and refusal rules of C002 hold for notes too. Rollback: revert; no saved state changes."
-why: "Review of the feature train #367 (oscilla-af, verdict at 5cad3dcf, finding F5 'D4', P2): keyboard and MIDI notes reach the scope through a vizInputs override that outputOwner does not know, so the canvas description contradicts the drawing. F7 (P3) is the same root: T001's ceiling indicator reads playing || seqPlaying, not the output owner."
+why: "Review of the feature train #367 (oscilla-af, verdict at 5cad3dcf, finding F5 'D4', P2): keyboard and MIDI notes reach the scope through a vizInputs override that outputOwner does not know, so the canvas description contradicts the drawing. F7 (P3) is the same root: T001's ceiling indicator reads playing || seqPlaying, not the output owner. Raised from p2 to p0 on 2026-11-05 (af's critique of 96daa67b): the p0 bus chain C036 then C037 depends on it."
 scope:
   - "src/js/visualization/output-owner.js"
   - "src/js/visualization/visualization-bridge.js"
@@ -36,4 +36,18 @@ validation:
 evidence_required:
   - "verified"
 created_at: 2026-11-01
-updated_at: 2026-11-01
+updated_at: 2026-11-15T16:53:27Z
+started_at: 2026-11-15T16:52:24Z
+started_event: sha256:04dee290e37517f6c4220079ae0021d0cc3848482be81d68e8343bccc223e1d5
+verified_at: 2026-11-15T16:52:50Z
+verified_event: sha256:25297dda8f749cc5c82b4d0b798e66f20895e8da3e2b700a102d6ee6e9e2a493
+completed_at: 2026-11-15T16:53:27Z
+completed_event: sha256:0ace628585a2d04798435d4ca150bf066a1c1ddc13f097713974d3d49038a173
+evidence:
+  - covers: "verified"
+    type: ci
+    command: "node --test tests/unit/output-owner.test.mjs; node tests/browser/midi.cjs"
+    result: "landed in train T2, PR 507 (main 7637039e, member fix 79690181 merged by fe233861 for PR 501); re-checked on main 474ce9c3 on 2026-11-15 by oscilla-ff on the owner's order to finish unfinished work: tests/unit/output-owner.test.mjs C024 cases (held notes alone own the output after the instrument, sequencer and Studio; the description and the status bar name the notes) and its static scan that no file but core/instrument.js assigns vizInputs, with the mutation case, pass 17/0; tests/browser/midi.cjs keyboard-qwerty's notes-own-the-scope (deadline 'notes own the scope') passed in chromium, firefox and webkit, file and http, in the full runs of 2026-11-15 (733 checks passed, only the Mac's 3 hardware checks failing). Review verdict .ai/repo/reviews/507.yaml (train T2)"
+    artifact: ".ai/repo/reviews/507.yaml"
+    commit: 474ce9c351e979bac15bcfd77f9a8c6ca638f16b
+    recorded_at: 2026-11-15T16:53:16Z

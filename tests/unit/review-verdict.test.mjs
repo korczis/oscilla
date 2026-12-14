@@ -6,12 +6,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gitRepo } from './fixtures/git-repo.mjs';
-import { GUARDED, isGuarded, verdictProblems } from '../../scripts/review-verdict.mjs';
+import { GUARDED, guardedOf, isGuarded, memberGuardedPaths, verdictProblems }
+  from '../../scripts/review-verdict.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'review-verdict.mjs');
@@ -22,12 +25,16 @@ const ENV = { ...process.env };
 for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete ENV[k];
 
 function script(repo, ...args) {
-  const r = spawnSync(process.execPath, [SCRIPT, '--repo', repo.dir, ...args],
+  return run(SCRIPT, repo, ...args);
+}
+/** A copy of the program (`program`) run on the fixture; stdout alone is `stdout`. */
+function run(program, repo, ...args) {
+  const r = spawnSync(process.execPath, [program, '--repo', repo.dir, ...args],
     { encoding: 'utf8', env: ENV });
-  return { status: r.status, out: `${r.stdout}${r.stderr}` };
+  return { status: r.status, out: `${r.stdout}${r.stderr}`, stdout: r.stdout, stderr: r.stderr };
 }
 const check = (repo) => script(repo, '--pr', String(PR), '--base-branch', 'main');
-const content = (repo) => script(repo, '--content', '--base-branch', 'main').out.trim();
+const content = (repo) => script(repo, '--content', '--base-branch', 'main').stdout.trim();
 
 function verdict({ content: t, verdict: v = 'merge', reviewer = 'oscilla-25', pr = PR,
   findings = [] }) {
@@ -171,6 +178,8 @@ test('the guarded paths are the rule\'s list', () => {
     'scripts/ci-workflow-rules.mjs', 'scripts/yaml-subset.mjs',
     'tests/unit/review-verdict.test.mjs', 'tests/unit/fail-first.test.mjs',
     'tests/unit/ci-workflows.test.mjs', 'tests/unit/ci-knowledge-job.test.mjs',
+    'tests/unit/ci-main-browser-gate.test.mjs',
+    'tests/unit/ci-install.test.mjs',
     'tests/unit/yaml-subset.test.mjs', 'tests/unit/base-rule.test.mjs',
     'tests/unit/fixtures/git-repo.mjs']);
   for (const f of ['src/js/audio/voice.js', 'src/js/analysis/peak.js',
@@ -192,6 +201,31 @@ test('the guarded paths are the rule\'s list', () => {
   for (const f of GUARDED.filter((g) => !g.endsWith('*'))) {
     assert.ok(existsSync(path.join(ROOT, f)), `${f} exists`);
   }
+});
+
+// project.review-verdict v3 (R069): the test that holds the browser gate's bounds above the
+// longest measured chain is guarded like the knowledge job's, so lowering LONGEST_MEASURED_MIN
+// or the margin together with the workflow's bounds needs a reviewer's verdict.
+test('R069: a PR weakening the browser gate\'s margin test needs a verdict', (t) => {
+  const repo = fixture({ 'tests/unit/ci-main-browser-gate.test.mjs':
+    'export const LONGEST_MEASURED_MIN = 40;\n' });
+  t.after(() => repo.dispose());
+  const r = check(repo);
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /tests\/unit\/ci-main-browser-gate\.test\.mjs/);
+  assert.match(r.out, /REFUSED: \.ai\/repo\/reviews\/42\.yaml is not in the head commit/);
+});
+
+// project.review-verdict v4 (R073): the test that holds ci-install.sh's rule that every apt
+// source outside the Ubuntu archive is disabled is guarded like the script, so weakening the
+// test first needs a reviewer's verdict too.
+test('R073: a PR weakening the ci-install test needs a verdict', (t) => {
+  const repo = fixture({ 'tests/unit/ci-install.test.mjs': 'export {};\n' });
+  t.after(() => repo.dispose());
+  const r = check(repo);
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /tests\/unit\/ci-install\.test\.mjs/);
+  assert.match(r.out, /REFUSED: \.ai\/repo\/reviews\/42\.yaml is not in the head commit/);
 });
 
 // The incidents the rule's rationale cites, by the src/js files their pull requests changed
@@ -375,8 +409,8 @@ test('a guarded file with a non-ASCII or quoted name is seen', (t) => {
 
 test('the digest covers mode and deletion, and nothing but the guarded paths', (t) => {
   const { repo, digest } = reviewed(t);
-  assert.deepEqual(script(repo, '--content', '--list', '--base-branch', 'main').out.split('\n')
-    .filter(Boolean), [digest, '  src/js/audio/audio-engine.js']);
+  assert.deepEqual(script(repo, '--content', '--list', '--base-branch', 'main').stdout
+    .split('\n').filter(Boolean), [digest, '  src/js/audio/audio-engine.js']);
   chmodSync(path.join(repo.dir, 'src/js/audio/audio-engine.js'), 0o755);
   repo.commit('mode', {});
   const executable = content(repo);
@@ -385,6 +419,146 @@ test('the digest covers mode and deletion, and nothing but the guarded paths', (
   repo.commit('delete', {});
   assert.notEqual(content(repo), executable, 'a deletion is not the file');
   assert.notEqual(content(repo), digest);
+});
+
+// R074 (review R7 of #696): CI judges a pull request with the base branch's copy of this
+// program (.github/scripts/base-rule.sh), so a head that adds to GUARDED is judged by the
+// base's shorter list until it lands. `--content` computes with that list and says so; the head
+// copy's own list gave a digest CI refused as stale (#685, #696).
+/** This program's source with another GUARDED list. */
+const programWith = (list) => readFileSync(SCRIPT, 'utf8').replace(
+  /^export const GUARDED = \[[\s\S]*?^\];/m,
+  `export const GUARDED = [\n${list.map((g) => `  '${g}',`).join('\n')}\n];`);
+/** The program and the two modules it imports, with the given GUARDED list. */
+const programFiles = (list) => ({
+  'scripts/review-verdict.mjs': programWith(list),
+  'scripts/fail-first.mjs': readFileSync(path.join(ROOT, 'scripts', 'fail-first.mjs'), 'utf8'),
+  'scripts/yaml-subset.mjs': readFileSync(path.join(ROOT, 'scripts', 'yaml-subset.mjs'), 'utf8'),
+});
+
+test('guardedOf reads a copy\'s GUARDED list from its source', () => {
+  assert.deepEqual(guardedOf(readFileSync(SCRIPT, 'utf8')), GUARDED);
+  assert.deepEqual(guardedOf(programWith(['a/*', 'b.js'])), ['a/*', 'b.js']);
+  assert.deepEqual(guardedOf("export const GUARDED = [\n  // the 'old' list\n  'a/*',\n];\n"),
+    ['a/*']);
+  assert.equal(guardedOf('export const OTHER = [];\n'), null);
+  // #696 R10: an empty list is no list to judge with; the running copy's own list is used
+  assert.equal(guardedOf('export const GUARDED = [\n];\n'), null);
+  assert.equal(guardedOf('export const GUARDED = [\n  // none yet\n];\n'), null);
+});
+
+/** main guards src/js/audio/*; the PR changes the engine and docs/limits.md and guards both. */
+function guardingHead(t) {
+  const repo = gitRepo('oscilla-review-verdict-');
+  t.after(() => repo.dispose());
+  repo.commit('base', { [ENGINE]: 'export const gain = 1;\n', 'docs/limits.md': 'one\n',
+    ...programFiles(['src/js/audio/*']) });
+  repo.branch('pr');
+  repo.commit('guard the limits', { [ENGINE]: 'export const gain = 0.5;\n',
+    'docs/limits.md': 'two\n', ...programFiles(['src/js/audio/*', 'docs/limits.md']) });
+  return { repo, head: path.join(repo.dir, 'scripts', 'review-verdict.mjs') };
+}
+const ENGINE = 'src/js/audio/audio-engine.js';
+
+test('R074: --content prints the digest the base copy CI runs accepts when the head adds a'
+  + ' guarded entry', (t) => {
+  const { repo, head } = guardingHead(t);
+  const engine = ENGINE;
+  // the reviewer runs the head's copy, as .ai/repo/reviews/README.md says
+  const printed = run(head, repo, '--content', '--list', '--base-branch', 'main');
+  assert.equal(printed.status, 0, printed.out);
+  const [digest, ...paths] = printed.stdout.split('\n').filter(Boolean);
+  assert.deepEqual(paths, [`  ${engine}`], 'the base\'s list does not guard docs/limits.md yet');
+  assert.match(printed.stderr,
+    /guarded list of main:scripts\/review-verdict\.mjs, the copy CI runs/);
+  assert.match(printed.stderr, /it differs from this copy's; --own-list uses this copy's/);
+  const own = run(head, repo, '--content', '--list', '--own-list', '--base-branch', 'main');
+  const [ownDigest, ...ownPaths] = own.stdout.split('\n').filter(Boolean);
+  assert.deepEqual(ownPaths, ['  docs/limits.md', `  ${engine}`]);
+  assert.notEqual(ownDigest, digest);
+  assert.match(own.stderr, /guarded list of this copy of the program \(--own-list\)/);
+  // CI: the base branch's copy, extracted as base-rule.sh does, judges the verdict
+  const ci = mkdtempSync(path.join(os.tmpdir(), 'oscilla-review-verdict-base-'));
+  t.after(() => rmSync(ci, { recursive: true, force: true }));
+  for (const file of Object.keys(programFiles([]))) {
+    mkdirSync(path.join(ci, path.dirname(file)), { recursive: true });
+    writeFileSync(path.join(ci, file), `${repo.git('show', `main:${file}`)}\n`);
+  }
+  const base = path.join(ci, 'scripts', 'review-verdict.mjs');
+  repo.commit('verdict, the head copy\'s own digest', { [VERDICT_FILE]: verdict({ content:
+    ownDigest }) });
+  const stale = run(base, repo, '--pr', String(PR), '--base-branch', 'main');
+  assert.equal(stale.status, 1, stale.out);
+  repo.commit('verdict, the printed digest', { [VERDICT_FILE]: verdict({ content: digest }) });
+  const accepted = run(base, repo, '--pr', String(PR), '--base-branch', 'main');
+  assert.equal(accepted.status, 0, accepted.out);
+  assert.match(accepted.out,
+    new RegExp(`accepted: verdict merge by oscilla-25 for content ${digest}`));
+});
+
+test('#696 R9: the head copy\'s --pr accepts the digest --content prints, as CI does', (t) => {
+  const { repo, head } = guardingHead(t);
+  const digest = run(head, repo, '--content', '--base-branch', 'main').stdout.trim();
+  const own = run(head, repo, '--content', '--own-list', '--base-branch', 'main').stdout.trim();
+  assert.notEqual(own, digest);
+  const judge = (...extra) => run(head, repo, '--pr', String(PR), '--base-branch', 'main',
+    ...extra);
+  repo.commit('verdict, the base list\'s digest', { [VERDICT_FILE]: verdict({ content: digest }) });
+  const accepted = judge();
+  assert.equal(accepted.status, 0, accepted.out);
+  assert.match(accepted.out, /guarded list of main:scripts\/review-verdict\.mjs, the copy CI runs/);
+  assert.match(accepted.out,
+    new RegExp(`accepted: verdict merge by oscilla-25 for content ${digest} \\(1 guarded`));
+  assert.equal(judge('--own-list').status, 1, 'the own list judges more paths');
+  repo.commit('verdict, the own list\'s digest', { [VERDICT_FILE]: verdict({ content: own }) });
+  const stale = judge();
+  assert.equal(stale.status, 1, stale.out);
+  assert.match(stale.out, new RegExp(digest));
+  const escape = judge('--own-list');
+  assert.equal(escape.status, 0, escape.out);
+  assert.match(escape.out, /guarded list of this copy of the program \(--own-list\)/);
+});
+
+test('#696 R9: a head guarding only a path the base does not yet guard needs no verdict',
+  (t) => {
+    const repo = gitRepo('oscilla-review-verdict-');
+    t.after(() => repo.dispose());
+    repo.commit('base', { 'docs/limits.md': 'one\n', ...programFiles(['src/js/audio/*']) });
+    repo.branch('pr');
+    repo.commit('guard the limits', { 'docs/limits.md': 'two\n',
+      ...programFiles(['src/js/audio/*', 'docs/limits.md']) });
+    const head = path.join(repo.dir, 'scripts', 'review-verdict.mjs');
+    const r = run(head, repo, '--pr', String(PR), '--base-branch', 'main');
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /no verdict needed/);
+    assert.equal(run(head, repo, '--pr', String(PR), '--base-branch', 'main', '--own-list')
+      .status, 1, 'its own list guards docs/limits.md');
+  });
+
+test('#696 R10: --base names the copy whose list judges before --base-branch does', (t) => {
+  const { repo, head } = guardingHead(t);
+  repo.git('checkout', '-q', 'main');
+  repo.branch('wide');
+  repo.commit('a wider list', programFiles(['src/js/audio/*', 'docs/limits.md']));
+  repo.git('checkout', '-q', 'pr');
+  const r = run(head, repo, '--content', '--list', '--base', 'main', '--base-branch', 'wide');
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.stderr, /guarded list of main:scripts\/review-verdict\.mjs/);
+  assert.deepEqual(r.stdout.split('\n').filter(Boolean).slice(1), [`  ${ENGINE}`]);
+  const wide = run(head, repo, '--content', '--list', '--base-branch', 'wide');
+  assert.match(wide.stderr, /guarded list of wide:scripts\/review-verdict\.mjs/);
+  assert.deepEqual(wide.stdout.split('\n').filter(Boolean).slice(1),
+    ['  docs/limits.md', `  ${ENGINE}`]);
+});
+
+test('R074: a base with no copy of the program leaves --content on this copy\'s list', (t) => {
+  const repo = fixture();
+  t.after(() => repo.dispose());
+  const r = script(repo, '--content', '--base-branch', 'main');
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.stderr, /guarded list of this copy of the program \(main has no readable copy\)/);
+  assert.equal(r.stdout.trim(), script(repo, '--content', '--own-list', '--base-branch', 'main')
+    .stdout.trim());
 });
 
 // A train's members (#367: member #303 rode with its own verdict at `changes` and open P1/P2,
@@ -398,11 +572,11 @@ const TRAIN_BODY = (members) => ['## Members', '', '| member | what |', '|---|--
 
 /** The PR JSON the CI step writes (`gh pr view --json title,body,headRefName`), as a file. */
 function prJson(t, { title = 'Merge train 2026-11-01: #303, #304', headRefName = 'train/2026-11-01',
-  members = [303, 304], body = TRAIN_BODY(members) } = {}) {
+  members = [303, 304], body = TRAIN_BODY(members), headRefOid } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'oscilla-review-verdict-pr-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'pr.json');
-  writeFileSync(file, JSON.stringify({ title, body, headRefName }));
+  writeFileSync(file, JSON.stringify({ title, body, headRefName, headRefOid }));
   return file;
 }
 const trainCheck = (repo, file) => script(repo, '--pr', String(PR), '--base-branch', 'main',
@@ -448,6 +622,16 @@ test('#367: a train whose member\'s own verdict is changes is refused', (t) => {
   assert.match(env.stdout, /REFUSED: train member #303/);
 });
 
+test('252 R1: a member after a row without a leading pipe is still judged', (t) => {
+  const { repo, digest } = train(t, { 303: 'changes' });
+  repo.commit('train verdict', { [VERDICT_FILE]: trainVerdict(digest) });
+  const body = ['## Members', '', '| member | what |', '|---|---|',
+    '#304 | chore(x): member 304', '| #303 | chore(x): member 303 |', ''].join('\n');
+  const r = trainCheck(repo, prJson(t, { body }));
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /REFUSED: train member #303/);
+});
+
 test('#367: the same train passes when its own verdict names and judges that member', (t) => {
   const { repo, digest } = train(t, { 303: 'changes' });
   repo.commit('train verdict', { [VERDICT_FILE]: trainVerdict(digest,
@@ -476,13 +660,240 @@ test('a train\'s judgement of a member needs verdict merge and a reason, for tha
   assert.match(trainCheck(repo, prJson(t)).out, /members must be a list/);
 });
 
-test('a train member with no verdict file of its own (no guarded path) passes', (t) => {
+// R068: the reason given for a member without a verdict of its own is true. In a train that
+// changes a guarded path the train's verdict judges it (#682 changed a workflow and was told
+// it "changed no guarded path"); in one that changes none, none is needed.
+test('R068: a train member with no verdict of its own is judged by the train\'s verdict', (t) => {
   const { repo, digest } = train(t, {});
   repo.commit('train verdict', { [VERDICT_FILE]: trainVerdict(digest) });
   const r = trainCheck(repo, prJson(t));
   assert.equal(r.status, 0, r.out);
-  assert.match(r.out, /member #303: no verdict of its own/);
-  assert.match(r.out, /member #304: no verdict of its own/);
+  for (const n of [303, 304]) {
+    assert.match(r.out, new RegExp(`member #${n}: no verdict of its own; judged by the train's`
+      + ' verdict, which covers the 1 guarded path\\(s\\) the train changes'));
+  }
+  assert.doesNotMatch(r.out, /changed no guarded path/);
+});
+
+test('R068: in a train that changes no guarded path a member needs no verdict', (t) => {
+  const repo = fixture({ 'README.md': 'changed\n' });
+  t.after(() => repo.dispose());
+  const r = trainCheck(repo, prJson(t));
+  assert.equal(r.status, 0, r.out);
+  for (const n of [303, 304]) {
+    assert.match(r.out, new RegExp(`member #${n}: no verdict of its own, and none needed: the`
+      + ' train changes no guarded path'));
+  }
+  assert.match(r.out, /none of the 1 changed path\(s\) is guarded; no verdict needed/);
+});
+
+// R068 (review R1 of #690): the reason is the member's own. The train's merge commit names the
+// member (`Merge #<n> (<branch>) into train/<date>`, merge-train skill step 6), and what that
+// merge changes against its first parent is the member's share of the train's guarded paths.
+/** A train of two members merged by name: #303 changes the engine, #304 only the README. */
+function namedTrain(t, subject = (n, b) => `Merge #${n} (${b}) into train/2026-11-01`) {
+  const repo = gitRepo('oscilla-review-verdict-');
+  t.after(() => repo.dispose());
+  repo.commit('base', {
+    'src/js/audio/audio-engine.js': 'export const gain = 1;\n',
+    'README.md': 'fixture\n',
+  });
+  repo.branch('m303');
+  repo.commit('engine', { 'src/js/audio/audio-engine.js': 'export const gain = 0.5;\n' });
+  repo.git('checkout', '-q', 'main');
+  repo.branch('m304');
+  repo.commit('readme', { 'README.md': 'changed\n' });
+  repo.git('checkout', '-q', 'main');
+  repo.branch('train');
+  for (const [n, b] of [[303, 'm303'], [304, 'm304']]) {
+    repo.git('merge', '-q', '--no-ff', '-m', subject(n, b), b);
+  }
+  repo.commit('train verdict', { [VERDICT_FILE]: trainVerdict(content(repo)) });
+  return repo;
+}
+const JUDGED_303 = new RegExp('member #303: no verdict of its own; judged by the train\'s'
+  + ' verdict: its merge into the train changes 1 guarded path\\(s\\):'
+  + ' src/js/audio/audio-engine\\.js');
+const NONE_304 = new RegExp('member #304: no verdict of its own, and none needed: its merge'
+  + ' into the train changes no guarded path');
+
+test('R068: each member\'s reason is what its own merge into the train changes', (t) => {
+  const r = trainCheck(namedTrain(t), prJson(t));
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, JUDGED_303);
+  assert.match(r.out, NONE_304);
+  assert.doesNotMatch(r.out, /member #304: [^\n]*judged by the train's verdict/);
+});
+
+test('R068: GitHub\'s "Merge pull request #<n>" subject names the member too', (t) => {
+  const repo = namedTrain(t, (n, b) => `Merge pull request #${n} from korczis/${b}`);
+  const r = trainCheck(repo, prJson(t));
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, JUDGED_303);
+  assert.match(r.out, NONE_304);
+});
+
+test('R068: a member no merge commit names is judged by the train, its share unknown', (t) => {
+  const repo = namedTrain(t, (n, b) => `Merge branch '${b}' into train`);
+  const r = trainCheck(repo, prJson(t));
+  assert.equal(r.status, 0, r.out);
+  for (const n of [303, 304]) {
+    assert.match(r.out, new RegExp(`member #${n}: no verdict of its own; judged by the train's`
+      + ` verdict, which covers the 1 guarded path\\(s\\) the train changes \\(no merge commit`
+      + ` of the train names #${n}, so its own share is not known\\)`));
+  }
+});
+
+// R068, review R1 of #696: in CI, HEAD is GitHub's merge of the train onto its base (the
+// pull_request merge ref, the merge queue's merge); its first parent is the base side, and the
+// train's own merges are under its second parent.
+/** The named train merged onto main after main moved, as GitHub's merge ref is; detached. */
+function mergeRef(t, { subject, queued = false } = {}) {
+  const repo = namedTrain(t);
+  const tip = repo.git('rev-parse', 'train');
+  repo.git('checkout', '-q', 'main');
+  const base = repo.commit('main moves', { 'docs/moved.md': 'moved\n' });
+  repo.git('checkout', '-q', '--detach');
+  if (queued) repo.commit('a pull request queued ahead', { 'docs/queued.md': 'queued\n' });
+  repo.git('merge', '-q', '--no-ff', '-m', subject || `Merge ${tip} into ${base}`, tip);
+  return { repo, tip };
+}
+
+test('R068: on GitHub\'s merge ref each member keeps its own reason (#696 R1)', (t) => {
+  const { repo } = mergeRef(t);
+  const r = trainCheck(repo, prJson(t));
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, JUDGED_303);
+  assert.match(r.out, NONE_304);
+  assert.doesNotMatch(r.out, /its own share is not known/);
+});
+
+test('R068: in the merge queue the PR head (headRefOid) or the subject finds the train', (t) => {
+  const byOid = mergeRef(t, { subject: 'Merge the queue', queued: true });
+  const r = trainCheck(byOid.repo, prJson(t, { headRefOid: byOid.tip }));
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, JUDGED_303);
+  assert.match(r.out, NONE_304);
+  const bySubject = mergeRef(t, { subject: `Merge pull request #${PR} from korczis/train`,
+    queued: true });
+  const s = trainCheck(bySubject.repo, prJson(t));
+  assert.equal(s.status, 0, s.out);
+  assert.match(s.out, JUDGED_303);
+  assert.match(s.out, NONE_304);
+});
+
+// R074 (review R8 of #696): the head is walked as it is when its own merge is the train's, not
+// GitHub's: an unnamed merge whose first parent is not in the base (main merged into the train)
+// and a merge naming another number (the train's merge of its last member).
+test('R074: a train whose head merges main keeps each member\'s own reason', (t) => {
+  const repo = namedTrain(t);
+  repo.git('checkout', '-q', 'main');
+  repo.commit('main moves', { 'docs/moved.md': 'moved\n' });
+  repo.git('checkout', '-q', 'train');
+  repo.git('merge', '-q', '--no-ff', '-m', "Merge remote-tracking branch 'origin/main' into"
+    + ' train/2026-11-01', 'main');
+  const r = trainCheck(repo, prJson(t));
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, JUDGED_303);
+  assert.match(r.out, NONE_304);
+  assert.doesNotMatch(r.out, /its own share is not known/);
+});
+
+test('R074: a train whose head is its merge of a member keeps each member\'s own reason',
+  (t) => {
+    const repo = gitRepo('oscilla-review-verdict-');
+    t.after(() => repo.dispose());
+    repo.commit('base', { 'src/js/audio/audio-engine.js': 'export const gain = 1;\n',
+      'README.md': 'fixture\n' });
+    repo.branch('m303');
+    repo.commit('engine', { 'src/js/audio/audio-engine.js': 'export const gain = 0.5;\n' });
+    repo.git('checkout', '-q', 'main');
+    repo.branch('m304');
+    repo.commit('readme', { 'README.md': 'changed\n' });
+    repo.git('checkout', '-q', 'main');
+    repo.branch('train');
+    // the verdict first: the train's guarded content is #303's change, merged after it
+    const digest = script(repo, '--content', '--head', 'm303', '--base-branch', 'main')
+      .stdout.trim();
+    repo.commit('train verdict', { [VERDICT_FILE]: trainVerdict(digest) });
+    for (const [n, b] of [[303, 'm303'], [304, 'm304']]) {
+      repo.git('merge', '-q', '--no-ff', '-m', `Merge #${n} (${b}) into train/2026-11-01`, b);
+    }
+    const r = trainCheck(repo, prJson(t));
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, JUDGED_303);
+    assert.match(r.out, NONE_304);
+    assert.doesNotMatch(r.out, /its own share is not known/);
+  });
+
+// Review R2 of #696: the walk follows the train's first parents, adds up a member merged more
+// than once, and keeps only members.
+test('R068: a merge inside a member\'s branch is not the member\'s merge into the train',
+  (t) => {
+    const repo = gitRepo('oscilla-review-verdict-');
+    t.after(() => repo.dispose());
+    repo.commit('base', { 'src/js/audio/audio-engine.js': 'export const gain = 1;\n',
+      'README.md': 'fixture\n' });
+    repo.branch('m303');
+    repo.commit('engine', { 'src/js/audio/audio-engine.js': 'export const gain = 0.5;\n' });
+    repo.git('checkout', '-q', 'main');
+    repo.branch('m304');
+    repo.commit('readme', { 'README.md': 'changed\n' });
+    // #304 took #303's branch in; its own merge into the train, after #303's, brings none of it
+    repo.git('merge', '-q', '--no-ff', '-m', 'Merge #304 (m303) into m304', 'm303');
+    repo.git('checkout', '-q', 'main');
+    repo.branch('train');
+    for (const [n, b] of [[303, 'm303'], [304, 'm304']]) {
+      repo.git('merge', '-q', '--no-ff', '-m', `Merge #${n} (${b}) into train/2026-11-01`, b);
+    }
+    repo.commit('train verdict', { [VERDICT_FILE]: trainVerdict(content(repo)) });
+    const r = trainCheck(repo, prJson(t));
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, JUDGED_303);
+    assert.match(r.out, NONE_304);
+  });
+
+/** A train that merges #303 twice and a non-member #999; the base and head commits. */
+function twiceAndStranger(t) {
+  const repo = gitRepo('oscilla-review-verdict-');
+  t.after(() => repo.dispose());
+  const base = repo.commit('base', { 'src/js/audio/audio-engine.js': 'export const gain = 1;\n',
+    'README.md': 'fixture\n' });
+  repo.branch('m999');
+  repo.commit('stranger', { 'src/js/audio/wav.js': 'export const bits = 16;\n' });
+  repo.git('checkout', '-q', 'main');
+  repo.branch('m303');
+  repo.commit('engine', { 'src/js/audio/audio-engine.js': 'export const gain = 0.5;\n' });
+  repo.git('checkout', '-q', 'main');
+  repo.branch('train');
+  const merge = (n, b) => repo.git('merge', '-q', '--no-ff', '-m',
+    `Merge #${n} (${b}) into train/2026-11-01`, b);
+  merge(303, 'm303');
+  merge(999, 'm999');
+  repo.git('checkout', '-q', 'm303');
+  repo.commit('scheduler', { 'src/js/audio/scheduler.js': 'export const ahead = 0.1;\n' });
+  repo.git('checkout', '-q', 'train');
+  merge(303, 'm303');
+  return { repo, base, head: repo.git('rev-parse', 'HEAD') };
+}
+
+test('R068: a member merged twice keeps what both of its merges brought', (t) => {
+  const { repo } = twiceAndStranger(t);
+  repo.commit('train verdict', { [VERDICT_FILE]: trainVerdict(content(repo)) });
+  const r = trainCheck(repo, prJson(t));
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, new RegExp('member #303: no verdict of its own; judged by the train\'s'
+    + ' verdict: its merge into the train changes 2 guarded path\\(s\\):'
+    + ' src/js/audio/audio-engine\\.js, src/js/audio/scheduler\\.js'));
+});
+
+test('R068: a merge naming a number that is no member is not counted', (t) => {
+  const { repo, base, head } = twiceAndStranger(t);
+  const guarded = ['src/js/audio/audio-engine.js', 'src/js/audio/scheduler.js',
+    'src/js/audio/wav.js'];
+  const map = memberGuardedPaths(repo.dir, base, head, [303, 304], guarded);
+  assert.deepEqual([...map.keys()], [303]);
+  assert.deepEqual(map.get(303), ['src/js/audio/audio-engine.js', 'src/js/audio/scheduler.js']);
 });
 
 test('a train whose members\' own verdicts are all merge passes', (t) => {

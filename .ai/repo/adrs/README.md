@@ -28,6 +28,13 @@ never rewrite the sections above them; they record what shipped, what changed si
 decision that practice has superseded. A worker does not promote a decision to `accepted`,
 `superseded` or `rejected`; it adds a resolution note and leaves the status to the owner.
 
+Every ADR from 0011 on is cited by a claim in `docs/CLAIMS.yaml`, a feature or a use case,
+or `tests/unit/knowledge-integrity.test.mjs` (V272 D8) fails. A decision that adds no
+capability of the page (a release or repository process, a vocabulary, a descoping, a
+decision nothing implements yet) is listed instead in `.ai/repo/knowledge/adr-exemptions.yaml`
+with its reason, in the pull request that proposes it; an entry for an ADR that has become
+cited fails as stale and is removed.
+
 On 2026-10-18 the owner accepted the decisions that the code implements as described and CI
 holds (explicit instruction in the session of 2026-10-18, applied by the coordinating Claude
 session). Each accepted decision says so in a dated entry under its `## Resolution notes`,
@@ -81,6 +88,9 @@ accepted` lists them. The rest stay `proposed`, each for a stated reason:
   yet (G001 builds the catalogue on it).
 - 0082: new and accepted on 2026-11-02 (plan issue R028): the owner chose "CI receipt for all
   releases" in the session of that day; its resolution note names the code and tests.
+- 0083: new and accepted on 2026-11-02 (plan issue E045): the owner chose "Yes, implement it"
+  in the session of oscilla-b0; E045 implements the workflow, rule and receipt changes, and the
+  owner switches the ruleset to require the queue after it lands.
 - 0084: new and accepted on 2026-11-03 (plan issue Q062): the owner chose "(a) DAW in scope";
   it amends only ADR 0058's decision 5 (notes clips, a piano roll, instrument tracks, a session
   grid and later MIDI output on the Studio timeline).
@@ -93,6 +103,10 @@ accepted` lists them. The rest stay `proposed`, each for a stated reason:
 - 0087: new on 2026-11-03 (plan issue V637, the owner's order of that day on the Studio graph
   layout); proposed, because accepting it is the owner's act; V637 implements it (the Tidy, L,
   in `src/js/ui/studio/graph-layout.js`).
+- 0088: new on 2026-11-05 (the owner's answers recorded as Q100: "UberSynth" means OSCILLA's
+  Synth, and an opt-in localhost bridge is allowed): an opt-in loopback bridge exports trace steps
+  to a local Majordomus, and the default build stays offline; proposed, because accepting it is
+  the owner's act; R046 implements it.
 
 On 2026-10-28 the owner ordered Flowbite Pro for the UI of every project; ADR 0061 records
 that order as an accepted decision (its acceptance note quotes it) and supersedes the bullet of
@@ -156,6 +170,7 @@ listed one is not accepted, or when a link, title, date or mark differs from the
 | [0049](0049-raw-capture-retention.md) | The raw capture lives only for its analysis; a run stores derived results | 2026-10-18 | yes |
 | [0061](0061-the-ui-is-built-on-flowbite-pro.md) | The UI is built on Flowbite Pro: Tailwind and Flowbite return at build time, inlined | 2026-10-28 | no |
 | [0082](0082-a-release-rests-on-the-ci-run-of-its-own-pull-request.md) | A release rests on the CI run of its own pull request: the CI receipt binds the merged tree, and the local gate becomes optional | 2026-11-02 | no |
+| [0083](0083-pull-requests-land-through-a-merge-queue-not-a-race-of-armed-auto-merges.md) | Pull requests land through a merge queue, not a race of armed auto-merges on a strict branch | 2026-11-02 | no |
 | [0084](0084-the-studio-timeline-carries-notes-clips-instrument-tracks-and-a-session-grid.md) | The Studio timeline carries notes clips with a piano roll, several instrument tracks, a session grid and later MIDI output (amends ADR 0058 decision 5) | 2026-11-03 | no |
 | [0085](0085-reconstruction-lineage-lives-in-an-immutable-artifact-referenced-by-hash.md) | Reconstruction lineage lives in an immutable artifact the Studio document references by hash; accepting a part is presentation state changed only through undoable actions | 2026-11-03 | no |
 

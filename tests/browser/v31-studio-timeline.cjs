@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// suite-pace: shared (the timeline editor; no audio judged)
 // OSCILLA V3.1 Studio timeline gate: the timeline editor, transport strip, automation lanes and
 // compact timeline of the built dist/index.html in chromium, firefox and webkit, each from
 // file:// AND from a GitHub-Pages-like sub-path (http://127.0.0.1:<port>/oscilla/).
@@ -171,7 +172,8 @@ const H = {
       cy: r.y + r.height / 2 };
   }, sel),
   focus: (page, sel) => page.evaluate((s) => document.querySelector(s).focus(), sel),
-  key: async (page, k) => { await page.keyboard.press(k); await sleep(40); },
+  /** One key press; the reading after it polls the state the key changes (H.until). */
+  key: (page, k) => page.keyboard.press(k),
   said: (page) => page.evaluate(() => window.__said.slice()),
   /** What was announced, once every pattern has been heard (bounded; never throws). */
   heard: (page, patterns, ms = 2000) => H.until(() => H.said(page),
@@ -216,14 +218,18 @@ const H = {
   drag: async (page, from, to, steps = 8) => {
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
-    for (let i = 1; i <= steps; i++) {
-      await page.mouse.move(from.x + (to.x - from.x) * i / steps,
-        from.y + (to.y - from.y) * i / steps);
-      await sleep(10);
-    }
+    // Playwright sends the intermediate moves one by one, each awaited; the reading after the
+    // drag polls the model the gesture commits (H.until).
+    await page.mouse.move(to.x, to.y, { steps });
     await page.mouse.up();
-    await sleep(60);
   },
+  /** The model's clip `id` with the drag preview's transform, read in one evaluation. */
+  clipShown: (page, id) => page.evaluate((c) => {
+    const n = document.querySelector(`.osc-stl [data-clip="${c}"]`);
+    const clip = window.OSCILLA.studio.model.timeline.clips.find((x) => x.id === c) || null;
+    return { clip: clip && JSON.parse(JSON.stringify(clip)),
+      transform: n ? n.style.transform : null };
+  }, id),
   stop: (page) => page.evaluate(() => {
     const st = window.OSCILLA && window.OSCILLA.studio;
     return st && st.transport ? st.transport.stop() : null;
@@ -281,7 +287,7 @@ function defineChecks() {
       const r = await H.rect(page, '.osc-stl [data-clip="clip-2"]');
       // +0.53 s at 100 px/s with the 0.1 s grid -> 1.5 s.
       await H.drag(page, { x: r.cx, y: r.cy }, { x: r.cx + 53, y: r.cy });
-      const moved = await H.clip(page, 'clip-2');
+      const moved = await H.until(() => H.clip(page, 'clip-2'), (c) => near(c.start, 1.5));
       const said = await H.heard(page, [/Moved pattern clip to 1\.500 s on Source/]);
       const undoDepth = await page.evaluate(() => window.OSCILLA.studio.store.debugInfo()
         .undoDepth);
@@ -292,15 +298,14 @@ function defineChecks() {
       await page.mouse.move(r2.cx + 40, r2.cy, { steps: 5 });
       await page.keyboard.press('Escape');
       await page.mouse.up();
-      await sleep(60);
-      const afterEsc = await H.clip(page, 'clip-2');
-      const transform = await page.evaluate(() => document.querySelector(
-        '.osc-stl [data-clip="clip-2"]')
-        .style.transform);
+      // Escape ends the gesture: the preview's transform is cleared and the model is read then.
+      const esc = await H.until(() => H.clipShown(page, 'clip-2'), (v) => !v.transform);
+      const afterEsc = esc.clip;
+      const { transform } = esc;
       // Undo from the keyboard (focus is on the clip).
       await H.focus(page, '.osc-stl [data-clip="clip-2"]');
       await H.key(page, process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
-      const undone = await H.clip(page, 'clip-2');
+      const undone = await H.until(() => H.clip(page, 'clip-2'), (c) => near(c.start, 1));
       return result({
         moved: near(moved.start, 1.5) && moved.trackId === 'track-1',
         oneEntry: undoDepth === 1,
@@ -315,7 +320,7 @@ function defineChecks() {
       const r = await H.rect(page, '.osc-stl [data-clip="clip-1"]');
       // End handle: 1.0 s -> 0.6 s.
       await H.drag(page, { x: r.x + r.w - 3, y: r.cy }, { x: r.x + r.w - 43, y: r.cy });
-      const c1 = await H.clip(page, 'clip-1');
+      const c1 = await H.until(() => H.clip(page, 'clip-1'), (c) => near(c.duration, 0.6));
       // Below the tone minimum: clamped, start never moves.
       const r2 = await H.rect(page, '.osc-stl [data-clip="clip-1"]');
       await page.mouse.move(r2.x + r2.w - 3, r2.cy);
@@ -326,8 +331,8 @@ function defineChecks() {
         return { hidden: n.hidden, text: n.textContent, bad: n.dataset.bad };
       });
       await page.mouse.up();
-      await sleep(60);
-      const c1b = await H.clip(page, 'clip-1');
+      const c1b = await H.until(() => H.clip(page, 'clip-1'),
+        (c) => c.duration > 0 && c.duration <= 0.1);
       return result({
         resized: near(c1.duration, 0.6) && near(c1.start, 0),
         clampedChip: !chip.hidden && /Duration limited/.test(chip.text) && chip.bad === 'true',
@@ -339,30 +344,36 @@ function defineChecks() {
       await fresh(page);
       await H.focus(page, '.osc-stl [data-clip="clip-2"]');
       await H.key(page, 'ArrowRight');
-      const a = await H.clip(page, 'clip-2');
+      const a = await H.until(() => H.clip(page, 'clip-2'), (x) => near(x.start, 1.1));
       await H.key(page, 'Shift+ArrowRight');
-      const b = await H.clip(page, 'clip-2');
+      const b = await H.until(() => H.clip(page, 'clip-2'), (x) => near(x.start, 1.11));
       await H.key(page, 'Enter');
-      const det = await page.evaluate(() => ({
+      const det = await H.until(() => page.evaluate(() => ({
         open: !document.querySelector('.osc-stl [data-osc="studio.tl.details"]').hidden,
-        focus: document.activeElement.dataset.field }));
+        focus: document.activeElement.dataset.field })), (d) => d.open && d.focus === 'start');
       await page.fill('.osc-stl [data-osc="studio.tl.details"] [data-field="start"]', '2.5');
       await page.press('.osc-stl [data-osc="studio.tl.details"] [data-field="start"]', 'Enter');
-      await sleep(60);
+      await H.until(() => H.clip(page, 'clip-2'), (x) => near(x.start, 2.5));
       await page.fill('.osc-stl [data-osc="studio.tl.details"] [data-field="duration"]', '1.25');
       await page.press('.osc-stl [data-osc="studio.tl.details"] [data-field="duration"]', 'Tab');
-      await sleep(60);
-      const c = await H.clip(page, 'clip-2');
+      const c = await H.until(() => H.clip(page, 'clip-2'),
+        (x) => near(x.start, 2.5) && near(x.duration, 1.25));
       await H.key(page, 'Escape');
-      const back = await H.active(page);
-      const closed = await page.evaluate(() => document.querySelector(
-        '.osc-stl [data-osc="studio.tl.details"]').hidden);
+      const esc = await H.until(() => page.evaluate(() => ({ closed: document.querySelector(
+        '.osc-stl [data-osc="studio.tl.details"]').hidden })).then(async (v) => ({ ...v,
+        back: await H.active(page) })), (v) => v.closed && v.back === 'clip:clip-2');
+      const { back, closed } = esc;
       await H.key(page, process.platform === 'darwin' ? 'Meta+d' : 'Control+d');
-      const dup = (await H.model(page)).timeline.clips;
-      const dupFocus = await H.active(page);
+      const duped = await H.until(async () => ({ clips: (await H.model(page)).timeline.clips,
+        focus: await H.active(page) }), (v) => v.clips.length === 3
+        && v.focus === `clip:${v.clips[2].id}`);
+      const dup = duped.clips;
+      const dupFocus = duped.focus;
       await H.key(page, 'Delete');
-      const afterDel = (await H.model(page)).timeline.clips;
-      const delFocus = await H.active(page);
+      const deleted = await H.until(async () => ({ clips: (await H.model(page)).timeline.clips,
+        focus: await H.active(page) }), (v) => v.clips.length === 2 && /^clip:/.test(v.focus || ''));
+      const afterDel = deleted.clips;
+      const delFocus = deleted.focus;
       const said = await H.heard(page, [/Moved pattern clip to 1\.100 s/, /Duplicated clip/,
         /Deleted/]);
       return result({
@@ -423,7 +434,7 @@ function defineChecks() {
       await page.keyboard.press('Escape');
       return result({
         noActionList: form.tag === 'OUTPUT' && form.label === 'Notes',
-        readOnlyLine: /^Notes clip · 2 notes\. The notes are kept; editing and playback arrive /
+        readOnlyLine: /^Notes clip · 2 notes\. The notes play on a Keys node; editing them arrives /
           .test(form.text || ''),
         timeBaseFixed: form.timeBaseDisabled && /always tempo-linked/.test(form.hint || ''),
         startWorks: form.start && near(moved.musical.startBeats, 2),
@@ -433,21 +444,22 @@ function defineChecks() {
     { name: 'create-split', fn: async ({ page }) => {
       await fresh(page);
       await page.click('.osc-stl [data-key="track-add:track-1"]');
-      await sleep(60);
-      const m1 = await H.model(page);
+      const m1 = await H.until(() => H.model(page), (m) => m.timeline.clips
+        .some((c) => !['clip-1', 'clip-2'].includes(c.id)));
       const added = m1.timeline.clips.find((c) => !['clip-1', 'clip-2'].includes(c.id));
       // Double-click an empty spot at 6.0 s.
       const row = await H.rect(page, '.osc-stl .osc-stl-row--track');
       const content = await H.rect(page, '.osc-stl .osc-stl-content');
       await page.mouse.dblclick(content.x + 600, row.cy);
-      await sleep(80);
-      const m2 = await H.model(page);
+      const m2 = await H.until(() => H.model(page),
+        (m) => m.timeline.clips.some((c) => near(c.start, 6)));
       const at6 = m2.timeline.clips.find((c) => near(c.start, 6));
       // Split the 220 -> 880 log sweep at 2.0 s (the halfway point: 440 Hz).
       await page.evaluate(() => window.OSCILLA.studio.transport.locate(2));
       await H.focus(page, '.osc-stl [data-clip="clip-2"]');
       await H.key(page, 's');
-      const m3 = await H.model(page);
+      const m3 = await H.until(() => H.model(page),
+        (m) => near(m.timeline.clips.find((c) => c.id === 'clip-2').duration, 1));
       const left = m3.timeline.clips.find((c) => c.id === 'clip-2');
       const right = m3.timeline.clips.find((c) => c.kind === 'pattern' && near(c.start, 2)
         && c.payload.blockType === 'sweep');
@@ -470,35 +482,41 @@ function defineChecks() {
       const lane = await H.rect(page, '.osc-stl .osc-stl-row--lane');
       const content = await H.rect(page, '.osc-stl .osc-stl-content');
       await page.mouse.dblclick(content.x + 150, lane.y + lane.h / 2);
-      await sleep(80);
-      const m1 = await H.model(page);
+      const isNew = (p) => !['pt-1', 'pt-2'].includes(p.id);
+      const first = await H.until(async () => ({ m: await H.model(page),
+        focus: await H.active(page) }), (v) => {
+        const pt = v.m.timeline.automation[0].points.find(isNew);
+        return !!pt && v.focus === `pt:lane-1:${pt.id}`;
+      });
+      const m1 = first.m;
       const pts = m1.timeline.automation[0].points;
-      const added = pts.find((p) => !['pt-1', 'pt-2'].includes(p.id));
-      const focus1 = await H.active(page);
+      const added = pts.find(isNew);
+      const focus1 = first.focus;
       // Drag it +0.5 s.
       const pr = await H.rect(page, `.osc-stl [data-point="${added.id}"]`);
       await H.drag(page, { x: pr.cx, y: pr.cy }, { x: pr.cx + 50, y: pr.cy });
-      const moved = (await H.model(page)).timeline.automation[0].points
+      const point = async () => (await H.model(page)).timeline.automation[0].points
         .find((p) => p.id === added.id);
+      const moved = await H.until(point, (p) => near(p.time, added.time + 0.5, 0.051));
       await H.focus(page, `.osc-stl [data-point="${added.id}"]`);
       await H.key(page, 'ArrowUp');
-      const up = (await H.model(page)).timeline.automation[0].points.find((p) => p.id === added.id);
+      const up = await H.until(point, (p) => p.value > moved.value);
       await H.key(page, 'Enter');
       await page.fill('.osc-stl [data-osc="studio.tl.details"] [data-field="value"]', '2 kHz');
       await page.press('.osc-stl [data-osc="studio.tl.details"] [data-field="value"]', 'Enter');
-      await sleep(60);
+      await H.until(point, (p) => near(p.value, 2000, 1e-6));
       await page.selectOption('.osc-stl [data-osc="studio.tl.details"] [data-field="curve"]',
         'exponential');
-      await sleep(60);
-      const typed = (await H.model(page)).timeline.automation[0].points
-        .find((p) => p.id === added.id);
+      const typed = await H.until(point, (p) => near(p.value, 2000, 1e-6)
+        && p.curve === 'exponential');
       const curveOpts = await page.evaluate(() => [...document.querySelectorAll(
         '.osc-stl [data-osc="studio.tl.details"] [data-field="curve"] option')]
         .map((o) => o.value));
       await H.key(page, 'Escape');
       await H.focus(page, `.osc-stl [data-point="${added.id}"]`);
       await H.key(page, 'Delete');
-      const after = (await H.model(page)).timeline.automation[0].points;
+      const after = await H.until(async () => (await H.model(page)).timeline.automation[0].points,
+        (ps) => ps.length === 2);
       return result({
         added: !!added && near(added.time, 1.5, 0.051) && added.value > 500,
         focused: focus1 === `pt:lane-1:${added && added.id}`,
@@ -515,27 +533,31 @@ function defineChecks() {
       await page.evaluate(() => window.OSCILLA.studio.transport.locate(1.2));
       await H.focus(page, '.osc-stl [data-clip="clip-1"]');
       await H.key(page, 'm');
-      const m1 = await H.model(page);
-      const mk = m1.timeline.markers[0];
-      const focus = await H.active(page);
+      const marked = await H.until(async () => ({ mk: (await H.model(page)).timeline.markers[0],
+        focus: await H.active(page) }), (v) => !!v.mk && v.focus === `marker:${v.mk.id}`);
+      const { mk, focus } = marked;
       await H.key(page, 'ArrowRight');
-      const mk2 = (await H.model(page)).timeline.markers[0];
+      const mk2 = await H.until(async () => (await H.model(page)).timeline.markers[0],
+        (m) => near(m.time, 1.3));
       await H.key(page, 'l');
-      const loopOn = (await H.model(page)).timeline.loop;
+      const loopOn = await H.until(async () => (await H.model(page)).timeline.loop,
+        (l) => l.enabled === true);
       await H.focus(page, '.osc-stl [data-key="loop:end"]');
       await H.key(page, 'ArrowLeft');
-      const loop2 = (await H.model(page)).timeline.loop;
+      const loop2 = await H.until(async () => (await H.model(page)).timeline.loop,
+        (l) => near(l.end, loopOn.end - 0.1));
       // Ruler click at 2.5 s locates the transport.
       const ruler = await H.rect(page, '.osc-stl .osc-stl-ruler');
       const content = await H.rect(page, '.osc-stl .osc-stl-content');
       await page.mouse.click(content.x + 250, ruler.y + ruler.h - 4);
-      await sleep(60);
-      const ph = await page.evaluate(() => window.OSCILLA.studio.transport.playhead());
+      const ph = await H.until(() => page.evaluate(() => window.OSCILLA.studio.transport
+        .playhead()), (h) => near(h.position, 2.5));
       const phX = (await H.until(() => H.playhead(page), (h) => near(h.x, 250, 0.6), 1000)).x;
       // ] jumps to the next marker (none after 2.5 s), [ to the previous one.
       await H.focus(page, '.osc-stl [data-clip="clip-1"]');
       await H.key(page, '[');
-      const ph2 = await page.evaluate(() => window.OSCILLA.studio.transport.playhead());
+      const ph2 = await H.until(() => page.evaluate(() => window.OSCILLA.studio.transport
+        .playhead()), (h) => near(h.position, 1.3));
       return result({
         marker: !!mk && near(mk.time, 1.2) && focus === `marker:${mk.id}`,
         markerMove: near(mk2.time, 1.3),
@@ -567,11 +589,11 @@ function defineChecks() {
       // Edit during playback: move the sweep one step later.
       await H.focus(page, '.osc-stl [data-clip="clip-2"]');
       await H.key(page, 'ArrowRight');
-      const dbg = await page.evaluate(() => {
+      const dbg = await H.until(() => page.evaluate(() => {
         const d = window.OSCILLA.studio.transport.debugInfo();
         return { decisions: d.decisions.length, kinds: [...new Set(d.decisions
           .map((x) => x.decision))] };
-      });
+      }), (d) => d.decisions > 0);
       const nodesWhile = (await H.counts(page)).nodes;
       await H.key(page, ' ');
       const after = await H.until(() => H.counts(page),
@@ -599,15 +621,17 @@ function defineChecks() {
       await page.mouse.move(r.cx + 40, r.cy, { steps: 5 });
       await page.keyboard.press('Escape');
       await page.mouse.up();
-      await sleep(80);
+      // Escape ends the gesture first: the preview's transform is cleared.
+      const { clip } = await H.until(() => H.clipShown(page, 'clip-2'), (v) => !v.transform);
       const afterGesture = await H.counts(page);
-      const clip = await H.clip(page, 'clip-2');
       await H.focus(page, '.osc-stl [data-clip="clip-2"]');
-      await H.key(page, 'Enter');
-      await H.key(page, 'Escape');
-      const afterPopup = await H.counts(page);
-      const closed = await page.evaluate(() => document.querySelector(
+      const detailsHidden = () => page.evaluate(() => document.querySelector(
         '.osc-stl [data-osc="studio.tl.details"]').hidden);
+      await H.key(page, 'Enter');
+      await H.until(detailsHidden, (hidden) => !hidden);
+      await H.key(page, 'Escape');
+      const closed = await H.until(detailsHidden, (hidden) => hidden);
+      const afterPopup = await H.counts(page);
       await H.key(page, 'Escape');
       const stopped = await H.until(() => H.counts(page),
         (c) => !c.playing && c.nodes === 0 && c.sources === 0, 3000);
@@ -648,14 +672,17 @@ function defineChecks() {
       const start = (await H.clip(page, 'clip-2')).start;
       await H.focus(page, '.osc-stl [data-clip="clip-2"]');
       await H.key(page, 'ArrowRight');
-      const moved = await page.evaluate(() => ({
+      const moved = await H.until(() => page.evaluate(() => ({
         model: window.OSCILLA.studio.model.timeline.clips.find((c) => c.id === 'clip-2').start,
-        left: parseFloat(document.querySelector('.osc-stl [data-clip="clip-2"]').style.left) }));
+        left: parseFloat(document.querySelector('.osc-stl [data-clip="clip-2"]').style.left) })),
+      (m) => near(m.model, start + 0.1) && near(m.left, (start + 0.1) * 100, 0.5));
       await H.key(page, ' ');
       const playing = await H.until(() => page.evaluate(() => ({
         studio: window.OSCILLA.studio.transport.playing,
         instrument: window.OSCILLA.app.playing })), (x) => x.studio, 2000);
-      await sleep(300);
+      // Escape is judged on a transport that sounds: wait for its engine nodes, not a time.
+      await H.until(() => page.evaluate(() => window.OSCILLA.studio.counts()),
+        (c) => c.playing && c.engineNodes > 0, 3000);
       await H.key(page, 'Escape');
       const stopped = await H.until(() => page.evaluate(() => window.OSCILLA.studio.counts()),
         (c) => !c.playing && c.engineNodes === 0 && c.engineSources === 0, 3000);
@@ -675,7 +702,8 @@ function defineChecks() {
       await fresh(page);
       await H.focus(page, '.osc-stl [data-clip="clip-2"]');
       await H.key(page, process.platform === 'darwin' ? 'Meta+d' : 'Control+d');
-      const dup = (await H.model(page)).timeline.clips.map((c) => c.id);
+      const dup = (await H.until(() => H.model(page), (m) => m.timeline.clips.length === 3))
+        .timeline.clips.map((c) => c.id);
       await page.evaluate(() => window.OSCILLA.app.setWorkspace('playground'));
       const view = () => page.evaluate(() => {
         const host = document.querySelector('[data-osc="studio.compact"]');
@@ -708,17 +736,19 @@ function defineChecks() {
       for (const w of [320, 375, 768, 1024, 1280, 1536]) {
         await page.setViewportSize({ width: w, height: 900 });
         await fresh(page);
-        await sleep(60);
-        const v = await page.evaluate(() => {
+        // right > 0: the editor is laid out at this width (a hidden one cannot overflow).
+        const bad = (v) => v.page > v.inner || v.right > v.inner || v.right <= 0 || v.host > 0;
+        // The editor relays out after the resize: the reading is polled until it fits (bounded;
+        // a layout that never fits is read at the deadline and fails).
+        const v = await H.until(() => page.evaluate(() => {
           const r0 = document.querySelector('.osc-stl');
           const r = r0.getBoundingClientRect();
           const host = r0.closest('[data-osc="studio.timeline"]');
           return { page: document.documentElement.scrollWidth, inner: window.innerWidth,
             right: Math.round(r.right), host: host.scrollWidth - host.clientWidth };
-        });
+        }), (x) => !bad(x), 2000);
         out[w] = v;
-        // right > 0: the editor is laid out at this width (a hidden one cannot overflow).
-        if (v.page > v.inner || v.right > v.inner || v.right <= 0 || v.host > 0) ok = false;
+        if (bad(v)) ok = false;
       }
       await page.setViewportSize({ width: 1536, height: 1024 });
       // Light theme: text on its own surface >= 4.5:1. Measured with reduced motion, the app's
@@ -793,6 +823,23 @@ function defineChecks() {
       const light = Object.values(contrast).every((r) => r >= 4.5);
       return result({ noOverflow: ok, light, dark: Object.values(dark).every((r) => r >= 4.5) },
         { out, contrast, dark });
+    } },
+
+    // K068: Tap joins the tempo in the toolbar without growing it. At 36 px it pushed the
+    // timeline down 12 px (the visual reference and the pinch's lane point both moved).
+    { name: 'tap-fits-toolbar', fn: async ({ page }) => {
+      await fresh(page);
+      const h = await page.evaluate((tl) => {
+        const q = (s) => document.querySelector(`${tl} ${s}`);
+        const px = (e) => (e ? Math.round(e.getBoundingClientRect().height) : null);
+        return { tap: px(q('[data-osc="studio.tl.tap"]')), tempo: px(q('.osc-stl-tempo')),
+          tool: px(q('[data-osc="studio.tl.marker"]')), strip: px(q('.osc-stl-transport')) };
+      }, TL);
+      return result({
+        drawn: h.tap > 0 && h.tempo > 0,
+        asTallAsTempo: h.tap === h.tempo,
+        stripNotGrown: h.strip <= Math.max(h.tempo, h.tool),
+      }, h);
     } },
 
     { name: 'pinch', fn: async ({ page }) => {
@@ -915,7 +962,14 @@ async function screens(page) {
       transport.locate(1.75);
       store.dispatch({ type: 'SELECTION_CHANGE', selection: { clips: ['clip-2'] } });
     });
-    await sleep(200);
+    // Shot once the editor has drawn the located playhead and no finite animation (the theme's
+    // colour transitions) still runs.
+    await H.until(() => page.evaluate((tl) => {
+      const el = document.querySelector(`${tl} [data-osc="studio.tl.playhead"]`);
+      return !!el && /translateX\(/.test(el.style.transform || '')
+        && document.getAnimations().every((a) => a.playState !== 'running'
+          || !Number.isFinite(a.effect.getComputedTiming().endTime));
+    }, TL), (ready) => ready, 3000);
     await page.screenshot({ path: path.join(SHOTS, `${currentKey}-${w}-${theme}.png`) });
     await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
   }

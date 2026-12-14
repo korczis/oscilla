@@ -1,26 +1,26 @@
 {
-  "schema": "oscilla-roadmap/v2",
-  "note": "The open milestones of the plan (.ai/repo/project) in its derived order, each with how many of its required issues are done and its phase (now, next, later), as `majordomus plan roadmap --json` gave them. Written by scripts/roadmap.mjs, which release:prepare runs before its build; About renders it from the bundle. Do not edit by hand.",
+  "schema": "oscilla-roadmap/v3",
+  "note": "The open milestones of the plan (.ai/repo/project) in its derived order, each with how many of its required issues are done and its phase (now, next, later), as `majordomus plan roadmap --json` gave them when release:prepare last ran (the release the page names is BUILD.version: this file holds no copy of it). Written by scripts/roadmap.mjs, which release:prepare runs before its build; About renders it from the bundle. Do not edit by hand.",
   "milestones": [
     {
       "id": "M011",
       "title": "Release engineering, provenance and product graph",
-      "done": 20,
-      "required": 22,
+      "done": 32,
+      "required": 69,
       "phase": "now"
     },
     {
       "id": "M045",
       "title": "MIDI jam companion: first usable version",
-      "done": 3,
-      "required": 6,
-      "phase": "now"
+      "done": 8,
+      "required": 8,
+      "phase": "next"
     },
     {
       "id": "M046",
       "title": "Engineering integrity: orchestration split, structural checks, measured costs",
-      "done": 23,
-      "required": 36,
+      "done": 43,
+      "required": 75,
       "phase": "now"
     },
     {
@@ -34,7 +34,7 @@
       "id": "M048",
       "title": "Studio completion: groups, minimap, pinch zoom, draft recovery, voice in Studio",
       "done": 2,
-      "required": 6,
+      "required": 8,
       "phase": "now"
     },
     {
@@ -42,146 +42,125 @@
       "title": "Learn: three perception lessons of the adopted V1 specification",
       "done": 0,
       "required": 4,
-      "phase": "later"
-    },
-    {
-      "id": "M050",
-      "title": "First-run experience chosen by the owner and built",
-      "done": 2,
-      "required": 3,
-      "phase": "now"
+      "phase": "next"
     },
     {
       "id": "M055",
       "title": "The whole interface on Flowbite Pro",
-      "done": 1,
-      "required": 13,
+      "done": 2,
+      "required": 16,
       "phase": "now"
     },
     {
       "id": "M054",
       "title": "The whole interface shows the current product",
-      "done": 5,
-      "required": 30,
+      "done": 33,
+      "required": 86,
       "phase": "now"
     },
     {
       "id": "M079",
       "title": "Coherence fixes that wait on no open plan: live Studio edits and honest restores",
-      "done": 0,
+      "done": 2,
       "required": 2,
       "phase": "next"
     },
     {
-      "id": "M057",
-      "title": "Box-system ergonomics: one-gesture patching with headroom in the editor modules",
-      "done": 1,
-      "required": 5,
-      "phase": "now"
-    },
-    {
       "id": "M058",
       "title": "Synth voice: audio-rate modulation, drive, macros, filters, templates, presets, mod matrix and one hash epoch",
-      "done": 5,
-      "required": 9,
-      "phase": "now"
-    },
-    {
-      "id": "M059",
-      "title": "Sequencer: audible tempo, real editing and a Studio clock",
-      "done": 3,
-      "required": 6,
-      "phase": "now"
+      "done": 8,
+      "required": 8,
+      "phase": "next"
     },
     {
       "id": "M060",
       "title": "Audio-band signal lab: readable spectrogram, linked scrolling spectrogram, analytic signal",
       "done": 2,
-      "required": 3,
-      "phase": "now"
+      "required": 2,
+      "phase": "next"
     },
     {
       "id": "M061",
       "title": "Interconnection: live analysis views, sequence exchange, workspace bridges and one keyboard",
-      "done": 2,
-      "required": 5,
-      "phase": "now"
+      "done": 6,
+      "required": 6,
+      "phase": "next"
     },
     {
       "id": "M062",
       "title": "Charts: modern, interactive, honest",
       "done": 1,
-      "required": 31,
+      "required": 32,
       "phase": "now"
     },
     {
       "id": "M064",
       "title": "Instrument wave 1a: the integration map, the knob and the semi-modular Synth panel with patch cables",
-      "done": 0,
-      "required": 11,
-      "phase": "next"
+      "done": 20,
+      "required": 53,
+      "phase": "now"
     },
     {
       "id": "M065",
       "title": "Instrument wave 1b: the piano keyboard, one note source and a proper step sequencer",
       "done": 0,
-      "required": 8,
-      "phase": "later"
+      "required": 9,
+      "phase": "next"
     },
     {
       "id": "M066",
       "title": "Instrument wave 1c: the drum machine on the same transport",
       "done": 0,
-      "required": 3,
+      "required": 6,
       "phase": "later"
     },
     {
       "id": "M067",
       "title": "Instrument wave 2: modulation everywhere, labs, probes, sequencer depth, follower and MEASURE",
-      "done": 0,
-      "required": 16,
-      "phase": "later"
+      "done": 4,
+      "required": 32,
+      "phase": "now"
     },
     {
       "id": "M068",
       "title": "Instrument wave 3: synthesis engines and the instrument DSP worklet",
       "done": 0,
-      "required": 8,
-      "phase": "later"
+      "required": 15,
+      "phase": "next"
     },
     {
       "id": "M069",
       "title": "Instrument wave 3: the XY performance pad, notes clips, MIDI record and out, the session grid",
-      "done": 4,
-      "required": 13,
+      "done": 8,
+      "required": 26,
       "phase": "now"
     },
     {
       "id": "M071",
       "title": "Instrument wave 4a: the parameter contract, deep links, the mixer and the full piano",
       "done": 0,
-      "required": 7,
+      "required": 6,
       "phase": "later"
     },
     {
       "id": "M072",
       "title": "Instrument wave 4b: audio tracks, the arrangement, the tempo map, recording and files",
       "done": 0,
-      "required": 9,
-      "phase": "later"
+      "required": 10,
+      "phase": "next"
     },
     {
       "id": "M073",
       "title": "Measurement truth in the interface",
-      "done": 4,
-      "required": 30,
+      "done": 13,
+      "required": 43,
       "phase": "now"
     },
     {
       "id": "M080",
       "title": "Studio boxes, wave 1: wiring, find, layout, probe, first patch, large graphs, one declaration per node",
-      "done": 1,
-      "required": 17,
+      "done": 6,
+      "required": 19,
       "phase": "now"
     },
     {
@@ -196,7 +175,7 @@
       "title": "A lab-grade signal generator: pitch entry, noise, test signals, bursts, honest level, pulse, presets, hand-offs",
       "done": 0,
       "required": 12,
-      "phase": "later"
+      "phase": "next"
     },
     {
       "id": "M083",
@@ -208,7 +187,7 @@
     {
       "id": "M085",
       "title": "Component system, wave 0: one contract, one registry and the proven duplicates, before Pro",
-      "done": 2,
+      "done": 3,
       "required": 8,
       "phase": "now"
     },
@@ -223,8 +202,8 @@
       "id": "M087",
       "title": "Component system, wave 2: generated catalogue, What is this, the link graph and traceability",
       "done": 0,
-      "required": 7,
-      "phase": "later"
+      "required": 8,
+      "phase": "next"
     },
     {
       "id": "M111",
@@ -234,39 +213,53 @@
       "phase": "later"
     },
     {
+      "id": "M123",
+      "title": "Unified controls: one parametrized implementation per control family, no parallel ones",
+      "done": 0,
+      "required": 13,
+      "phase": "next"
+    },
+    {
       "id": "M101",
       "title": "Instrument kinds, wave 1: the kind contract, the meter and the 88-key piano",
-      "done": 0,
-      "required": 6,
-      "phase": "later"
+      "done": 1,
+      "required": 9,
+      "phase": "now"
     },
     {
       "id": "M090",
       "title": "One instrument, one coherent state",
-      "done": 19,
-      "required": 30,
+      "done": 39,
+      "required": 72,
       "phase": "now"
     },
     {
       "id": "M118",
       "title": "Component system: Majordomus serves every component",
-      "done": 0,
+      "done": 1,
       "required": 8,
-      "phase": "next"
+      "phase": "now"
     },
     {
       "id": "M112",
       "title": "Parameters and controls, wave 2: the menu, the band, the automation hook and the reference, on the Pro shell",
       "done": 0,
-      "required": 4,
+      "required": 3,
       "phase": "later"
     },
     {
       "id": "M102",
       "title": "Instrument kinds, wave 2: readouts, jacks and cables, the transport, the step grid and locks, the XY pad, the channel strip and the track header",
       "done": 0,
-      "required": 4,
-      "phase": "later"
+      "required": 5,
+      "phase": "next"
+    },
+    {
+      "id": "M124",
+      "title": "One instrument: places, a persistent instrument strip, an observed probe and a palette instead of thirteen workspaces",
+      "done": 4,
+      "required": 37,
+      "phase": "now"
     },
     {
       "id": "M096",
@@ -285,16 +278,16 @@
     {
       "id": "M098",
       "title": "The public face: README front page, GitHub shell and a measured library decision",
-      "done": 3,
-      "required": 4,
-      "phase": "now"
+      "done": 10,
+      "required": 10,
+      "phase": "next"
     },
     {
       "id": "M103",
       "title": "Instrument kinds, wave 3 and 4: the mini-scope, the DAW kinds under Q062, and the sweep",
       "done": 0,
       "required": 6,
-      "phase": "later"
+      "phase": "next"
     },
     {
       "id": "M099",
@@ -307,7 +300,7 @@
       "id": "M122",
       "title": "The live landing: /oscilla/ opens a playable, derived first workspace on the one engine",
       "done": 1,
-      "required": 3,
+      "required": 4,
       "phase": "now"
     },
     {
@@ -318,38 +311,10 @@
       "phase": "now"
     },
     {
-      "id": "M119",
-      "title": "Owner decisions of the song-reconstruction proposal",
-      "done": 4,
-      "required": 7,
-      "phase": "now"
-    },
-    {
       "id": "M104",
       "title": "Owner decisions of the component follow-up",
       "done": 1,
       "required": 5,
-      "phase": "now"
-    },
-    {
-      "id": "M088",
-      "title": "Owner decisions of the component-system line",
-      "done": 2,
-      "required": 4,
-      "phase": "now"
-    },
-    {
-      "id": "M084",
-      "title": "Owner decisions of the Studio boxes and signal generator lines",
-      "done": 2,
-      "required": 4,
-      "phase": "now"
-    },
-    {
-      "id": "M070",
-      "title": "Owner decisions of the connected-instrument line",
-      "done": 6,
-      "required": 8,
       "phase": "now"
     },
     {
@@ -358,13 +323,6 @@
       "done": 0,
       "required": 10,
       "phase": "next"
-    },
-    {
-      "id": "M005",
-      "title": "Specification tail",
-      "done": 7,
-      "required": 13,
-      "phase": "now"
     }
   ]
 }

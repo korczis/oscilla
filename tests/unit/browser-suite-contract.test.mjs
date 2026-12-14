@@ -29,10 +29,7 @@ const read = (f) => readFileSync(path.join(ROOT, 'tests', 'browser', f), 'utf8')
 
 // A suite that does not go through the harness yet, with the reason. The entry must be removed
 // with the migration: a pending suite that conforms fails the test below.
-const PENDING = {
-  'v3-ui.cjs': 'owned by the findings and experiments changes in flight when the rule landed '
-    + '(#149, #151); it still parses OSC_BROWSERS itself and requires playwright directly',
-};
+const PENDING = {};
 
 /** What keeps `source` (one entry suite, named `file`) out of the contract; [] when it is in. */
 function contractProblems(file, source) {
@@ -100,7 +97,7 @@ test('every entry suite under tests/browser runs through the harness', () => {
   for (const file of Object.keys(PENDING)) {
     assert.ok(ENTRIES.includes(file), `${file} is pending but does not exist`);
   }
-  assert.deepEqual(Object.keys(PENDING), ['v3-ui.cjs'], 'the pending list only shrinks');
+  assert.deepEqual(Object.keys(PENDING), [], 'the pending list only shrinks');
 });
 
 test('every entry suite is run by a package script', () => {

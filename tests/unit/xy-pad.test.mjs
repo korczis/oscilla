@@ -2,7 +2,8 @@
 // pitch of nodes/instrument.js xyDegree over core/music.js SCALE_MODES), its runtime adapter
 // (three ConstantSources, census 0 after stop), its live events (studio/live-notes.js: the gate
 // opens on touch and closes on release), the XY pad kind (ui/kinds/xy-pad.js createXyModel: the
-// gate closes on release, blur, hide and Escape; a second touch sets Y only; keys), the XY tab
+// gate closes on release, blur, hide and Escape, and a pad its place hid keeps it, U142; a second
+// touch sets Y only; keys), the XY tab
 // as a module of the Synth panel, Y into its target through a CONTROL edge, and the XY presets
 // as ordinary patches (studio/patches.js, category 'xy' and a scale), each one undoable BATCH.
 // A document holding the type is refused by name by a registry without it (rollback).
@@ -27,14 +28,19 @@ import { panelCables } from '../../src/js/synth/normals.js';
 import { decodeSynthLink } from '../../src/js/core/url-state-synth.js';
 import { PRESETS } from '../../src/js/synth/presets.js';
 import {
-  XY_CATEGORY, XY_RECIPES, XY_VOICE, xyCablesAction, xyPatchAction, xyPatchOf, xyPatched,
+  XY_CATEGORY, XY_RECIPES, xyCablesAction, xyPatchAction, xyPatchOf, xyPatched,
   xyPresetPatch, xyTarget, xyTargetAction, xyTargets,
 } from '../../src/js/synth/xy.js';
+import { panelEdges } from '../../src/js/synth/normals.js';
 import { createXyModel } from '../../src/js/ui/kinds/xy-pad.js';
 import { createFakeAudioEnv } from './sequencer-fake-audio.mjs';
 import { panelStore } from './synth-fixture.mjs';
 
 const PAD = { mode: 'major', key: 'C', octave: 4, span: 1, glide: 0 };
+// A user's own Pitch and Gate cables from the pad into the voice (no built-in preset makes them
+// since K183's review F3: they replace the keyboard's normals).
+const XY_VOICE = [['xy.pitch', 'vco1.pitch'], ['xy.pitch', 'vco2.pitch'], ['xy.gate', 'eg1.gate'],
+  ['xy.gate', 'eg2.gate']];
 
 // ---------------------------------------------------------------- the node type
 
@@ -333,9 +339,25 @@ test('each XY preset is an ordinary patch: category xy, its scale, the panel and
     assert.deepEqual([pad.params.mode, pad.params.key], [recipe.scale.mode, recipe.scale.key]);
     for (const [k, v] of recipe.values) assert.equal(pad.params[k.split('.')[1]], v, k);
     assert.equal(xyTarget(m1, PANEL), recipe.y);
-    assert.equal(xyPatched(m1, PANEL), true);
+    // K183 review F3: no Pitch or Gate cable, the keys' normals live, the amounts kept.
+    assert.equal(xyPatched(m1, PANEL), false, `${recipe.id}: no Pitch or Gate cable`);
     const cables = panelCables(m1, PANEL).map((c) => `${c.from}>${c.to}`);
-    for (const [f, t] of XY_VOICE) assert.ok(cables.includes(`${f}>${t}`), `${f}>${t}`);
+    assert.deepEqual(cables, [`xy.y>${recipe.y}`], `${recipe.id}: Y's cable alone`);
+    const { normals } = panelEdges(m1, PANEL);
+    assert.deepEqual(['n1', 'n2', 'n3', 'n4'].filter((n) => normals.has(n)),
+      ['n1', 'n2', 'n3', 'n4'], `${recipe.id}: the keys' Pitch and Gate normals are live`);
+    const base = PRESETS.find((x) => x.id === recipe.base);
+    for (const am of PANEL.amounts.filter((x) => x.to.includes(recipe.y))) {
+      const want = base.amounts[am.id];
+      if (want === undefined) continue;
+      const e = m1.graph.edges.find((x) => x.from.node === PANEL.resolve(m1)
+        .get(am.source.split('.')[0]).id && am.to.some((t) => {
+        const [mod, port] = t.split('.');
+        return x.to.node === PANEL.resolve(m1).get(mod).id && x.to.port === port;
+      }));
+      assert.ok(e, `${recipe.id}: ${am.id}'s normal is there`);
+      assert.equal(e.props.depth, want, `${recipe.id}: ${am.id} keeps the base preset's depth`);
+    }
     st.undo();
     assert.equal(serializeStudio(st.getModel()), serializeStudio(m0), `${recipe.id}: one undo`);
   }
@@ -358,7 +380,7 @@ test('a saved XY patch loads back to the same panel state; one without a pad is 
     panelCables(saved, PANEL).map((c) => [c.from, c.to]).sort());
   const bare = { ...patch, graph: { ...patch.graph,
     nodes: patch.graph.nodes.filter((n) => n.type !== 'xy-pad') } };
-  assert.match(xyPatchAction(saved, PANEL, bare).reason, /holds no XY pad/);
+  assert.match(xyPatchAction(saved, PANEL, bare).reason, /neobsahuje XY pad/);
 });
 
 test('a patch envelope with a bad category or scale is refused with its sentence', () => {
@@ -385,4 +407,381 @@ test('a document with an xy-pad is refused by name by a registry without the typ
   assert.ok(r.errors.some((e) => /xy-pad/.test(e.message)), r.errors.map((e) => e.message)
     .join(' | '));
   assert.equal(importStudio(doc).ok, true);
+});
+
+// ---------------------------------------------------------------- the pad kind's lost capture
+
+/** mountXyPad on a DOM just big enough: each selector one fake element, events recorded. */
+async function mountedPad(extra = {}) {
+  const { mountXyPad } = await import('../../src/js/ui/kinds/xy-pad.js');
+  const el = () => {
+    const on = new Map();
+    const attrs = new Map();
+    // children: the view's trail segments (S3), none here.
+    return { on, dataset: {}, textContent: '', children: [],
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k), addEventListener: (t, f) => on.set(t, f),
+      removeEventListener: (t) => on.delete(t), setPointerCapture() {}, focus() {},
+      contains: () => true, getBoundingClientRect: () => ({ left: 0, top: 0, width: 100,
+        height: 100 }), fire(t, e = {}) {
+        const f = on.get(t);
+        if (f) f({ preventDefault() {}, stopPropagation() {}, target: this, ...e });
+      } };
+  };
+  const kids = new Map();
+  const group = el();
+  const host = { innerHTML: '', firstElementChild: group,
+    querySelector: (sel) => kids.get(sel) || kids.set(sel, el()).get(sel) };
+  const saved = { window: globalThis.window, document: globalThis.document };
+  globalThis.window = el();
+  globalThis.document = { ...el(), activeElement: null, hidden: false };
+  const gates = [];
+  const view = mountXyPad(host, { label: 'pad', description: 'd', cells: [{ label: '1' }],
+    x: { key: 'x', label: 'X', type: 'integer', min: 0, max: 3, step: 1, default: 1 },
+    y: { key: 'y', label: 'Y', type: 'number', min: 0, max: 1, default: 0 },
+    value: { x: 1, y: 0 }, onGate: (open, v, why) => gates.push([open, why]), ...extra });
+  const surface = host.querySelector('[data-xy-surface]');
+  const restore = () => {
+    view.destroy();
+    globalThis.window = saved.window;
+    globalThis.document = saved.document;
+  };
+  return { view, surface, group, gates, restore };
+}
+
+test('a lost pointer capture of a holding pointer cancels; after its pointerup it changes '
+  + 'nothing; another pointer\'s loss leaves the touch alone (review F8)', async () => {
+  const at = { clientX: 50, clientY: 50 };
+  const a = await mountedPad();
+  try {
+    a.surface.fire('pointerdown', { pointerId: 1, ...at });
+    assert.equal(a.view.model.gated, true, 'the touch opens the gate');
+    a.surface.fire('lostpointercapture', { pointerId: 1 });
+    assert.equal(a.view.model.gated, false, 'its capture lost while it holds: cancelled');
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'cancel']]);
+    // After a pointerup the browser always fires lostpointercapture: nothing more happens.
+    a.gates.length = 0;
+    a.surface.fire('pointerdown', { pointerId: 2, ...at });
+    a.surface.fire('pointerup', { pointerId: 2 });
+    a.surface.fire('lostpointercapture', { pointerId: 2 });
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'release']], 'one release, no cancel');
+    // A pointer that does not hold the pad (a stray capture) loses it: the touch goes on.
+    a.gates.length = 0;
+    a.surface.fire('pointerdown', { pointerId: 3, ...at });
+    a.surface.fire('lostpointercapture', { pointerId: 9 });
+    assert.equal(a.view.model.gated, true, 'a capture another pointer lost cancels nothing');
+    assert.deepEqual(a.gates, [[true, 'touch']]);
+  } finally {
+    a.restore();
+  }
+});
+
+// U142, the owner's Q114 "Sound survives": a place change hides the pad with its note held; the
+// focus the browser then takes from it (the focus fixup: relatedTarget null, the surface without
+// a box) is no user's move, so the gate stays open until the pad's own release, as a held key
+// sounds on (U133). Any other focus move out of the pad still ends it ('blur').
+test('focusLeaveEnds: only a focus move out of a shown pad ends its gate (U142, Q114)',
+  async () => {
+  const { focusLeaveEnds } = await import('../../src/js/ui/kinds/xy-pad.js');
+  assert.equal(typeof focusLeaveEnds, 'function');
+  assert.equal(focusLeaveEnds({ inside: false, shown: true }), true, 'a blur ends it');
+  assert.equal(focusLeaveEnds({ inside: false, shown: false }), false, 'its place hid it');
+  assert.equal(focusLeaveEnds({ inside: true, shown: true }), false, 'a move to a slider');
+  assert.equal(focusLeaveEnds({ inside: true, shown: false }), false);
+  // U149: a gate held by Enter survives a focus the user's place change takes while the pad is
+  // still shown (the navigation's link, or nothing); the key's own keyup ends it. A move to
+  // another control still ends it (K167).
+  assert.equal(focusLeaveEnds({ inside: false, shown: true, keyed: true, toPlace: true }), false,
+    'a held Enter survives a click on the navigation');
+  assert.equal(focusLeaveEnds({ inside: false, shown: true, keyed: true, toPlace: false }), true,
+    'a held Enter still ends when the focus goes to another control (K167)');
+  assert.equal(focusLeaveEnds({ inside: false, shown: false, keyed: true }), false);
+  assert.equal(focusLeaveEnds({ inside: false, shown: true, keyed: false, toPlace: true }), true,
+    'a pointer gate or none still ends on a blur');
+});
+
+test('the kind: a pad hidden by a place change keeps a held Enter or pointer until its own '
+  + 'release; a held Enter survives the navigation\'s focus, any other blur ends it (U142, U149, K167)', async () => {
+  const a = await mountedPad();
+  let box = { left: 0, top: 0, width: 100, height: 100 };
+  a.surface.getBoundingClientRect = () => box;
+  a.group.contains = (t) => !!t && t.inPad === true;
+  const doc = globalThis.document;
+  const enter = (type, target = a.surface) => a.group.fire(type, { key: 'Enter', target });
+  try {
+    // Enter held, the place left: the surface has no box, the focus goes to nobody.
+    enter('keydown');
+    assert.equal(a.view.model.gated, true, 'Enter opens the gate');
+    box = { left: 0, top: 0, width: 0, height: 0 };
+    a.group.fire('focusout', { relatedTarget: null });
+    assert.equal(a.view.model.gated, true, 'the hidden pad sounds on');
+    assert.ok(doc.on.has('keyup'), 'the key\'s release is heard wherever the focus is now');
+    doc.fire('keyup', { key: 'a' });
+    assert.equal(a.view.model.gated, true, 'another key\'s release changes nothing');
+    doc.fire('keyup', { key: 'Enter' });
+    assert.equal(a.view.model.gated, false, 'the Enter keyup ends it');
+    assert.equal(doc.on.has('keyup'), false, 'and its listener goes with the gate');
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'release']]);
+    // A pointer held, the place left: the captured pointerup ends it.
+    a.gates.length = 0;
+    box = { left: 0, top: 0, width: 100, height: 100 };
+    a.surface.fire('pointerdown', { pointerId: 4, clientX: 50, clientY: 50 });
+    box = { left: 0, top: 0, width: 0, height: 0 };
+    a.group.fire('focusout', { relatedTarget: null });
+    assert.equal(a.view.model.gated, true, 'the hidden pad keeps the pointer\'s note');
+    assert.equal(doc.on.has('keyup'), false, 'a pointer\'s gate waits for no key');
+    a.surface.fire('pointerup', { pointerId: 4 });
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'release']], 'its pointerup ends it');
+    // U149: Enter held and the focus taken while the pad is still shown by a click on the
+    // navigation (its link takes it on mousedown): the note sounds on until the Enter keyup.
+    a.gates.length = 0;
+    box = { left: 0, top: 0, width: 100, height: 100 };
+    const navLink = { inPad: false, closest: (sel) => (sel.includes('nav.') ? {} : null) };
+    enter('keydown');
+    a.group.fire('focusout', { relatedTarget: navLink });
+    assert.equal(a.view.model.gated, true, 'a held Enter survives the navigation\'s click');
+    assert.ok(doc.on.has('keyup'), 'its release is heard on the document');
+    doc.fire('keyup', { key: 'Enter' });
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'release']], 'the Enter keyup ends it');
+    assert.equal(doc.on.has('keyup'), false);
+    // WebKit gives the link's mousedown the body: a focus to nothing keeps it too.
+    a.gates.length = 0;
+    enter('keydown');
+    a.group.fire('focusout', { relatedTarget: null });
+    assert.equal(a.view.model.gated, true, 'a held Enter survives a focus to nothing');
+    doc.fire('keyup', { key: 'Enter' });
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'release']]);
+    // Enter held and the focus moved to another control on the shown page: it ends (K167).
+    a.gates.length = 0;
+    enter('keydown');
+    a.group.fire('focusout', { relatedTarget: { inPad: false, closest: () => null } });
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'blur']]);
+    assert.equal(doc.on.has('keyup'), false);
+    // A pointer's gate on the shown pad still ends on a blur (the focus moved elsewhere).
+    a.gates.length = 0;
+    a.surface.fire('pointerdown', { pointerId: 5, clientX: 50, clientY: 50 });
+    a.group.fire('focusout', { relatedTarget: { inPad: false } });
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'blur']]);
+    // A move inside the pad's group (to a slider) ends nothing and waits for no document key.
+    a.gates.length = 0;
+    enter('keydown');
+    a.group.fire('focusout', { relatedTarget: { inPad: true } });
+    assert.equal(a.view.model.gated, true);
+    assert.equal(doc.on.has('keyup'), false);
+    enter('keyup');
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'release']]);
+  } finally {
+    a.restore();
+  }
+});
+
+// U154 (review R1 and R6 of #672): a held Enter whose focus a click took to the navigation or to
+// nothing outlives that click only when the click changed the place; a click on empty panel
+// space, a WebKit button click (focus to nothing) or the link of the place already shown ends it.
+test('placeKeepsKeyed: only a click that changes the place keeps a held Enter (U154)',
+  async () => {
+    const { placeKeepsKeyed } = await import('../../src/js/ui/kinds/xy-pad.js');
+    assert.equal(typeof placeKeepsKeyed, 'function');
+    assert.equal(placeKeepsKeyed({ from: 'synth', to: 'studio', shown: true }), true,
+      'the navigation changed the place; the pad may still be shown (a wide window)');
+    assert.equal(placeKeepsKeyed({ from: 'synth', to: 'synth', shown: true }), false,
+      'a click on empty space or on the link of the place shown');
+    assert.equal(placeKeepsKeyed({ from: 'synth', to: 'synth', shown: false }), false,
+      'the place reader decides, not the box');
+    assert.equal(placeKeepsKeyed({ shown: false }), true, 'no reader: the click hid the pad');
+    assert.equal(placeKeepsKeyed({ shown: true }), false, 'no reader: the pad still shown');
+  });
+
+/** A focus target with its own data-osc: closest() matches [data-osc^="…"] against it. */
+const marked = (osc) => ({ inPad: false, dataset: { osc },
+  closest(sel) {
+    const m = /^\[data-osc\^="([^"]+)"\]$/.exec(sel);
+    return m && osc.startsWith(m[1]) ? this : null;
+  } });
+
+test('the kind: a held Enter taken by a click sounds on only when the click changes the place '
+  + '(U154)', async () => {
+  let where = 'synth';
+  const a = await mountedPad({ place: () => where });
+  a.group.contains = (t) => !!t && t.inPad === true;
+  const win = globalThis.window;
+  const doc = globalThis.document;
+  const enter = () => a.group.fire('keydown', { key: 'Enter', target: a.surface });
+  /** Enter held, the focus taken by `to`, then the click (its handler sets `then`). */
+  const taken = (to, then) => {
+    a.gates.length = 0;
+    enter();
+    a.group.fire('focusout', { relatedTarget: to });
+    assert.equal(a.view.model.gated, true, 'the click decides, not the focus');
+    assert.ok(win.on.has('click'), 'the click is heard on the window');
+    where = then;
+    win.fire('click');
+    assert.equal(win.on.has('click'), false, 'heard once');
+  };
+  try {
+    // A click on empty panel space (and a WebKit button click): focus to nothing, no change.
+    taken(null, 'synth');
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'blur']], 'empty space ends it');
+    assert.equal(doc.on.has('keyup'), false, 'and its key listener goes with it');
+    // The navigation's link of the place already shown: no change, it ends.
+    taken(marked('nav.synth'), 'synth');
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'blur']], 'the link of this place');
+    // The navigation's link to another place (chromium, firefox: the link has the focus).
+    taken(marked('nav.studio'), 'studio');
+    assert.equal(a.view.model.gated, true, 'a place change keeps it (U149)');
+    doc.fire('keyup', { key: 'Enter' });
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'release']], 'its keyup ends it');
+    // The same link in WebKit, whose mousedown gives the focus to nothing.
+    where = 'synth';
+    taken(null, 'studio');
+    assert.equal(a.view.model.gated, true, 'a place change keeps it, focus to nothing too');
+    doc.fire('keyup', { key: 'Enter' });
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'release']]);
+    // Released before any click: the pending judgement goes with the gate.
+    where = 'synth';
+    a.gates.length = 0;
+    enter();
+    a.group.fire('focusout', { relatedTarget: null });
+    doc.fire('keyup', { key: 'Enter' });
+    assert.equal(win.on.has('click'), false, 'nothing waits for a click once released');
+  } finally {
+    a.restore();
+  }
+});
+
+test('the kind without a place reader: the click keeps a held Enter only when it hid the pad '
+  + '(U154)', async () => {
+  const a = await mountedPad();
+  let box = { left: 0, top: 0, width: 100, height: 100 };
+  a.surface.getBoundingClientRect = () => box;
+  a.group.contains = (t) => !!t && t.inPad === true;
+  const win = globalThis.window;
+  const enter = () => a.group.fire('keydown', { key: 'Enter', target: a.surface });
+  try {
+    enter();
+    a.group.fire('focusout', { relatedTarget: marked('nav.studio') });
+    box = { left: 0, top: 0, width: 0, height: 0 };
+    win.fire('click');
+    assert.equal(a.view.model.gated, true, 'the click hid the pad: it sounds on');
+    globalThis.document.fire('keyup', { key: 'Enter' });
+    box = { left: 0, top: 0, width: 100, height: 100 };
+    a.gates.length = 0;
+    enter();
+    a.group.fire('focusout', { relatedTarget: marked('nav.studio') });
+    win.fire('click');
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'blur']], 'still shown: it ends');
+  } finally {
+    a.restore();
+  }
+});
+
+test('a repeat no click read is cleared by the Enter keyup, the link\'s blur and a modified '
+  + 'click, so a later keyless activation acts (U156, R6 of #697)', async () => {
+  const { createOscillaUi } = await import('../../src/js/ui/app.js');
+  const ui = createOscillaUi({ storedAnalysisTab: null });
+  const calls = [];
+  const cmp = { workspace: 'synth', drawerOpen: false, navQuery: '', closeDrawer() {},
+    setWorkspace: (m) => calls.push(m) };
+  const item = ui.navItem('synth');
+  const on = (type, e = {}) => item[type].call(cmp, { button: 0, preventDefault() {}, ...e });
+  /** A held Enter as Chromium sends it: the press and its repeats, none activating the link. */
+  const held = () => {
+    on('@keydown', { key: 'Enter', repeat: false });
+    on('@click', { detail: 0, pointerType: '' }); // the press activates it once
+    for (let i = 0; i < 3; i += 1) on('@keydown', { key: 'Enter', repeat: true });
+  };
+  const keyless = () => on('@click', { detail: 0, pointerType: '' }); // click(), AT
+  held();
+  on('@keyup', { key: 'a' });
+  on('@keyup', { key: 'Enter' });
+  keyless();
+  assert.deepEqual(calls, ['synth', 'synth'], 'after the Enter keyup a keyless click acts');
+  calls.length = 0;
+  held();
+  on('@blur');
+  keyless();
+  assert.deepEqual(calls, ['synth', 'synth'], 'after the link\'s blur too');
+  calls.length = 0;
+  held();
+  on('@click', { detail: 1, pointerType: 'mouse', ctrlKey: true }); // the browser's new tab
+  keyless();
+  assert.deepEqual(calls, ['synth', 'synth'], 'a modified click reads the flag too');
+});
+
+test('the kind: a pad hidden when the focus left arms no place-change click check (U156, '
+  + 'M14 of #697)', async () => {
+  let where = 'synth';
+  const a = await mountedPad({ place: () => where });
+  let box = { left: 0, top: 0, width: 100, height: 100 };
+  a.surface.getBoundingClientRect = () => box;
+  a.group.contains = (t) => !!t && t.inPad === true;
+  const win = globalThis.window;
+  const doc = globalThis.document;
+  try {
+    // U142: the place was left and hid the pad; the browser's focus fixup takes the focus to
+    // nothing. The held note sounds on until its own release; no click may end it.
+    a.group.fire('keydown', { key: 'Enter', target: a.surface });
+    box = { left: 0, top: 0, width: 0, height: 0 };
+    a.group.fire('focusout', { relatedTarget: null });
+    assert.equal(win.on.has('click'), false, 'a hidden pad waits for no click');
+    win.fire('click'); // a click anywhere that changes no place
+    assert.equal(a.view.model.gated, true, 'the hidden pad\'s held Enter sounds on');
+    doc.fire('keyup', { key: 'Enter' });
+    assert.deepEqual(a.gates, [[true, 'touch'], [false, 'release']], 'its keyup ends it');
+  } finally {
+    a.restore();
+  }
+});
+
+test('a key\'s autorepeat on the navigation link of the place shown changes nothing; one Enter '
+  + 'acts as its click (U154, U156)', async () => {
+  const { createOscillaUi } = await import('../../src/js/ui/app.js');
+  const ui = createOscillaUi({ storedAnalysisTab: null });
+  const calls = [];
+  const cmp = { workspace: 'studio', drawerOpen: false, navQuery: 'q', closeDrawer() {},
+    setWorkspace: (m, o) => calls.push([m, o]) };
+  const key = (mode, repeat, k = 'Enter') => ui.navItem(mode)['@keydown'].call(cmp,
+    { key: k, repeat });
+  const click = (mode, detail, pointerType = 'mouse') => {
+    let prevented = false;
+    ui.navItem(mode)['@click'].call(cmp, { button: 0, detail, pointerType,
+      preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  // A key's click, as each engine sends it (probed): WebKit and Chromium detail 0, Firefox
+  // detail 1 with no pointer type; its keydown says whether it repeats.
+  key('studio', true);
+  assert.equal(click('studio', 0, ''), true, 'the link\'s own navigation is still prevented');
+  key('studio', true);
+  click('studio', 1, '');
+  assert.deepEqual(calls, [], 'the autorepeat on the link of the place shown');
+  assert.equal(cmp.navQuery, 'q');
+  key('studio', false);
+  click('studio', 0, '');
+  assert.deepEqual(calls, [['studio', { focusHeading: false }]], 'one Enter acts as a click');
+  assert.equal(cmp.navQuery, '', 'and clears the nav filter');
+  calls.length = 0;
+  key('studio', true);
+  click('studio', 1);
+  assert.deepEqual(calls, [['studio', { focusHeading: false }]], 'a pointer\'s click still goes');
+  calls.length = 0;
+  click('studio', 0, '');
+  assert.deepEqual(calls, [['studio', { focusHeading: false }]],
+    'a repeat is read once: a later key click is not that keydown\'s');
+  calls.length = 0;
+  key('studio', false);
+  key('studio', true, 'a');
+  click('studio', 0, '');
+  assert.equal(calls.length, 1, 'only Enter\'s repeat counts');
+  calls.length = 0;
+  key('synth', true);
+  click('synth', 0, '');
+  assert.deepEqual(calls, [['synth', { focusHeading: false }]],
+    'a repeat on another place\'s link');
+  calls.length = 0;
+  cmp.drawerOpen = true;
+  key('studio', true);
+  click('studio', 0, '');
+  assert.deepEqual(calls, [['studio', { focusHeading: true }]],
+    'the phone\'s drawer closes over it');
 });

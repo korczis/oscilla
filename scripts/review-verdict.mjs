@@ -2,9 +2,10 @@
 // project.review-verdict: a PR touching a guarded path merges only with a recorded review
 // verdict for the content that was reviewed.
 //
-//   node scripts/review-verdict.mjs --pr <number> [--pr-json <file>]
+//   node scripts/review-verdict.mjs --pr <number> [--pr-json <file>] [--own-list]
 //        [--repo <dir>] [--head <ref>] [--base <ref> | --base-branch <ref>]
-//   node scripts/review-verdict.mjs --content [--list] [--head <ref>] [--base-branch <ref>]
+//   node scripts/review-verdict.mjs --content [--list] [--own-list] [--head <ref>]
+//        [--base <ref> | --base-branch <ref>]
 //        # print the digest a verdict records (and, with --list, the paths it covers)
 //
 // The verdict is .ai/repo/reviews/<pr>.yaml in the head commit:
@@ -30,6 +31,14 @@
 //     of main that changes a guarded file the PR also changes (conflicting or not), that
 //     lands a guarded change the PR carried, or that brings a longer guarded list which now
 //     covers a path of the PR.
+// Which paths are guarded is the base branch's copy of this program's GUARDED list, because
+// CI judges with that copy (.github/scripts/base-rule.sh): `--content` reads the list from
+// <base-branch>:scripts/review-verdict.mjs (or <base>:, given --base) and says on stderr which
+// list it used, and `--pr` judges with the same list (#696 R9), so the local check accepts the
+// digest `--content` prints. A pull request that adds to the list (R069, R073) is judged by
+// the base's shorter list until it lands, and the head's own list would give a digest CI
+// refuses as stale (#685, #696; R074). `--own-list` uses the list of the copy that runs, in
+// either mode, and so does a base with no readable list.
 // Whether the reviewer is independent of the builder is not something this program can know.
 //
 // A train (.ai/repo/skills/merge-train/SKILL.md, ADR 0055) is also judged by its members' own
@@ -39,7 +48,9 @@
 // branch, a train title) or when its body carries a `| member | what |` table: a feature train
 // titled as one feat (#367). Its members are the `#<n>` rows of that table. Each member's
 // .ai/repo/reviews/<n>.yaml at the head, where one exists, must say `verdict: merge`; a member
-// with none changed no guarded path of its own and passes. A member whose verdict is anything
+// with none passes, and the output says why: the guarded paths its merge into the train
+// changes, which the train's own verdict judges, or none (the train's merge commit names it,
+// `Merge #<n> (<branch>) into train/<date>`; R068). A member whose verdict is anything
 // else (#303 rode #367 at `changes` with an open P1) refuses the train unless the train's own
 // verdict, valid as above, judges that member's content by name:
 //
@@ -107,6 +118,8 @@ export const GUARDED = [
   'tests/unit/fail-first.test.mjs',
   'tests/unit/ci-workflows.test.mjs',
   'tests/unit/ci-knowledge-job.test.mjs',
+  'tests/unit/ci-main-browser-gate.test.mjs',
+  'tests/unit/ci-install.test.mjs',
   'tests/unit/yaml-subset.test.mjs',
   'tests/unit/base-rule.test.mjs',
   'tests/unit/fixtures/git-repo.mjs',
@@ -116,8 +129,44 @@ const SEVERITIES = ['P0', 'P1', 'P2', 'P3'];
 const BLOCKING = new Set(['P0', 'P1']);
 const STATUSES = ['open', 'closed'];
 
-export function isGuarded(file) {
-  return GUARDED.some((g) => (g.endsWith('*') ? file.startsWith(g.slice(0, -1)) : file === g));
+export function isGuarded(file, guarded = GUARDED) {
+  return guarded.some((g) => (g.endsWith('*') ? file.startsWith(g.slice(0, -1)) : file === g));
+}
+
+/**
+ * The GUARDED list a copy of this program declares, read from its source: the string literals
+ * of `export const GUARDED = [...]`, line comments dropped. null when there is no such list.
+ */
+export function guardedOf(source) {
+  const m = /^export const GUARDED = \[([\s\S]*?)^\];/m.exec(String(source));
+  if (!m) return null;
+  const list = [...m[1].replace(/\/\/[^\n]*/g, '').matchAll(/'([^'\\\n]*)'/g)].map((x) => x[1]);
+  return list.length ? list : null;
+}
+
+/** The GUARDED list of the copy of this program at <ref>; null when there is none to read. */
+export function guardedAt(repo, ref) {
+  const r = spawnSync('git', ['-C', repo, 'show', `${ref}:scripts/review-verdict.mjs`],
+    { encoding: 'utf8', maxBuffer: 1 << 26 });
+  return r.status === 0 ? guardedOf(r.stdout) : null;
+}
+
+/**
+ * The guarded list a run judges with (R074): the base's copy's, the one CI runs, read from
+ * <base> when given and from <baseBranch> otherwise; this copy's own with `ownList`, or when the
+ * base has no readable list. `note` says which, for stderr.
+ */
+export function judgingList(repo, { base, baseBranch = 'origin/main', ownList = false } = {}) {
+  const ref = base || baseBranch || 'origin/main';
+  const baseList = ownList ? null : guardedAt(repo, ref);
+  if (!baseList) {
+    return { guarded: GUARDED, ref: null, note: 'review-verdict: guarded list of this copy of'
+      + ` the program (${ownList ? '--own-list' : `${ref} has no readable copy`})` };
+  }
+  const differs = baseList.join('\n') !== GUARDED.join('\n');
+  return { guarded: baseList, ref, note: `review-verdict: guarded list of ${ref}:scripts/`
+    + `review-verdict.mjs, the copy CI runs${differs
+      ? ' (it differs from this copy\'s; --own-list uses this copy\'s)' : ''}` };
 }
 
 function git(repo, args) {
@@ -147,10 +196,11 @@ export function changedPaths(repo, base, head) {
 
 /**
  * The digest a verdict records: SHA-256 over the guarded changed paths, each as
- * "<mode> <blob> <path>\0" at the head. Returns the digest and the paths it covers.
+ * "<mode> <blob> <path>\0" at the head, guarded by `guarded` (this copy's GUARDED unless
+ * given). Returns the digest and the paths it covers.
  */
-export function reviewedContent(repo, base, head) {
-  const bound = changedPaths(repo, base, head).filter((c) => isGuarded(c.path));
+export function reviewedContent(repo, base, head, guarded = GUARDED) {
+  const bound = changedPaths(repo, base, head).filter((c) => isGuarded(c.path, guarded));
   const hash = createHash('sha256');
   for (const c of bound) hash.update(`${c.mode} ${c.blob} ${c.path}\0`);
   return { content: hash.digest('hex'), paths: bound.map((c) => c.path) };
@@ -246,6 +296,62 @@ export function trainOf({ title = '', body = '', headBranch = '' } = {}) {
   return { by, members, table: rows !== null };
 }
 
+/** Whether <a> is an ancestor of <b> (or the same commit); false when either is unknown. */
+function isAncestor(repo, a, b) {
+  return spawnSync('git', ['-C', repo, 'merge-base', '--is-ancestor', a, b]).status === 0;
+}
+
+/**
+ * Where the train's own history starts (review R1 of #696). In CI, HEAD is GitHub's merge of
+ * the pull request onto its base (the pull_request merge ref, or the merge queue's merge,
+ * "Merge pull request #<pr> from ..."): its first parent is the base side, so the train's own
+ * merges are under its second parent. The pull request's head (`headRefOid`, which the CI
+ * step reads with `gh pr view`) is taken when HEAD contains it. Otherwise a merge HEAD is
+ * walked from its second parent when its subject names this pull request, or names no pull
+ * request and its first parent is in the base ("Merge <sha> into <sha>"); a merge naming
+ * another number is the train's own merge of that member (a one-member train off the base),
+ * and HEAD is walked as it is.
+ */
+export function trainTip(repo, { headSha, baseSha, pr, headRefOid }) {
+  const oid = String(headRefOid || '').trim();
+  if (/^[0-9a-f]{40}$/.test(oid) && isAncestor(repo, oid, headSha)) return oid;
+  const parents = git(repo, ['rev-list', '--parents', '-n', '1', headSha]).split(' ').slice(1);
+  if (parents.length !== 2) return headSha;
+  const subject = git(repo, ['log', '-1', '--format=%s', headSha]);
+  const names = /^Merge (?:pull request )?#(\d+)\b/.exec(subject);
+  if (names) return Number(names[1]) === Number(pr) ? parents[1] : headSha;
+  return isAncestor(repo, parents[0], baseSha) ? parents[1] : headSha;
+}
+
+/**
+ * The guarded paths each train member brought (R068), from the train's own merge commits:
+ * those on its first-parent history (from trainTip) since the base whose subject names a
+ * member, "Merge #691 (ci/x) into train/..." (merge-train skill, step 6) or GitHub's "Merge
+ * pull request #691 from ...". Each merge is compared with its first parent and kept to the
+ * train's guarded paths, so what a member's branch took from main is not counted; a member
+ * merged twice keeps what both merges brought. A member no merge names is absent from the
+ * map (which guarded path came from it is not known), and so is any number not a member.
+ * @returns {Map<number, string[]>}
+ */
+export function memberGuardedPaths(repo, baseSha, headSha, members, guarded) {
+  const want = new Set(members);
+  const inTrain = new Set(guarded);
+  const out = new Map();
+  const log = git(repo, ['log', '--first-parent', '--merges', '--format=%H %P%x09%s',
+    `${baseSha}..${headSha}`]);
+  for (const line of log ? log.split('\n') : []) {
+    const [shas, subject = ''] = line.split('\t');
+    const [sha, first] = shas.split(' ');
+    const m = /^Merge (?:pull request )?#(\d+)\b/.exec(subject);
+    if (!m || !want.has(Number(m[1]))) continue;
+    const n = Number(m[1]);
+    const paths = new Set(out.get(n) || []);
+    for (const c of changedPaths(repo, first, sha)) if (inTrain.has(c.path)) paths.add(c.path);
+    out.set(n, [...paths].sort());
+  }
+  return out;
+}
+
 /** A member's own verdict at the head: { n, verdict } (null verdict: no file) or { n, bad }. */
 function memberVerdict(repo, headSha, n) {
   const show = spawnSync('git', ['-C', repo, 'show', `${headSha}:${REVIEWS_DIR}/${n}.yaml`],
@@ -264,7 +370,7 @@ function memberVerdict(repo, headSha, n) {
  * @returns {{ status: 'not-required'|'accepted'|'refused', lines: string[] }}
  */
 export function reviewVerdict({ repo, pr, head = 'HEAD', base, baseBranch = 'origin/main',
-  title, body, headBranch }) {
+  title, body, headBranch, headRefOid, guarded: list = GUARDED }) {
   const lines = [];
   const say = (s) => lines.push(s);
   const headSha = git(repo, ['rev-parse', '--verify', `${head}^{commit}`]);
@@ -272,11 +378,22 @@ export function reviewVerdict({ repo, pr, head = 'HEAD', base, baseBranch = 'ori
     : git(repo, ['merge-base', baseBranch, headSha]);
   say(`review-verdict: PR ${pr}, head ${headSha.slice(0, 12)}, merge base ${baseSha.slice(0, 12)}`);
 
+  const changed = changedPaths(repo, baseSha, headSha).map((c) => c.path);
+  const guarded = changed.filter((p) => isGuarded(p, list));
+
   // A train's members, each by its own verdict at the head; `unmet` are those not on merge.
+  // A member without one is judged by the train's verdict when its merge into the train
+  // changes a guarded path, and needs none when it changes none (R068: the reason said "it
+  // changed no guarded path" of every such member, of #682 too, which changed a workflow).
+  // A member no merge commit names is judged by the train's verdict whenever the train
+  // changes a guarded path, since which of them came from it is not known.
   const train = trainOf({ title, body, headBranch });
   const unmet = [];
   if (train) {
     const members = train.members.filter((n) => n !== Number(pr));
+    const own = guarded.length
+      ? memberGuardedPaths(repo, baseSha, trainTip(repo, { headSha, baseSha, pr, headRefOid }),
+        members, guarded) : new Map();
     say(`review-verdict: a train (${train.by}) of ${members.length} member(s)`
       + `${train.table ? '' : ' (its body has no `| member | what |` table)'};`
       + ' their own verdicts at the head:');
@@ -286,7 +403,21 @@ export function reviewVerdict({ repo, pr, head = 'HEAD', base, baseBranch = 'ori
         say(`  member #${n}: ${m.bad}`);
         unmet.push({ n, why: m.bad, own: m.bad });
       } else if (m.verdict === null) {
-        say(`  member #${n}: no verdict of its own (it changed no guarded path)`);
+        const mine = own.get(n);
+        if (!guarded.length) {
+          say(`  member #${n}: no verdict of its own, and none needed: the train changes no`
+            + ' guarded path');
+        } else if (mine && mine.length) {
+          say(`  member #${n}: no verdict of its own; judged by the train's verdict: its merge`
+            + ` into the train changes ${mine.length} guarded path(s): ${mine.join(', ')}`);
+        } else if (mine) {
+          say(`  member #${n}: no verdict of its own, and none needed: its merge into the train`
+            + ' changes no guarded path');
+        } else {
+          say(`  member #${n}: no verdict of its own; judged by the train's verdict, which covers`
+            + ` the ${guarded.length} guarded path(s) the train changes (no merge commit of the`
+            + ` train names #${n}, so its own share is not known)`);
+        }
       } else if (m.verdict === 'merge') {
         say(`  member #${n}: its own verdict is merge`);
       } else {
@@ -297,8 +428,6 @@ export function reviewVerdict({ repo, pr, head = 'HEAD', base, baseBranch = 'ori
     }
   }
 
-  const changed = changedPaths(repo, baseSha, headSha).map((c) => c.path);
-  const guarded = changed.filter(isGuarded);
   if (!guarded.length && !unmet.length) {
     say(`review-verdict: none of the ${changed.length} changed path(s) is guarded;`
       + ' no verdict needed');
@@ -322,7 +451,7 @@ export function reviewVerdict({ repo, pr, head = 'HEAD', base, baseBranch = 'ori
     }
     say('review-verdict: or the member leaves the train (.ai/repo/skills/merge-train/SKILL.md)');
   };
-  const { content, paths } = reviewedContent(repo, baseSha, headSha);
+  const { content, paths } = reviewedContent(repo, baseSha, headSha, list);
   const file = `${REVIEWS_DIR}/${pr}.yaml`;
   const show = spawnSync('git', ['-C', repo, 'show', `${headSha}:${file}`], { encoding: 'utf8' });
   if (show.status !== 0) {
@@ -373,7 +502,8 @@ export function reviewVerdict({ repo, pr, head = 'HEAD', base, baseBranch = 'ori
 function usage(message) {
   if (message) console.error(`review-verdict: ${message}`);
   console.error('usage: node scripts/review-verdict.mjs (--pr <number> [--pr-json <file>]'
-    + ' | --content [--list]) [--repo <dir>] [--head <ref>] [--base <ref> | --base-branch <ref>]');
+    + ' | --content [--list]) [--own-list] [--repo <dir>] [--head <ref>]'
+    + ' [--base <ref> | --base-branch <ref>]');
   process.exit(2);
 }
 
@@ -385,6 +515,7 @@ if (isMain) {
   const opts = { repo: process.cwd() };
   let contentOnly = false;
   let list = false;
+  let ownList = false;
   const argv = process.argv.slice(2);
   const value = (flag) => {
     const v = argv.shift();
@@ -396,6 +527,7 @@ if (isMain) {
     if (a === '--pr') opts.pr = value(a);
     else if (a === '--content') contentOnly = true;
     else if (a === '--list') list = true;
+    else if (a === '--own-list') ownList = true;
     else if (a === '--repo') opts.repo = path.resolve(value(a));
     else if (a === '--head') opts.head = value(a);
     else if (a === '--base') opts.base = value(a);
@@ -412,18 +544,24 @@ if (isMain) {
       opts.title = prDoc.title;
       opts.body = prDoc.body;
       if (typeof prDoc.headRefName === 'string') opts.headBranch = prDoc.headRefName;
+      if (typeof prDoc.headRefOid === 'string') opts.headRefOid = prDoc.headRefOid;
     }
+    // CI judges with the base branch's copy of this program, so its list is the one that
+    // counts, in both modes (R074; #696 R9); stderr says which list was used.
+    const judging = judgingList(opts.repo, { base: opts.base, baseBranch: opts.baseBranch,
+      ownList });
+    console.error(judging.note);
     if (contentOnly) {
       const head = git(opts.repo, ['rev-parse', '--verify', `${opts.head || 'HEAD'}^{commit}`]);
       const base = opts.base ? git(opts.repo, ['rev-parse', '--verify', `${opts.base}^{commit}`])
         : git(opts.repo, ['merge-base', opts.baseBranch || 'origin/main', head]);
-      const { content, paths } = reviewedContent(opts.repo, base, head);
+      const { content, paths } = reviewedContent(opts.repo, base, head, judging.guarded);
       console.log(content);
       if (list) for (const p of paths) console.log(`  ${p}`);
       process.exit(0);
     }
     if (!/^\d+$/.test(String(opts.pr || ''))) usage('--pr <number> is required');
-    const result = reviewVerdict(opts);
+    const result = reviewVerdict({ ...opts, guarded: judging.guarded });
     for (const l of result.lines) console.log(l);
     process.exit(result.status === 'refused' ? 1 : 0);
   } catch (e) {

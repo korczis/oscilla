@@ -1,0 +1,24 @@
+id: U150
+milestone: M124
+serves:
+  - "one-instrument#see-what-sounds"
+title: "A held Enter on the XY pad survives only a change of place: the exemption reads the pointerdown that moved focus, and the docs name U149"
+slug: xy-pad-enter-exemption-only-for-place-change
+priority: p3
+profile: implementation
+objective: "Independent review of #672 (verdict .ai/repo/reviews/672.yaml, 2026-12-12), findings R1 and R3: U149 lets a keyed XY-pad note survive a focus that goes to a nav link or to nothing. 'Nothing' also covers a click on empty page space and, in WebKit, a click on most buttons (they take no focus), and once focus is on the body a later focus of another control ends nothing, so K167 holds only for a focus that moves straight to a control. Narrow the exemption to a focus moved by a pointerdown on a nav.* link, and name U149 in the tests/README.md rows of unit/xy-pad.test.mjs and x-release-leave and in the xy-pad.js header."
+why: "A held note that survives arbitrary clicks is a stuck-feeling instrument; the exemption exists only for the user's change of place."
+scope:
+  - "src/js/ui/kinds/xy-pad.js"
+  - "tests/unit/xy-pad.test.mjs"
+  - "tests/browser/xy-pad.cjs"
+  - "tests/README.md"
+depends_on: ["U149"]
+acceptance_criteria:
+  - "In chromium, firefox and webkit, a click on empty page space or on a header button while Enter holds the pad ends the note; a click on nav.studio keeps it until the Enter keyup."
+  - "tests/README.md and the xy-pad.js header name U149 and U150."
+validation:
+  - "npm run verify"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-12

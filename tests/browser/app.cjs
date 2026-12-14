@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// suite-pace: solo (tone and release checks on the realtime engine, read on its analyser)
 // OSCILLA dist release gate: the built dist/index.html in chromium, firefox and webkit, each
 // from file:// AND from a GitHub-Pages-like sub-path (http://127.0.0.1:<port>/oscilla/ served by
 // python3 -m http.server).
@@ -15,7 +16,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const suite = require('./lib/suite.cjs');
-const { until } = require('./lib/wait.cjs');
+const shell = require('./lib/shell.cjs');
+const { until, bounded, WaitTimeout } = require('./lib/wait.cjs');
 const seam = require('./lib/measure-seam.cjs');
 
 const argv = process.argv.slice(2);
@@ -150,6 +152,53 @@ const H = {
     }
     return v;
   },
+  /**
+   * The page has settled: every finite CSS animation and transition has ended (infinite ones,
+   * such as the playing dot's pulse, never end and do not count) and no scroller moves across a
+   * rendering update (a workspace entry scrolls its view into place smoothly, which is no Web
+   * Animation; a click during it lands beside its target). Bounded; on the deadline the reading
+   * after it judges what it sees.
+   */
+  settled: (page, ms = 3000) => H.until(() => bounded(page.evaluate(() => new Promise((done) => {
+    const scrollers = [document.scrollingElement, document.getElementById('osc-main'),
+      ...document.querySelectorAll('[id^="osc-view-"]')].filter(Boolean);
+    const at = () => scrollers.map((el) => `${el.scrollTop},${el.scrollLeft}`).join(';');
+    const before = at();
+    requestAnimationFrame(() => requestAnimationFrame(() => done(at() === before
+      && document.getAnimations().every((a) => a.playState !== 'running' || !a.effect
+        || a.effect.getComputedTiming().endTime === Infinity))));
+  })), { ms: 5000, what: 'the page answers a settle probe within two frames' }), Boolean, ms),
+  /**
+   * Resize the viewport and wait until the page reports that size, its media-query listeners
+   * have run (they fire in the rendering update, so two animation frames have passed) and its
+   * transitions have ended.
+   */
+  viewport: async (page, width, height) => {
+    await page.setViewportSize({ width, height });
+    await until(() => page.evaluate(([w, h]) => window.innerWidth === w
+      && window.innerHeight === h, [width, height]),
+    { ms: 5000, what: `the page reports a ${width}x${height} viewport` });
+    await bounded(H.frames(page, 2), { ms: 5000,
+      what: `a rendering update after the resize to ${width}x${height}` });
+    await H.settled(page);
+  },
+  /** The dialog `id` is open, laid out and holds focus (showModal moved it inside). */
+  dialogShown: (page, id) => until(() => page.evaluate((d) => {
+    const dlg = document.getElementById(d);
+    if (!dlg || !dlg.open) return false;
+    const r = dlg.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && dlg.contains(document.activeElement);
+  }, id), { ms: 5000, what: `the dialog #${id} is open and focused` }),
+  /** The notification region holds `n` toasts and their entrance transitions have ended. */
+  toasts: async (page, n, what) => {
+    await until(() => page.evaluate((k) => document
+      .querySelectorAll('[data-osc="alerts"] .osc-toast').length === k, n),
+    { ms: 5000, what: `${what}: ${n} notification(s) shown` });
+    await H.settled(page);
+  },
+  /** The app reports the instrument playing (the voice started after Space or a press). */
+  playing: (page, what) => until(() => page.evaluate(() => !!window.OSCILLA.app.playing
+    && !window.OSCILLA.app.releasing), { ms: 5000, what }),
   waitNodes0: async (page, ms = 1500) => {
     const t0 = Date.now();
     while (Date.now() - t0 < ms) {
@@ -176,22 +225,15 @@ const H = {
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     document.body.focus();
   }),
-  /** Reach a workspace through the nav; a grouped one (ANALYZE, SYNTHESIS) opens its group. */
+  /** Reach a workspace through the sidebar (lib/shell.cjs: the drawer and a group as needed). */
   navTo: async (page, ws) => {
-    const item = `[data-osc="nav.${ws}"]`;
-    const group = await page.evaluate((s) => {
-      const el = document.querySelector(s);
-      const g = el && el.closest('[data-osc-nav-group]');
-      return g && el.offsetParent === null ? g.dataset.oscNavGroup : null;
-    }, item);
-    if (group) await page.click(`[data-osc="nav-group.${group}"]`);
-    await page.click(item);
+    await shell.navTo(page, ws);
   },
   workspace: async (page, ws) => {
     await H.navTo(page, ws);
     await page.waitForFunction((w) => document.querySelector('#osc-app').dataset.mode === w, ws,
       { timeout: 8000 });
-    await sleep(150);
+    await H.settled(page); // the workspace's x-show transitions, before a check measures it
   },
   /** Let n animation frames pass (focus scrolling, Alpine's x-show, rAF focus hand-offs). */
   frames: (page, n = 2) => page.evaluate((k) => new Promise((r) => {
@@ -336,6 +378,9 @@ function auditControls() {
   document.querySelectorAll('[data-osc]').forEach((el) => {
     if (!el.matches(INTERACTIVE)) return;
     if (el.id === 'osc-import-file') return; // opened by the Import menu items
+    // The phone drawer's backdrop (F002) is a pointer-only twin of the menu button and Escape
+    // (tabindex -1, aria-hidden): its keyboard and screen-reader way is the menu button.
+    if (el.dataset.osc === 'sidebar.backdrop') return;
     // The STUDIO workspace and its dialogs are audited, state by state, by
     // tests/browser/v31-studio-graph.cjs (controls-labelled); its file input is opened by the
     // Import button. The compact widget in the Playground stays in this audit.
@@ -370,7 +415,7 @@ function focusObscured() {
   const iy = Math.min(2, r.height / 4);
   const pts = [[r.left + r.width / 2, r.top + r.height / 2], [r.left + ix, r.top + iy],
     [r.right - ix, r.top + iy], [r.left + ix, r.bottom - iy], [r.right - ix, r.bottom - iy]];
-  const COVER = '.osc-header, .osc-statusbar, [data-osc="alerts"], .osc-hints';
+  const COVER = '[role="banner"], .osc-statusbar, [data-osc="alerts"], .osc-hints';
   const coverOf = (hit) => {
     const bar = hit.closest(COVER);
     if (bar && !bar.contains(el)) return bar.className.split(' ')[0];
@@ -484,18 +529,17 @@ function phoneBars() {
     return out;
   };
   const bad = [];
-  const header = document.querySelector('.osc-header');
+  // The Pro navbar (F002): the menu button, the brand and the actions in one row; the
+  // workspaces are in the drawer behind the menu button.
+  const header = document.querySelector('[role="banner"]');
   const hb = header.getBoundingClientRect();
-  const nav = header.querySelector('.osc-nav').getBoundingClientRect();
-  const top = boxes([...header.querySelectorAll('.osc-brand, .osc-header-actions > *')]);
-  const hparts = [...top, { n: 'osc-nav', b: nav }];
+  const hparts = boxes([...header.querySelectorAll('[data-osc="header.menu"], '
+    + '[data-osc="header.brand"], [data-osc="header.actions"] > *')]);
   bad.push(...overlaps(hparts).map((o) => `header ${o}`));
   for (const p of hparts) {
     if (p.b.left < hb.left - 0.5 || p.b.right > hb.right + 0.5) bad.push(`${p.n} outside header`);
+    if (p.b.top < hb.top - 0.5 || p.b.bottom > hb.bottom + 0.5) bad.push(`${p.n} outside header`);
   }
-  // On phones the workspace strip is the header's second row, under the brand and actions.
-  const firstRow = Math.max(...top.map((p) => p.b.bottom));
-  if (nav.top < firstRow - 0.5) bad.push(`nav row ${nav.top} above ${firstRow}`);
   let next = header.nextElementSibling;
   while (next && !vis(next)) next = next.nextElementSibling;
   if (next && next.getBoundingClientRect().top < hb.bottom - 0.5) {
@@ -516,10 +560,23 @@ function phoneBars() {
   if (label.scrollWidth > label.clientWidth + 1 || lb.right > state.right + 0.5) {
     bad.push('status label clipped');
   }
-  const readout = boxes([...document.querySelectorAll('[data-osc="status.readout"] > *')]);
+  // The readout is one line high and wraps (U114, Q090): a field with no room goes whole onto
+  // the hidden second line, so it is judged only when it is on the visible line, and there it
+  // is whole (C3-574-1: a wrapped-away field past the state box read as clipped on CI fonts).
+  const ro = document.querySelector('[data-osc="status.readout"]').getBoundingClientRect();
+  const onLine = (p) => p.b.bottom > ro.top + 0.5 && p.b.top < ro.bottom - 0.5;
+  const items = [...document.querySelectorAll('[data-osc="status.readout"] > *')].filter(vis);
+  // the fields wrapped away, reported so a run shows where each went (not judged)
+  const wrapped = items.map((el) => ({ t: el.textContent.trim(), b: el.getBoundingClientRect() }))
+    .filter((p) => !onLine(p)).map((p) => ({ t: p.t, top: Math.round(p.b.top - ro.top),
+      over: Math.round((p.b.right - state.right) * 10) / 10 }));
+  const readout = boxes(items).filter(onLine);
   for (const p of readout) {
     if (p.b.left < lb.right - 0.5) bad.push(`${p.n} over the status label`);
     if (p.b.right > state.right + 1) bad.push(`${p.n} clipped by ${p.b.right - state.right} px`);
+    if (p.b.top < ro.top - 0.5 || p.b.bottom > ro.bottom + 0.5 || p.b.right > ro.right + 0.5) {
+      bad.push(`${p.n} cut by the readout`);
+    }
   }
   const doc = document.documentElement;
   if (doc.scrollWidth > doc.clientWidth) {
@@ -527,7 +584,7 @@ function phoneBars() {
   }
   if (header.scrollWidth > header.clientWidth + 1) bad.push('header scrolls horizontally');
   if (sb.scrollWidth > sb.clientWidth + 1) bad.push('status bar scrolls horizontally');
-  return { label: label.textContent.trim(), bad };
+  return { label: label.textContent.trim(), bad, wrapped };
 }
 
 // ------------------------------------------------------------------------------ checks
@@ -542,7 +599,13 @@ function defineChecks() {
   const def = (name, fn, opts = {}) => checks.push({ name, fn, timeoutMs: opts.timeoutMs });
 
   def('boot-no-console-errors', async ({ page, errors }) => {
-    await sleep(800);
+    // Boot has finished once the document, its fonts and its entrance transitions are done; an
+    // error raised by any of them is in `errors` by then (no-console-errors-after-run reads the
+    // rest of the run).
+    await until(() => page.evaluate(() => document.readyState === 'complete'
+      && (!document.fonts || document.fonts.status === 'loaded')),
+    { ms: 10000, what: 'boot-no-console-errors: the document and its fonts have loaded' });
+    await H.settled(page);
     const info = await page.evaluate(() => ({
       labs: Object.keys(window.OSCILLA.labs), labErrors: window.OSCILLA.labErrors,
       version: window.OSCILLA.version, host: !!window.OSCILLA.host,
@@ -558,7 +621,7 @@ function defineChecks() {
   // `studioTimeline` left the list with ledger W7a: it built a second Studio store and
   // transport, and the timeline suite now drives the canonical ones.
   def('seam-surface-pinned', async ({ page }) => {
-    const OSCILLA_KEYS = ['engine', 'viz', 'adapter', 'labs', 'labErrors', 'app', 'host',
+    const OSCILLA_KEYS = ['engine', 'viz', 'adapter', 'labs', 'labErrors', 'app', 'host', 'bus',
       'measure', 'experiments', 'studio', 'navigation', 'unsaved', 'buildPlan', 'planFreqAt',
       'parseFrequency', 'parseFrequencyList', 'formatFrequency', 'formatPeriod',
       'formatWavelength', 'frequencyToNormalized', 'normalizedToFrequency', 'nearestNote',
@@ -571,12 +634,13 @@ function defineChecks() {
       'referenceCapturing', 'setInputNow', 'showResult', 'responseView', 'deviceId',
       'ioDeviceId', 'refreshInputs', 'irView'];
     // OSCILLA.studio and its live transport (K169 review R1): the transport's one Inject hook,
-    // debugRefuseNextPlay, refuses outside TEST CONTEXT.
+    // debugRefuseNextPlay, refuses outside TEST CONTEXT. clockAnchor (V510) observes: the grid
+    // MIDI clock out follows, null while nothing plays.
     const STUDIO_KEYS = ['store', 'model', 'selection', 'runtime', 'transport', 'editor', 'dirty',
       'projectId', 'templateId', 'measurementRun', 'rendering', 'trace', 'library', 'counts'];
     const TRANSPORT_KEYS = ['start', 'stop', 'arm', 'disarm', 'live', 'armed', 'liveVoices',
       'heldNotes', 'locate', 'returnToStart', 'setLoop', 'sync', 'admit', 'escape', 'playhead',
-      'debugInfo', 'debugRefuseNextPlay', 'dispose', 'on', 'playing'];
+      'debugInfo', 'debugRefuseNextPlay', 'dispose', 'on', 'playing', 'step', 'clockAnchor'];
     const got = await page.evaluate(() => {
       const O = window.OSCILLA;
       const m = O.measure;
@@ -634,7 +698,7 @@ function defineChecks() {
   // input survives entering and leaving and reads UNCALIBRATED, with the reason, while the page
   // is in TEST CONTEXT.
   def('test-context-from-the-page', async ({ page, browserName, origin }) => {
-    const TC_LABEL = 'TEST CONTEXT · digital loopback (no microphone)';
+    const TC_LABEL = 'TESTOVACÍ KONTEXT · digitální smyčka (bez mikrofonu)';
     const SELECT = '#osc-m-input-device';
     await H.workspace(page, 'measure');
     const view = () => page.evaluate(() => {
@@ -676,12 +740,12 @@ function defineChecks() {
     };
     const enter = async () => {
       await page.selectOption(SELECT, { label: TC_LABEL }, { timeout: 5000 });
-      return H.until(view, (v) => v.loopback && !!v.banner && /^TEST CONTEXT/.test(v.polite),
+      return H.until(view, (v) => v.loopback && !!v.banner && /^TESTOVACÍ KONTEXT/.test(v.polite),
         3000);
     };
     const leave = async () => {
       await page.selectOption(SELECT, '', { timeout: 5000 });
-      return H.until(view, (v) => !v.loopback && !v.banner && /^Left TEST CONTEXT/
+      return H.until(view, (v) => !v.loopback && !v.banner && /^Opuštěn TESTOVACÍ KONTEXT/
         .test(v.polite), 3000);
     };
     const zero = (c) => c.ioNodes === 0 && c.ioSources === 0 && c.captures === 0
@@ -699,23 +763,23 @@ function defineChecks() {
     const res = {
       offered: !before.loopback && !before.disabled && before.value === ''
         && before.options.at(-1) === TC_LABEL && before.banner === null
-        && before.chip === 'Microphone',
+        && before.chip === 'Mikrofon',
       entered: entered.loopback && entered.selected === TC_LABEL && !entered.disabled
-        && /^TEST CONTEXT\./.test(entered.banner || '')
-        && entered.chip === 'TEST CONTEXT loopback'
-        && /no input device is used\. Choose an input to leave TEST CONTEXT/
+        && /^TESTOVACÍ KONTEXT\./.test(entered.banner || '')
+        && entered.chip === 'TESTOVACÍ KONTEXT, smyčka'
+        && /nepoužívá se žádné vstupní zařízení\. Volbou vstupu TESTOVACÍ KONTEXT opustíte/
           .test(entered.status)
-        && /^TEST CONTEXT: digital loopback, no microphone/.test(entered.polite),
+        && /^TESTOVACÍ KONTEXT: digitální smyčka, bez mikrofonu/.test(entered.polite),
       checkedInIt: checked.state === 'READY' && checked.ioKind === 'loopback'
         && checked.inputNow && stored === true && calibrated.level
         && calibrated.indicator === 'CALIBRATED',
       left: !left.loopback && left.value === '' && left.banner === null
-        && left.chip === 'Microphone' && !left.disabled,
+        && left.chip === 'Mikrofon' && !left.disabled,
       cleared: left.state === 'IDLE' && !left.inputNow && left.indicator === 'UNCALIBRATED'
-        && /Cleared: the input check\. Run the /.test(left.polite)
-        && left.toasts.some((t) => /^Left TEST CONTEXT: Cleared/.test(t)),
+        && /Vymazáno: kontrola vstupu\. Spusťte /.test(left.polite)
+        && left.toasts.some((t) => /^Opuštěn TESTOVACÍ KONTEXT: Vymazáno/.test(t)),
       // The calibration typed in TEST CONTEXT is kept, void outside it (decision 2026-10-11).
-      calibrationKept: left.level && !/level calibration/.test(left.polite)
+      calibrationKept: left.level && !/kalibrac/i.test(left.polite)
         && /^UNCALIBRATED: the level calibration was made in TEST /.test(left.levelVoid || ''),
       released: zero(counts),
       // The address follows the choice where the browser rewrites it (not judged on file://).
@@ -755,9 +819,9 @@ function defineChecks() {
       && /^Measurement invalid/.test(invalid.assertive);
     res.invalidCleared = leftInvalid.result === null && leftInvalid.rta === null
       && leftInvalid.noiseStep !== 'done' && leftInvalid.state === 'IDLE'
-      && leftInvalid.assertive === '' && leftInvalid.chip === 'Microphone'
-      && /Cleared: the invalid TEST CONTEXT result/.test(leftInvalid.polite)
-      && leftInvalid.toasts.some((t) => /the invalid TEST CONTEXT result/.test(t));
+      && leftInvalid.assertive === '' && leftInvalid.chip === 'Mikrofon'
+      && /Vymazáno: neplatný výsledek TESTOVACÍHO KONTEXTU/.test(leftInvalid.polite)
+      && leftInvalid.toasts.some((t) => /neplatný výsledek TESTOVACÍHO KONTEXTU/.test(t));
     await setGain(gainWas);
     res.releasedAfterInvalid = zero(await released());
     Object.assign(detail, { gainWas, shortened, invalid, leftInvalid });
@@ -845,11 +909,11 @@ function defineChecks() {
       return { ...tried, ...await now() };
     };
     const inPage = (fn, arg) => p.evaluate(fn, arg);
-    const NEEDS_INPUT = /^Run the setup check first: a level calibration is valid only for the/;
+    const NEEDS_INPUT = /^Nejdřív spusťte kontrolu nastavení: kalibrace úrovně platí jen pro/;
     /** Nothing to bind to: no input, the typed reading refused with the reason, no CALIBRATED. */
     const refused = (r) => r.input === null && r.saved === false && NEEDS_INPUT.test(r.error)
       && NEEDS_INPUT.test(r.note) && !r.stored && r.indicator === 'UNCALIBRATED'
-      && r.levels === 'relative (dBFS-like)';
+      && r.levels === 'relativní (obdoba dBFS)';
     const indicatorText = () => p.evaluate(() => document
       .querySelector('[data-osc="measure.levelIndicator"]').textContent.replace(/\s+/g, ' ')
       .trim());
@@ -902,9 +966,14 @@ function defineChecks() {
       res.outside = await now();
       res.outsideText = await until(async () => {
         const t = await indicatorText();
-        return t === 'Level UNCALIBRATED' ? t : null;
-      }, { ms: 5000, what: 'the level indicator reads UNCALIBRATED outside TEST CONTEXT' })
+        return t === 'Úroveň NEKALIBROVÁNO' ? t : null;
+      }, { ms: 5000, what: 'the level indicator reads NEKALIBROVÁNO outside TEST CONTEXT' })
         .catch(() => indicatorText());
+      // The reason as shown: in Czech over the English data (U114 b), its state first.
+      res.outsideReason = await p.evaluate(() => {
+        const el = document.querySelector('[data-osc="measure.levelVoid"]');
+        return el ? el.textContent.trim() : null;
+      });
       const v = {
         setup: res.setup.loopback === true && res.setup.values === true,
         ran: res.run.state === 'COMPLETE' && res.run.input === 'known' && res.run.testContext,
@@ -913,20 +982,22 @@ function defineChecks() {
           && res.afterLeaving.response === null,
         routeAInject: res.injected.loopback && res.injected.set === true && res.injected.known
           && res.injected.left === true && refused(res.afterInject),
-        routeB: res.shown.ok === true && res.shown.title === 'TEST CONTEXT result'
+        routeB: res.shown.ok === true && res.shown.title === 'Výsledek TESTOVACÍHO KONTEXTU'
           && refused(res.afterShow),
         inContext: res.inContext.set === true && res.typedInContext.saved === true
           && res.typedInContext.indicator === 'CALIBRATED' && res.typedInContext.testContext
-          && /level CALIBRATED$/.test(res.typedInContext.step),
+          && /úroveň CALIBRATED$/.test(res.typedInContext.step),
         labelled: /^TEST CONTEXT: .* calibrator on the capsule$/
           .test(res.typedInContext.conditions || '')
-          && /^TEST CONTEXT reference reading stored/.test(res.typedInContext.state),
+          && /^TESTOVACÍ KONTEXT: referenční hodnota uložena/.test(res.typedInContext.state),
         outside: res.left === true && !res.outside.testContext && res.outside.input === null
           && res.outside.indicator === 'UNCALIBRATED' && !res.outside.pending
           && /^UNCALIBRATED: the level calibration was made in TEST CONTEXT/
             .test(res.outside.void || '')
-          && res.outsideText === 'Level UNCALIBRATED'
-          && /level relative \(dBFS-like\)$/.test(res.outside.step),
+          && res.outsideText === 'Úroveň NEKALIBROVÁNO'
+          && /^NEKALIBROVÁNO: kalibrace úrovně vznikla v TESTOVACÍM KONTEXTU/
+            .test(res.outsideReason || '')
+          && /úroveň relativní \(obdoba dBFS\)$/.test(res.outside.step),
       };
       // With a fake microphone: the checked microphone is the one input a reading binds to,
       // and that calibration does not apply in TEST CONTEXT.
@@ -965,14 +1036,14 @@ function defineChecks() {
           && res.micCheck.input === 'known';
         v.micCalibrated = res.micTyped.saved === true && res.micTyped.indicator === 'CALIBRATED'
           && res.micTyped.conditions === 'on the microphone'
-          && /^reference reading stored/.test(res.micTyped.state);
+          && /^referenční hodnota uložena/.test(res.micTyped.state);
         v.micCalNotInLoopback = res.intoLoopback === true && res.micCalInLoopback.testContext
           && res.micCalInLoopback.indicator === 'UNCALIBRATED'
           && /^UNCALIBRATED: the level calibration was taken with a microphone/
             .test(res.micCalInLoopback.void || '');
         v.micCalPendingAgain = res.backOnMic === true && res.micCalUnchecked.input === null
           && res.micCalUnchecked.indicator === 'PENDING INPUT CHECK'
-          && /level pending input check$/.test(res.micCalUnchecked.step);
+          && /úroveň čeká na kontrolu vstupu$/.test(res.micCalUnchecked.step);
         v.thirdSequence = res.sameBinding.left === true && res.sameBinding.loopback === true
           && res.sameBinding.set === true && res.typedSameBinding.saved === true
           && res.typedSameBinding.indicator === 'CALIBRATED' && res.backForCheck === true
@@ -981,17 +1052,17 @@ function defineChecks() {
           && res.afterRealCheck.indicator === 'UNCALIBRATED'
           && /^UNCALIBRATED: the level calibration was made in TEST CONTEXT/
             .test(res.afterRealCheck.void || '')
-          && /level relative \(dBFS-like\)$/.test(res.afterRealCheck.step);
+          && /úroveň relativní \(obdoba dBFS\)$/.test(res.afterRealCheck.step);
         v.testResultNeverTakesMicCal = res.shownChecked === true
-          && res.afterShownChecked.title === 'TEST CONTEXT result'
+          && res.afterShownChecked.title === 'Výsledek TESTOVACÍHO KONTEXTU'
           && res.afterShownChecked.input === 'known'
           && res.afterShownChecked.indicator === 'CALIBRATED'
           && relative(res.afterShownChecked.rta) && relative(res.afterShownChecked.response);
         v.pendingIsRelative = res.shownPending === true
-          && res.afterShownPending.title === 'TEST CONTEXT result'
+          && res.afterShownPending.title === 'Výsledek TESTOVACÍHO KONTEXTU'
           && res.afterShownPending.input === null
           && res.afterShownPending.indicator === 'PENDING INPUT CHECK'
-          && /level pending input check$/.test(res.afterShownPending.step)
+          && /úroveň čeká na kontrolu vstupu$/.test(res.afterShownPending.step)
           && relative(res.afterShownPending.rta) && relative(res.afterShownPending.response);
       } else {
         res.microphone = 'not run: no fake microphone on this browser and origin';
@@ -1016,14 +1087,19 @@ function defineChecks() {
     await page.click('#osc-source-pattern');
     await collect();
     await page.click('#osc-source-osc');
-    for (const menu of ['#osc-nav-group-analyze', '#osc-nav-group-synthesis', '#osc-overflow',
-      '#osc-export', '#osc-seq-add']) {
+    // The sidebar groups start expanded (F002), so their items are already collected.
+    for (const menu of ['#osc-overflow', '#osc-export', '#osc-seq-add']) {
       await page.click(menu);
       await collect();
       await page.keyboard.press('Escape');
     }
     await page.evaluate(() => { window.OSCILLA.app.explore = true; });
-    await sleep(80);
+    // The strip renders on Alpine's next tick; a fixed 80 ms sleep was too short for WebKit on a
+    // loaded linux runner (hints.close read never visible), so wait for the strip itself.
+    await until(() => page.evaluate(() => {
+      const b = document.querySelector('[data-osc="hints.close"]');
+      return !!b && b.getClientRects().length > 0 && b.getBoundingClientRect().width > 0;
+    }), { ms: 5000, what: 'the explore hints strip shows its close button' });
     await collect();
     await page.evaluate(() => { window.OSCILLA.app.explore = false; });
     // From 1280 px the Playground leaves Phase & Stereo and Filter Lab to their workspaces
@@ -1045,7 +1121,10 @@ function defineChecks() {
     for (const id of ['saveModal', 'headphonesModal', 'copyModal', 'settings', 'help',
       'osc-dlg-mic', 'osc-dlg-recipe-link']) {
       await page.evaluate((d) => window.OSCILLA.app.openModal(d), id);
-      await sleep(120);
+      await H.dialogShown(page, await page.evaluate(() => {
+        const dlg = document.querySelector('dialog[open][aria-modal="true"]');
+        return dlg ? dlg.id : 'no-dialog-opened';
+      }));
       await collect();
       await page.evaluate((d) => window.OSCILLA.app.closeModal(d), id);
     }
@@ -1059,15 +1138,27 @@ function defineChecks() {
       await H.workspace(page, ws);
       await collect();
     }
+    const presetTabShown = (tab) => until(() => page.evaluate((t) => {
+      const b = document.querySelector(`[data-osc="presets.tab"][data-value="${t}"]`);
+      const panel = document.querySelector('[role="tabpanel"][aria-labelledby^="osc-ptab-cat-"]');
+      // The history tab's own control (x-show) is what the audit must see there.
+      const clear = document.querySelector('[data-osc="presets.clearHistory"]');
+      const ownShown = t !== 'history' || (!!clear && clear.getBoundingClientRect().height > 0);
+      return !!b && b.getAttribute('aria-selected') === 'true' && !!panel
+        && panel.getAttribute('aria-labelledby') === `osc-ptab-cat-${t}` && ownShown;
+    }, tab), { ms: 5000, what: `the Presets view shows its ${tab} tab` })
+      .then(() => H.settled(page));
     await page.evaluate(() => { window.OSCILLA.app.presetTab = 'custom'; });
-    await sleep(80);
+    await presetTabShown('custom');
     await collect();
     await page.evaluate(() => { window.OSCILLA.app.presetTab = 'history'; });
-    await sleep(80);
+    await presetTabShown('history');
     await collect();
     await page.evaluate(() => { window.OSCILLA.app.customPresets = []; window.OSCILLA.app.presetTab = 'reference'; });
     // The cross-links shown in one workspace only (U010): the Sequencer's and Filter Lab's
     // Studio links, and Experiments before anything is saved (its empty list leads to Measure).
+    // The labs' onward links are items of their "Otevřít v…" menu (G013): opened, collected.
+    const labMenu = { sequencer: '#osc-seq-open', filter: '#osc-filter-open' };
     for (const ws of ['sequencer', 'filter', 'experiments']) {
       await H.workspace(page, ws);
       if (ws === 'experiments') {
@@ -1075,6 +1166,11 @@ function defineChecks() {
           { timeout: 10000 }).catch(() => {});
       }
       await collect();
+      if (labMenu[ws]) {
+        await page.click(labMenu[ws]);
+        await collect();
+        await page.keyboard.press('Escape');
+      }
     }
     // The Synth workspace (#329): its header controls (preset, Arm keys, Studio, copy link).
     await H.workspace(page, 'synth');
@@ -1157,7 +1253,7 @@ function defineChecks() {
     // Definitions (ADR 0043): the dialog new and in edit (with its setup choice), a listed
     // definition's buttons, and a definition loaded into MEASURE.
     await page.evaluate(() => window.OSCILLA.app.experimentsDefAsk());
-    await sleep(120);
+    await H.dialogShown(page, 'osc-dlg-def');
     await collect();
     await page.fill('#osc-def-name', 'audit definition');
     await page.click('[data-osc="def.save"]');
@@ -1165,7 +1261,14 @@ function defineChecks() {
       .catch(() => {});
     await collect();
     await page.click('[data-osc="def.edit"]');
-    await sleep(120);
+    await H.dialogShown(page, 'osc-dlg-def');
+    // In edit the dialog adds its setup choice (x-show on exps.defForm.mode), which the audit
+    // must see.
+    await until(() => page.evaluate(() => {
+      const c = document.querySelector('[data-osc="def.useSetup"]');
+      return window.OSCILLA.app.exps.defForm.mode === 'edit' && !!c
+        && c.getBoundingClientRect().height > 0;
+    }), { ms: 5000, what: 'controls-reachable-labelled: the definition dialog opens in edit' });
     await collect();
     await page.evaluate(() => window.OSCILLA.app.closeModal('osc-dlg-def'));
     // Findings (ADR 0046): the run detail's buttons, the dialog with a comparison linked, a
@@ -1271,20 +1374,69 @@ function defineChecks() {
       a.exps.panel = 'detail';
       a.alerts = [];
     });
+    // V605: the Signal Path's Open in Studio shows on that tab only.
+    await H.workspace(page, 'playground');
+    await page.click('#osc-atab-signalpath');
+    await page.waitForSelector('[data-osc="analysis.openInStudio"]', { state: 'visible',
+      timeout: 5000 }).catch(() => {});
+    await collect();
+    await page.click('#osc-atab-waveform');
+    // Presets' empty state (lane A wave 3): the Custom tab with no saved preset.
+    await H.workspace(page, 'presets');
+    await page.evaluate(() => { window.OSCILLA.app.customPresets = []; });
+    await page.click('[data-osc="presets.tab"][data-value="custom"]');
+    await page.waitForSelector('[data-osc="page.emptyAction"]', { state: 'visible', timeout: 5000 })
+      .catch(() => {});
+    await collect();
+    // A preset above this device's limit: its reason and the way to a tone within it (journey 20).
+    await page.click('[data-osc="presets.tab"][data-value="high"]');
+    await page.waitForSelector('[data-osc="presets.altPlayground"]', { state: 'visible',
+      timeout: 5000 }).catch(() => {});
+    await collect();
+    await page.click('[data-osc="presets.tab"][data-value="reference"]');
+    // U138: the recovery notice exists only after a reload restored work; the audit shows it
+    // here and hides it again (journeys.cjs journey-5-persist:reload-draft reaches it by reload).
+    await page.evaluate(() => { window.OSCILLA.app.draft.text = 'Obnoveno.';
+      window.OSCILLA.app.draft.shown = true; });
+    await page.waitForSelector('[data-osc="draft.reset"]', { state: 'visible', timeout: 5000 })
+      .catch(() => {});
+    await collect();
+    await page.evaluate(() => { window.OSCILLA.app.draft.shown = false; });
+    // K171: on the Synth's XY tab the pad owns the notes and the docked keyboard folds to its
+    // handle, the one state that shows keyboard.handle.
+    await H.workspace(page, 'synth');
+    await page.click('#osc-synth-tab-xy');
+    await page.waitForSelector('[data-osc="keyboard.handle"]', { state: 'visible', timeout: 5000 })
+      .catch(() => {});
+    await collect();
+    await page.click('#osc-synth-tab-panel');
     await H.workspace(page, 'playground');
     await page.setViewportSize({ width: 375, height: 800 });
     await H.workspace(page, 'measure');
     await collect();
-    // V635: on a phone the Synth folds its instrument row behind the keyboard's More button.
+    // The page header's Related menu on a phone (lane A wave 3).
+    await page.click('[data-osc="page.relatedMenu"]');
+    await page.waitForSelector('[data-osc="page.relatedItem"]', { state: 'visible', timeout: 5000 })
+      .catch(() => {});
+    await collect();
+    await page.keyboard.press('Escape');
+    // V635: on a phone the Synth folds its instrument row behind the keyboard's Vše toggle.
     await H.workspace(page, 'synth');
     await collect();
     await H.workspace(page, 'playground');
-    await sleep(200);
+    await until(() => page.evaluate(() => {
+      const b = document.getElementById('osc-sb-actions-toggle');
+      return !!b && b.getBoundingClientRect().width > 0;
+    }), { ms: 5000, what: 'the phone status bar shows its actions toggle' });
     await page.click('#osc-sb-actions-toggle');
     await collect();
     await page.click('#osc-sb-actions-toggle');
-    await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(200);
+    // The phone drawer (F002) holds its own search field.
+    await page.click('[data-osc="header.menu"]');
+    await page.waitForSelector('[data-osc="sidebar.search"]', { state: 'visible', timeout: 5000 });
+    await collect();
+    await page.keyboard.press('Escape');
+    await H.viewport(page, 1536, 1024);
     const list = [...seen.values()];
     const unlabelled = list.filter((c) => !c.name).map((c) => c.osc + (c.id ? `#${c.id}` : ''));
     const unreachable = list.filter((c) => !c.reachable).map((c) => c.osc);
@@ -1292,7 +1444,13 @@ function defineChecks() {
     // where the page does not offer it (WebKit, Firefox on file://) its hidden row is correct.
     const midiOffered = await page.evaluate(() => !!(window.OSCILLA.app
       && window.OSCILLA.app.midiCanConnect));
-    const notOffered = midiOffered ? [] : ['midi.connect'];
+    // V507: the MIDI monitor and its Vymazat exist only while MIDI is connected, a state this
+    // audit never sets up (no device); tests/browser/midi.cjs midi-seam-monitor shows and clicks it.
+    const midiConnected = await page.evaluate(() => !!(window.OSCILLA.app
+      && window.OSCILLA.app.midiState === 'connected'));
+    const notOffered = [...(midiOffered ? [] : ['midi.connect']),
+      ...(midiConnected ? [] : ['midi.monitor-clear', 'midi.response', 'midi.map',
+        'midi.map-bank', 'midi.clock-out'])];
     const neverVisible = list.filter((c) => !c.visible && !notOffered.includes(c.osc))
       .map((c) => c.osc);
     // Controls the audit must have met (they exist only in a state the audit sets up).
@@ -1310,15 +1468,19 @@ function defineChecks() {
     // the attack is a few ms; allow the analyser a generous 2 s to show the full level
     const peak = await H.until(() => H.peak(page), (p) => Math.abs(p - gain) < 0.01);
     const nodes = await H.nodes(page);
+    // The status bar by state (the instrument plays, not releasing; the dot is-playing) and its
+    // label the one statusLabel builds for that state, whatever its wording.
+    const playingShown = (st) => st.playing && !st.releasing && st.green && st.label === st.want;
     const status = await H.until(() => page.evaluate(() => ({
       label: document.querySelector('[data-osc="status.label"]').textContent,
+      want: window.OSCILLA.app.statusLabel, playing: !!window.OSCILLA.app.playing,
+      releasing: !!window.OSCILLA.app.releasing,
       green: document.querySelector('#osc-status').classList.contains('is-playing'),
       dot: getComputedStyle(document.querySelector('.osc-status-dot')).backgroundColor,
-    })), (st) => st.label === 'PLAYING' && st.green, 1000);
+    })), playingShown, 1000);
     await page.mouse.up();
     const zero = await H.waitNodes0(page);
-    const ok = Math.abs(peak - gain) < 0.01 && nodes > 0 && zero && status.label === 'PLAYING'
-      && status.green;
+    const ok = Math.abs(peak - gain) < 0.01 && nodes > 0 && zero && playingShown(status);
     return { ok, gain, peak: +peak.toFixed(4), nodesWhilePlaying: nodes, zeroAfter: zero, status };
   });
 
@@ -1326,7 +1488,9 @@ function defineChecks() {
     await H.continuous(page, true);
     await H.focusBody(page);
     await page.keyboard.down(' ');
-    await sleep(300);
+    await until(() => page.evaluate(() => !!window.OSCILLA.app.playing
+      && !!window.OSCILLA.engine.voice?.carrier), { ms: 5000,
+      what: 'waveform-change-while-playing: Space starts a voice with a carrier' });
     const before = await page.evaluate(() => window.OSCILLA.engine.voice?.carrier?.type);
     await page.click('#osc-wave-square');
     const after = await H.until(() => page.evaluate(() => ({
@@ -1377,11 +1541,17 @@ function defineChecks() {
       v.state.reducedMotion = true; // prefers-reduced-motion as the bridge reads it at start
       v.updateLoop();
     });
+    // The idle caption's state word ("not playing" in the scope's language) is read from the
+    // scope view's own caption (ui/p5-views.js; any idle frame drawn rewrites it), not copied.
     const read = () => page.evaluate(() => {
       const drawn = window.__c013Drawn.splice(0);
+      const O = window.OSCILLA;
+      const scope = O.host && O.host.views ? O.host.views.scope : null;
+      const word = scope && scope.caption ? scope.caption.split(' · ')[0] : null;
       return {
-        live: drawn.filter((t) => t.startsWith('output analyser')),
-        idle: drawn.filter((t) => /not playing/.test(t)).length,
+        live: drawn.filter((t) => t.startsWith('analyzátor výstupu')),
+        idle: word ? drawn.filter((t) => t === word || t.startsWith(`${word} · `)).length : 0,
+        word,
         aria: document.getElementById('osc-chart-waveform').getAttribute('aria-label'),
         looping: window.OSCILLA.viz.looping,
       };
@@ -1405,6 +1575,11 @@ function defineChecks() {
     const out = {};
     try {
       out.reducedLoopIdle = (await read()).looping;
+      // the idle scope has drawn its caption, so an idle frame during a leg is counted
+      out.idleWord = (await until(async () => {
+        const r = await read();
+        return r.word ? r : null;
+      }, { ms: 6000, what: 'scope-follows-owner: the idle scope drew its caption' })).word;
       out.loopWas = await page.evaluate(() => {
         const ed = window.OSCILLA.labs.sequencer.editor;
         const was = !!ed.model.loop;
@@ -1412,8 +1587,8 @@ function defineChecks() {
         return was;
       });
       await page.click('#osc-seq-play');
-      out.seq = await leg('sequencer', /^output analyser · sequencer/,
-        /^Live output analyser waveform \(sequencer\)/);
+      out.seq = await leg('sequencer', /^analyzátor výstupu · sequencer/,
+        /^Živý průběh analyzátoru výstupu \(sequencer\)/);
       out.seqOwner = await owner();
       await page.evaluate((was) => {
         const ed = window.OSCILLA.labs.sequencer.editor;
@@ -1426,8 +1601,8 @@ function defineChecks() {
           && window.OSCILLA.viz.state.outputOwner === null;
       }), { ms: 4000, what: 'scope-follows-owner: the sequencer stops and frees its nodes' });
       await page.click('[data-osc="studio.compact.play"]');
-      out.studio = await leg('Studio', /^output analyser · Studio/,
-        /^Live output analyser waveform \(Studio\)/);
+      out.studio = await leg('Studio', /^analyzátor výstupu · Studio/,
+        /^Živý průběh analyzátoru výstupu \(Studio\)/);
       out.studioOwner = await owner();
     } finally {
       await page.evaluate((was) => {
@@ -1451,10 +1626,10 @@ function defineChecks() {
       });
     }
     out.zeroAfter = await H.waitNodes0(page, 3000);
-    const ok = out.reducedLoopIdle === false
+    const ok = out.reducedLoopIdle === false && !!out.idleWord
       && out.seq.looping && out.seq.idle === 0 && out.seqOwner === 'sequencer' && out.seqStopped
       && out.studio.looping && out.studio.idle === 0 && out.studioOwner === 'studio'
-      && out.studioStopped && /^Waveform, not playing/.test(out.idleAria) && out.zeroAfter;
+      && out.studioStopped && /^Průběh, nehraje/.test(out.idleAria) && out.zeroAfter;
     return { ok, ...out };
   });
 
@@ -1726,8 +1901,9 @@ function defineChecks() {
   def('pattern-select-plays-sweep', async ({ page }) => {
     await page.click('#osc-source-pattern');
     await page.selectOption('#osc-pattern-select', 'sweepUp');
-    await sleep(100);
-    const fields = await page.$$eval('[data-osc="pattern.param"]', (els) => els.map((e) => e.dataset.key));
+    const keys = () => page.$$eval('[data-osc="pattern.param"]',
+      (els) => els.map((e) => e.dataset.key));
+    const fields = await H.until(keys, (k) => k.includes('start') && k.includes('durationMs'));
     // shorten: 200 Hz -> 4 kHz over 2 s
     await page.fill('[data-osc="pattern.param"][data-key="start"]', '200');
     await page.press('[data-osc="pattern.param"][data-key="start"]', 'Enter');
@@ -1736,17 +1912,25 @@ function defineChecks() {
     await page.fill('[data-osc="pattern.param"][data-key="durationMs"]', '2000');
     await page.press('[data-osc="pattern.param"][data-key="durationMs"]', 'Enter');
     await page.click('#osc-trigger');
-    await sleep(500);
+    // The two readings are 0.5 s and 1.2 s into the 2 s sweep on the audio clock (the voice's
+    // own start, engine.voice.t0), so a loaded runner reads the same points of the sweep.
+    const sweptFor = (sec) => until(() => page.evaluate((t) => {
+      const e = window.OSCILLA.engine;
+      return !!(e.voice && e.ctx && e.ctx.currentTime - e.voice.t0 >= t);
+    }, sec), { ms: 8000, what: `pattern-select-plays-sweep: ${sec} s of the sweep have sounded` });
+    await sweptFor(0.5);
     const a = await page.evaluate(() => window.OSCILLA.engine.instantaneousFrequency());
     const fa = await H.peakHz(page);
-    await sleep(700);
+    await sweptFor(1.2);
     const b = await page.evaluate(() => window.OSCILLA.engine.instantaneousFrequency());
     const fb = await H.peakHz(page);
-    const status = await page.evaluate(() => window.OSCILLA.app.statusPatternText);
+    // The status bar names the pattern by its display name (PATTERN_NAMES, Q104), read here.
+    const [status, sweepUpName] = await page.evaluate(() => [window.OSCILLA.app.statusPatternText,
+      window.OSCILLA.app.PATTERN_NAMES.sweepUp]);
     await page.keyboard.press('Escape');
     const zero = await H.waitNodes0(page);
     const ok = fields.includes('start') && a > 200 && b > a * 1.3 && fb.hz > fa.hz && zero
-      && /Sweep up/.test(status);
+      && !!sweepUpName && status.startsWith(sweepUpName);
     await page.selectOption('#osc-pattern-select', 'tone');
     await page.click('#osc-source-osc');
     return { ok, fields, instA: a && +a.toFixed(1), instB: b && +b.toFixed(1), fftA: fa.hz,
@@ -1832,23 +2016,21 @@ function defineChecks() {
     await page.waitForSelector('#osc-dlg-save[open]', { timeout: 8000 });
     await page.fill('#osc-save-name', 'Gate preset');
     await page.click('[data-osc="save.confirm"]');
-    await sleep(150);
-    const stored = await page.evaluate(() => {
+    const stored = await H.until(() => page.evaluate(() => {
       try {
         const raw = JSON.parse(localStorage.getItem('oscilla.presets') || '{}');
         return (Array.isArray(raw) ? raw : raw.presets || []).map((p) => p.name);
       }
       catch (e) { return ['<unreadable>']; }
-    });
+    }), (names) => names.includes('Gate preset'));
     await page.evaluate(() => window.OSCILLA.app.setFrequency(500));
     await page.click('#osc-wave-sine');
     await H.workspace(page, 'presets');
     await page.click('[data-osc="presets.tab"][data-value="custom"]');
     const item = page.locator('[data-osc="presets.item"]', { hasText: 'Gate preset' }).first();
     await item.locator('[data-osc="presets.load"]').click();
-    await sleep(150);
-    const after = await page.evaluate(() => ({ f: window.OSCILLA.app.frequency,
-      w: window.OSCILLA.app.waveform }));
+    const after = await H.until(() => page.evaluate(() => ({ f: window.OSCILLA.app.frequency,
+      w: window.OSCILLA.app.waveform })), (x) => Math.abs(x.f - 1234) < 0.01 && x.w === 'triangle');
     // delete it again (two taps)
     await item.locator('[data-osc="presets.delete"]').click();
     await item.locator('[data-osc="presets.delete"]').click();
@@ -1867,9 +2049,21 @@ function defineChecks() {
       a.setFrequency(2345);
       a.setWaveform('sawtooth');
     });
+    // copyConfigLink writes the link for the configuration of the moment of the click; an
+    // earlier check may have left one of its own there.
+    const prior = await page.evaluate(() => window.OSCILLA.app.copyUrl);
     await page.click('#osc-act-url');
-    await sleep(300);
-    const url = await page.evaluate(() => window.OSCILLA.app.copyUrl);
+    // It awaits the clipboard and then either notifies "Config link copied" or opens the Copy
+    // dialog; Escape below closes that dialog, so it waits for whichever came.
+    const link = await until(() => page.evaluate((was) => {
+      const a = window.OSCILLA.app;
+      const u = a.copyUrl;
+      if (typeof u !== 'string' || u === was || !/#v=1&/.test(u)) return null;
+      const dlg = document.getElementById('osc-dlg-copy');
+      const notified = a.alerts.some((x) => x.title === 'Config link copied');
+      return dlg && dlg.open || notified ? { u } : null;
+    }, prior), { ms: 8000, what: 'url-copy-round-trip: the link is copied or shown to copy' });
+    const url = link.u;
     await page.keyboard.press('Escape');
     const p2 = await context.newPage();
     const errs = [];
@@ -1920,11 +2114,14 @@ function defineChecks() {
     await H.workspace(page, 'playground');
     await page.setInputFiles('#osc-import-file', { name: 'cfg.json', mimeType: 'application/json',
       buffer: Buffer.from(text) });
-    await sleep(400);
-    const after = await page.evaluate(() => ({
+    // The file is read asynchronously (FileReader); the import has landed once the whole
+    // configuration reads back, the filter included.
+    const after = await H.until(() => page.evaluate(() => ({
       f: window.OSCILLA.app.frequency, w: window.OSCILLA.app.waveform,
-      dualA: window.OSCILLA.app.dual.a.freq, filter: window.OSCILLA.labs.filter.config,
-    }));
+      dualA: window.OSCILLA.app.dual.a.freq,
+      filter: JSON.parse(JSON.stringify(window.OSCILLA.labs.filter.config)),
+    })), (x) => Math.abs(x.f - 3210) < 0.01 && x.w === 'square' && Math.abs(x.dualA - 300) < 0.01
+      && x.filter.type === 'highpass' && x.filter.enabled === true, 4000);
     const bad = await page.evaluate(() => window.OSCILLA.app.importConfigText('{"version":99}'));
     const keys = ['version', 'oscillaVersion', 'sampleRateRequested', 'mode', 'source', 'waveform',
       'frequency', 'gain', 'envelope', 'filter', 'pattern', 'sequencer', 'dualOsc', 'metadata'];
@@ -1993,6 +2190,23 @@ function defineChecks() {
     const DROP = 'Continuous repeat not restored';
     const inPage = (fn, arg) => page.evaluate(fn, arg);
     /** The notices the page shows, as "title: message", read from the DOM. */
+    // The restored-link notice's title by the link's workspace, read from the source that sets
+    // it (core/play-hints.js), so the check follows the list instead of copying it (R2-C030-5).
+    const hints = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'js', 'core',
+      'play-hints.js'), 'utf8');
+    // A source whose shape changed fails by name, not as an undefined further on (R2-C030-6).
+    const fromHints = (re, what) => {
+      const m = re.exec(hints);
+      if (!m) throw new Error(`${what} not found in src/js/core/play-hints.js (its shape changed)`);
+      return m[1];
+    };
+    // U127: the list is derived from the one play-target table, so it is read from the module.
+    const playWs = [...(await import(pathToFileURL(path.join(__dirname, '..', '..', 'src', 'js',
+      'core', 'play-hints.js')).href)).STATUS_PLAY_WORKSPACES];
+    const czechTitle = fromHints(/STATUS_PLAY_TITLES = Object\.freeze\(\{[^}]*?restored: '([^']+)'/,
+      'STATUS_PLAY_TITLES.restored');
+    const restoredTitle = (m) => (playWs.includes(m) ? czechTitle
+      : 'Configuration restored from link');
     const shown = (p) => p.evaluate(() => [...document.querySelectorAll('[data-osc="alert"]')]
       .filter((el) => el.getClientRects().length > 0)
       .map((el) => `${el.querySelector('strong').textContent}: `
@@ -2061,7 +2275,7 @@ function defineChecks() {
         await clearAlerts('n');
         await page.click('[data-osc="presets.tab"][data-value="history"]');
         await page.locator('[data-osc="presets.history"]').first()
-          .locator('button', { hasText: 'Recall' }).click();
+          .locator('button', { hasText: 'Vyvolat' }).click();
         leg.history = await told(page, `History recall names the drop at ${w}px`);
         // 3. Config import, through the real file input
         await clearAlerts('n');
@@ -2078,7 +2292,12 @@ function defineChecks() {
           await p2.goto(url);
           await H.ready(p2);
           leg.link = await told(p2, `link restore names the drop at ${w}px`);
-          leg.link.summary = leg.link.notices.find((t) => t.startsWith('Configuration restored'));
+          // The link's workspace (its m key) picks the notice's title: Czech where the status
+          // bar's Play is the only one (C030, core/play-hints.js), V1's elsewhere.
+          const m = (/(?:^|&)m=([^&]+)/.exec(hash) || [])[1] || null;
+          leg.link.m = m;
+          leg.link.title = restoredTitle(m);
+          leg.link.summary = leg.link.notices.find((t) => t.startsWith(`${leg.link.title}: `));
         } finally {
           await p2.close();
         }
@@ -2105,7 +2324,9 @@ function defineChecks() {
         && l[k].allowed === false)
       && !/All settings were restored/.test(l.import.summary)
       && /Not restored: continuous repeat/.test(l.import.summary)
-      && /Not restored: continuous repeat/.test(l.link.summary || '');
+      && /Not restored: continuous repeat/.test(l.link.summary || '')
+      && typeof czechTitle === 'string'
+      && (!playWs.includes(l.link.m) || l.link.summary.startsWith(`${czechTitle}: `));
     const ok = Object.keys(legs).length === 2 && Object.values(legs).every(legOk);
     return { ok, legs };
   });
@@ -2192,7 +2413,8 @@ function defineChecks() {
         const realtime = window.__c004.types.filter((t) => !t.offline).map((t) => t.v);
         if (!O.app.seqPlaying || !realtime.length) return null;
         return { realtime, status: document.querySelector('[data-osc="status.waveform"]')
-          .textContent.trim(), model: O.labs.sequencer.editor.model.waveform,
+          .textContent.trim(), sineName: O.app.WAVEFORM_NAMES.sine,
+        model: O.labs.sequencer.editor.model.waveform,
         written: O.labs.sequencer.editor.serialize().waveform };
       }), { ms: 8000, what: what('the sequence plays') });
       await page.click('#osc-seq-stop');
@@ -2209,7 +2431,8 @@ function defineChecks() {
         .map((t) => t.v));
       const wav = parseWavHeader(buf);
       const harm = wav.ok ? toneHarmonicsDb(buf, 440) : null;
-      const ok = live.realtime.every((v) => v === 'sine') && live.status === 'Sine'
+      const ok = live.realtime.every((v) => v === 'sine') && !!live.sineName
+        && live.status === live.sineName
         && live.model === 'sine' && live.written === 'sine'
         && offline.length > 0 && offline.every((v) => v === 'sine')
         && !!harm && harm.h2 < -60 && harm.h3 < -60
@@ -2250,115 +2473,126 @@ function defineChecks() {
     return { ok, res };
   });
 
-  // V371 (spec §73, §75, §198): eight top-level entries; ANALYZE and SYNTHESIS are disclosure
-  // groups whose items are the V2 workspaces with their old nav ids. Every workspace is reached
-  // by keyboard (Tab through an open group; arrows from its button), aria-current marks the item
-  // (page) and its group (true), Escape and a click outside close a group, focus never drops,
-  // and the dropdown stays inside the viewport at desktop and phone widths.
+  // V371 (spec §73, §75, §198) in the Pro sidebar (F002): nine top-level entries from the
+  // registry; ANALYZE and SYNTHESIS are collapsible groups that start expanded, so every
+  // workspace is one press away. Tab walks the entries in order (a group's items after its
+  // button), the arrows, Home and End move through them, aria-current marks the item (page) and
+  // its group (true); a group's button collapses and expands its list, and Escape in the list
+  // collapses it with focus back on the button. On a phone the sidebar is a drawer behind the
+  // menu button: it opens with focus on the current workspace, a press on an item closes it over
+  // that workspace (focus never drops), and Escape closes it with focus back on the button.
   def('nav-groups-keyboard', async ({ page, browserName }) => {
     // The navigation's own order (ui/app.js navTopLevel; Synth after Studio, Q019).
     const TOP = (await import(pathToFileURL(path.join(__dirname, '..', '..', 'src', 'js', 'ui',
         'app.js')).href)).navTopLevel();
+    const ORDER = ['nav.playground', 'nav.measure', 'nav.experiments', 'nav-group.analyze',
+      'nav.analyzer', 'nav.filter', 'nav.compare', 'nav-group.synthesis', 'nav.synthesis',
+      'nav.sequencer', 'nav.presets', 'nav.learn', 'nav.studio', 'nav.synth', 'nav.about'];
     const GROUPS = { analyze: ['analyzer', 'filter', 'compare'],
       synthesis: ['synthesis', 'sequencer', 'presets'] };
     const state = () => page.evaluate(() => {
       const q = (s) => document.querySelector(s);
+      const shown = (el) => !!el && el.getClientRects().length > 0;
       return { mode: q('#osc-app').dataset.mode,
         active: document.activeElement && document.activeElement !== document.body
-          ? document.activeElement.dataset.osc : 'BODY',
+          ? document.activeElement.dataset.osc || document.activeElement.tagName : 'BODY',
         current: [...document.querySelectorAll('#osc-nav [aria-current]')]
           .map((e) => `${e.dataset.osc}=${e.getAttribute('aria-current')}`),
         expanded: [...document.querySelectorAll('[data-osc^="nav-group."]')]
-          .filter((b) => b.getAttribute('aria-expanded') === 'true').map((b) => b.dataset.osc) };
+          .filter((b) => b.getAttribute('aria-expanded') === 'true').map((b) => b.dataset.osc),
+        drawer: shown(q('#osc-sidebar')) && getComputedStyle(q('#osc-sidebar')).position === 'fixed',
+        sidebar: shown(q('#osc-sidebar')) };
     });
+    const settle = (pred, what) => until(async () => {
+      const v = await state();
+      return pred(v) ? v : null;
+    }, { ms: 3000, what }).catch(() => state());
     const res = { bad: [] };
     const want = (cond, msg) => { if (!cond) res.bad.push(msg); };
     res.top = await page.evaluate(() => [...document.querySelectorAll('#osc-nav > li')]
       .map((li) => li.querySelector(':scope > a, :scope > button').dataset.osc));
     want(JSON.stringify(res.top) === JSON.stringify(TOP), `top level ${res.top.join(',')}`);
-    for (const w of [1536, 375]) {
-      await page.setViewportSize({ width: w, height: w > 400 ? 1024 : 812 });
-      await sleep(150);
-      // Tab order: the top level in order, an open group's items right after its button.
-      // WebKit (macOS default) skips links and buttons on Tab unless the user opts in, so the
-      // Tab paths run in chromium and firefox; the arrow paths run everywhere.
-      if (browserName !== 'webkit') {
-        await H.workspace(page, 'playground');
-        await page.focus('[data-osc="nav.playground"]');
-        const seen = ['nav.playground'];
-        for (let i = 0; i < TOP.length - 1; i++) {
-          await page.keyboard.press('Tab');
-          seen.push((await state()).active);
-        }
-        want(JSON.stringify(seen) === JSON.stringify(TOP), `${w} tab order ${seen.join(',')}`);
+    // Desktop: the sidebar is a column; every workspace is one press, by Tab or by arrow.
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await H.workspace(page, 'playground');
+    const desk = await state();
+    want(desk.sidebar && !desk.drawer && desk.expanded.length === 2,
+      `1536 sidebar open, groups expanded: ${JSON.stringify(desk)}`);
+    // WebKit (macOS default) skips links and buttons on Tab unless the user opts in, so the
+    // Tab path runs in chromium and firefox; the arrow path runs everywhere.
+    if (browserName !== 'webkit') {
+      await page.focus('[data-osc="nav.playground"]');
+      const seen = ['nav.playground'];
+      for (let i = 0; i < ORDER.length - 1; i++) {
+        await page.keyboard.press('Tab');
+        seen.push((await state()).active);
       }
-      for (const [g, items] of Object.entries(GROUPS)) {
-        const btn = `[data-osc="nav-group.${g}"]`;
-        for (const [i, ws] of items.entries()) {
-          // Tab path: Enter opens, Tab walks into the list, Enter on the item navigates.
-          if (browserName !== 'webkit') {
-            await H.workspace(page, 'playground');
-            await page.focus(btn);
-            await page.keyboard.press('Enter');
-            for (let k = 0; k <= i; k++) await page.keyboard.press('Tab');
-            const at = (await state()).active;
-            want(at === `nav.${ws}`, `${w} tab into ${g} reached ${at}, not nav.${ws}`);
-            await page.keyboard.press('Enter');
-            await sleep(120);
-            const v = await state();
-            want(v.mode === ws, `${w} tab ${ws}: mode ${v.mode}`);
-          }
-          // Arrow path: ArrowDown opens on the current (or first) item, Home, then ArrowDown.
-          await H.workspace(page, 'playground');
-          await page.focus(btn);
-          await page.keyboard.press('ArrowDown');
-          await sleep(60);
-          const open = await page.evaluate((sel) => {
-            const panel = document.getElementById(document.querySelector(sel)
-              .getAttribute('aria-controls'));
-            const r = panel.getBoundingClientRect();
-            const items = [...panel.querySelectorAll('a')].map((a) => a.getBoundingClientRect());
-            const hit = items.every((b) => {
-              const el = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
-              return el && panel.contains(el);
-            });
-            return { shown: r.width > 0 && r.height > 0, inside: r.left >= 0 && r.top >= 0
-              && r.right <= innerWidth && r.bottom <= innerHeight, hit,
-              minH: Math.min(...items.map((b) => b.height)) };
-          }, btn);
-          want(open.shown && open.inside && open.hit, `${w} ${g} panel ${JSON.stringify(open)}`);
-          await page.keyboard.press('Home');
-          for (let k = 0; k < i; k++) await page.keyboard.press('ArrowDown');
-          await page.keyboard.press('Enter');
-          await sleep(120);
-          const v = await state();
-          want(v.mode === ws && v.active === `nav-group.${g}` && !v.expanded.length
-            && v.current.includes(`nav.${ws}=page`) && v.current.includes(`nav-group.${g}=true`)
-            && v.current.length === 2, `${w} arrow ${ws}: ${JSON.stringify(v)}`);
-        }
-        // Escape closes and returns focus to the button; reopening marks the current item.
-        await page.focus(btn);
-        await page.keyboard.press('ArrowDown');
-        await sleep(60);
-        const reopened = await state();
-        want(reopened.active === `nav.${items.at(-1)}`, `${w} reopen ${g} at ${reopened.active}`);
-        await page.keyboard.press('Escape');
-        await sleep(60);
-        const esc = await state();
-        want(!esc.expanded.length && esc.active === `nav-group.${g}`,
-          `${w} escape ${g} ${JSON.stringify(esc)}`);
-        // Click toggles; a click elsewhere closes.
-        await page.click(btn);
-        want((await state()).expanded.includes(`nav-group.${g}`), `${w} click opens ${g}`);
-        await page.click('.osc-header', { position: { x: 3, y: 3 } });
-        await sleep(60);
-        want(!(await state()).expanded.length, `${w} outside click closes ${g}`);
-      }
-      // A top-level workspace clears the group mark.
-      await H.workspace(page, 'learn');
-      const learn = await state();
-      want(JSON.stringify(learn.current) === '["nav.learn=page"]', `${w} learn ${learn.current}`);
+      want(JSON.stringify(seen) === JSON.stringify(ORDER), `1536 tab order ${seen.join(',')}`);
     }
+    await page.focus('[data-osc="nav.playground"]');
+    const walked = ['nav.playground'];
+    for (let i = 0; i < ORDER.length - 1; i++) {
+      await page.keyboard.press('ArrowDown');
+      walked.push((await state()).active);
+    }
+    want(JSON.stringify(walked) === JSON.stringify(ORDER), `1536 arrows ${walked.join(',')}`);
+    await page.keyboard.press('Home');
+    want((await state()).active === 'nav.playground', '1536 Home');
+    await page.keyboard.press('End');
+    want((await state()).active === 'nav.about', '1536 End');
+    for (const [g, items] of Object.entries(GROUPS)) {
+      for (const ws of items) {
+        await H.workspace(page, 'playground');
+        await page.focus(`[data-osc="nav.${ws}"]`);
+        await page.keyboard.press('Enter');
+        const v = await settle((x) => x.mode === ws, `1536 Enter on nav.${ws}`);
+        want(v.mode === ws && v.active === `nav.${ws}` && v.current.includes(`nav.${ws}=page`)
+          && v.current.includes(`nav-group.${g}=true`) && v.current.length === 2,
+        `1536 enter ${ws}: ${JSON.stringify(v)}`);
+      }
+      // Escape in the list collapses the group, focus back on its button; the button reopens.
+      await page.focus(`[data-osc="nav.${items[0]}"]`);
+      await page.keyboard.press('Escape');
+      const esc = await settle((x) => !x.expanded.includes(`nav-group.${g}`), `escape ${g}`);
+      want(!esc.expanded.includes(`nav-group.${g}`) && esc.active === `nav-group.${g}`,
+        `1536 escape ${g} ${JSON.stringify(esc)}`);
+      await page.keyboard.press('Enter');
+      const re = await settle((x) => x.expanded.includes(`nav-group.${g}`), `reopen ${g}`);
+      want(re.expanded.includes(`nav-group.${g}`), `1536 Enter reopens ${g}`);
+    }
+    // A top-level workspace clears the group mark.
+    await H.workspace(page, 'learn');
+    const learn = await state();
+    want(JSON.stringify(learn.current) === '["nav.learn=page"]', `1536 learn ${learn.current}`);
+    // Phone: the drawer.
+    await page.setViewportSize({ width: 375, height: 812 });
+    await H.workspace(page, 'playground');
+    const closed = await settle((x) => !x.sidebar, '375 the drawer starts closed');
+    want(!closed.sidebar, `375 drawer closed at start ${JSON.stringify(closed)}`);
+    for (const ws of ['analyzer', 'presets', 'about']) {
+      await page.click('[data-osc="header.menu"]');
+      // Focus moves into the drawer once Alpine has rendered it (its next tick).
+      const open = await settle((x) => x.drawer && x.active !== 'header.menu',
+        `375 the drawer opens for ${ws}, focus inside`);
+      want(open.drawer && open.active === 'nav.playground',
+        `375 drawer opens on the current workspace ${JSON.stringify(open)}`);
+      await page.click(`[data-osc="nav.${ws}"]`);
+      const v = await settle((x) => x.mode === ws && !x.sidebar, `375 tap ${ws}`);
+      want(v.mode === ws && !v.sidebar && v.active !== 'BODY',
+        `375 tap ${ws} closes the drawer: ${JSON.stringify(v)}`);
+      await H.workspace(page, 'playground');
+    }
+    await page.click('[data-osc="header.menu"]');
+    await settle((x) => x.drawer, '375 the drawer opens for Escape');
+    await page.keyboard.press('Escape');
+    const esc = await settle((x) => !x.sidebar, '375 Escape closes the drawer');
+    want(!esc.sidebar && esc.active === 'header.menu', `375 escape ${JSON.stringify(esc)}`);
+    await page.click('[data-osc="header.menu"]');
+    await settle((x) => x.drawer, '375 the drawer opens for the backdrop');
+    // At once, as a hurried tap would: the backdrop appears with the drawer, in the same frame.
+    await page.mouse.click(360, 600);
+    const tapOut = await settle((x) => !x.sidebar, '375 a tap on the backdrop closes it');
+    want(!tapOut.sidebar && tapOut.mode === 'playground', `375 backdrop ${JSON.stringify(tapOut)}`);
     await page.setViewportSize({ width: 1536, height: 1024 });
     await H.workspace(page, 'playground');
     return { ok: !res.bad.length, top: res.top, bad: res.bad.slice(0, 8) };
@@ -2367,12 +2601,14 @@ function defineChecks() {
   def('theme-toggles', async ({ page }) => {
     const v0 = await page.evaluate(() => window.OSCILLA.viz.paletteVersion);
     await page.click('#osc-theme-toggle');
-    await sleep(150);
-    const light = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme,
-      bg: getComputedStyle(document.body).backgroundColor, pv: window.OSCILLA.viz.paletteVersion }));
+    const light = await H.until(() => page.evaluate(() => ({
+      theme: document.documentElement.dataset.theme,
+      bg: getComputedStyle(document.body).backgroundColor, pv: window.OSCILLA.viz.paletteVersion,
+    })), (x) => x.theme === 'light' && x.pv > v0);
     await page.click('#osc-theme-toggle');
-    await sleep(150);
-    const dark = await page.evaluate(() => document.documentElement.dataset.theme);
+    const dark = await H.until(() => page.evaluate(() => document.documentElement.dataset.theme),
+      (t) => t === 'dark');
+    await H.settled(page); // the colour transitions, before the next check reads colours
     const ok = light.theme === 'light' && dark === 'dark' && light.pv > v0;
     return { ok, light, dark };
   });
@@ -2380,13 +2616,11 @@ function defineChecks() {
   def('no-horizontal-overflow', async ({ page }) => {
     const res = {};
     for (const w of WIDTHS) {
-      await page.setViewportSize({ width: w, height: 900 });
-      await sleep(250);
+      await H.viewport(page, w, 900);
       res[w] = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth,
         cw: document.documentElement.clientWidth }));
     }
-    await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(200);
+    await H.viewport(page, 1536, 1024);
     const bad = Object.entries(res).filter(([, r]) => r.sw > r.cw + 1).map(([w]) => w);
     return { ok: !bad.length, bad, res };
   });
@@ -2394,8 +2628,7 @@ function defineChecks() {
   def('page-hide-releases-voice', async ({ page }) => {
     await H.focusBody(page);
     await page.keyboard.down(' ');
-    await sleep(300);
-    const playing = await page.evaluate(() => window.OSCILLA.app.playing);
+    const playing = await H.until(() => page.evaluate(() => window.OSCILLA.app.playing), Boolean);
     await page.evaluate(() => {
       Object.defineProperty(document, 'hidden', { value: true, configurable: true });
       Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
@@ -2415,26 +2648,24 @@ function defineChecks() {
     const res = {};
     for (const tab of ['spectrum', 'spectrogram', 'harmonics', 'signalPath', 'waveform']) {
       await page.click(`#osc-atab-${tab.toLowerCase()}`);
-      await sleep(250);
-      res[tab] = await page.evaluate(() => ({
+      // The tab is applied once the app names it and the host shows its view (main.js
+      // setAnalysisTab: harmonics and signalPath have their own, every other tab the scope).
+      const want = { harmonics: 'harmonicBars', signalPath: 'path' }[tab] || 'scope';
+      res[tab] = await H.until(() => page.evaluate((t) => ({
+        tab: window.OSCILLA.app.tabs.analysis === t,
         view: window.OSCILLA.host && window.OSCILLA.host.view,
         canvases: [...document.querySelectorAll('#osc-analysis-view canvas')]
           .filter((c) => c.getBoundingClientRect().height > 0).length,
-      }));
+      }), tab), (x) => x.tab && x.view === want && (tab !== 'spectrogram' || x.canvases > 0));
     }
     await page.selectOption('#osc-time-window', '20');
     const tw = await page.evaluate(() => window.OSCILLA.app.timeWindowMs);
-    await page.click('#osc-analysis-fullscreen');
-    await sleep(300);
-    const fs1 = await page.evaluate(() => !!(document.fullscreenElement
+    const fullscreen = () => page.evaluate(() => !!(document.fullscreenElement
       || document.querySelector('.osc-panel.is-fullscreen')));
+    await page.click('#osc-analysis-fullscreen');
+    const fs1 = await H.until(fullscreen, Boolean);
     await page.click('#osc-analysis-fullscreen').catch(() => {});
-    let fs2 = true;
-    for (let i = 0; i < 20 && fs2; i++) {
-      await sleep(100);
-      fs2 = await page.evaluate(() => !!(document.fullscreenElement
-        || document.querySelector('.osc-panel.is-fullscreen')));
-    }
+    const fs2 = await H.until(fullscreen, (v) => !v);
     await page.selectOption('#osc-time-window', '5');
     const ok = res.harmonics.view === 'harmonicBars' && res.signalPath.view === 'path'
       && res.waveform.view === 'scope' && res.spectrogram.canvases > 0 && tw === 20 && fs1 && !fs2;
@@ -2593,8 +2824,11 @@ function defineChecks() {
     await H.workspace(page, 'sequencer');
     await page.click('#osc-seq-play');
     out.seqPlaying = await U.poll(() => page.evaluate(() => ({ app: window.OSCILLA.app.seqPlaying,
-      label: document.querySelector('[data-osc="status.label"]').textContent })),
-    (s) => s.app && s.label === 'PLAYING', 'labs-basic: the sequence plays and the status says so');
+      label: document.querySelector('[data-osc="status.label"]').textContent,
+      want: window.OSCILLA.app.statusLabel,
+      green: document.querySelector('#osc-status').classList.contains('is-playing') })),
+    (s) => s.app && s.green && s.label === s.want,
+    'labs-basic: the sequence plays and the status says so');
     out.seqPeak = await U.poll(async () => +(await H.peak(page)).toFixed(4), (p) => p > 0.005,
       'labs-basic: the sequence sounds');
     await page.click('#osc-seq-stop');
@@ -3038,8 +3272,11 @@ function defineChecks() {
     await page.evaluate(() => window.OSCILLA.app.setFrequency(440));
     await U.latch(page);
     await step('a latched 440 Hz tone', (s) => s.voice && near(s.voice.f, 440, 0.5));
+    // The status bar's names (WAVEFORM_NAMES, PATTERN_NAMES of the source, Q104), read from it.
+    const names = await page.evaluate(() => ({ wave: window.OSCILLA.app.WAVEFORM_NAMES,
+      pattern: window.OSCILLA.app.PATTERN_NAMES }));
     const wave = (w) => step(`waveform ${w}`, (s) => s.waveform === w && s.voice
-      && s.voice.wave === w && new RegExp(w.slice(0, 3), 'i').test(s.sbWave || ''));
+      && s.voice.wave === w && !!names.wave[w] && (s.sbWave || '').includes(names.wave[w]));
     await page.click('#osc-wave-sawtooth');
     out.sawtooth = await wave('sawtooth');
     await page.click('#osc-wave-square');
@@ -3076,7 +3313,8 @@ function defineChecks() {
     await page.click('#osc-source-pattern');
     await page.selectOption('#osc-pattern-select', 'pulse');
     out.pattern = await step('pattern Pulse', (s) => s.sourceKind === 'pattern'
-      && s.pattern === 'pulse' && /pulse/i.test(s.sbPattern || ''));
+      && s.pattern === 'pulse' && !!names.pattern.pulse
+      && (s.sbPattern || '').includes(names.pattern.pulse));
     const param = page.locator('[data-osc="pattern.param"]').first();
     const key = await param.getAttribute('data-key');
     await param.fill('330');
@@ -3345,10 +3583,12 @@ function defineChecks() {
     return { ok, ...res };
   });
 
-  // The status-bar transport key (shown below 768 px) reads "Stop playback" while the sequence
+  // The status-bar transport key (shown below 768 px) reads STOP_NAME while the sequence
   // plays: one press (click or Enter) stops it and starts no instrument voice. Pressed inside
   // the poll window it still stops the sequence (the live state); its label returns to Play.
   def('status-key-stops-only', async ({ page }) => {
+    // the status Play's name while something sounds (ui/workbench.js statusPlayName, C030)
+    const STOP_NAME = 'Zastavit přehrávání';
     const res = {};
     const st = () => page.evaluate(() => {
       const a = window.OSCILLA.app;
@@ -3360,7 +3600,7 @@ function defineChecks() {
     const quiet = (what) => until(async () => {
       const s = await st();
       return !s.editor && !s.mirror && !s.instrument && !s.voice && s.nodes === 0
-        && s.label !== 'Stop playback' ? s : null;
+        && s.label !== STOP_NAME ? s : null;
     }, { ms: 6000, what });
     await page.setViewportSize({ width: 390, height: 844 });
     try {
@@ -3370,8 +3610,8 @@ function defineChecks() {
         await page.click('#osc-seq-play');
         const before = await until(async () => {
           const s = await st();
-          return s.label === 'Stop playback' && s.editor ? s : null;
-        }, { ms: 6000, what: `status key (${how}) reads Stop playback while the sequence plays` });
+          return s.label === STOP_NAME && s.editor ? s : null;
+        }, { ms: 6000, what: `status key (${how}) reads ${STOP_NAME} while the sequence plays` });
         res[how] = { before };
         if (how === 'click') {
           await page.click('#osc-sb-play');
@@ -3380,7 +3620,7 @@ function defineChecks() {
           await page.keyboard.press('Enter');
         }
         res[how].after = await st();
-        res[how].quiet = await quiet(`status key (${how}): nothing sounds after Stop playback`);
+        res[how].quiet = await quiet(`status key (${how}): nothing sounds after the Stop`);
       }
       res.pollWindow = await seqPollWindow(page, 'status-key');
       res.pollWindow.quiet = await quiet('status key in the poll window: nothing sounds');
@@ -3388,7 +3628,7 @@ function defineChecks() {
       await page.setViewportSize({ width: 1536, height: 1024 });
       await seqDone(page);
     }
-    const pressed = (r) => r.before.label === 'Stop playback' && !r.after.editor
+    const pressed = (r) => r.before.label === STOP_NAME && !r.after.editor
       && !r.after.instrument && !r.after.voice && !!r.quiet;
     const pw = res.pollWindow;
     // pw.at.mirror may already be true: C002's claim sets the mirror in the play (see above).
@@ -3953,14 +4193,14 @@ function defineChecks() {
         return v.acting && v.source.shown && v.status.shown && v.fraction > 0.5 ? v : null;
       }, { ms: 5000, what: `the ceiling indicator shows under a +24 dB boost at ${w}x${h}` });
       r.on = { status: on.status, source: on.source, labelHidden: !on.label.shown,
-        fraction: +on.fraction.toFixed(3), setpointTitle: /setpoint/.test(on.title)
-          && /OUTPUT AT CEILING \(clipped\)/.test(on.title), scroll: on.scroll <= on.width };
+        fraction: +on.fraction.toFixed(3), setpointTitle: /Nastavené zesílení/.test(on.title)
+          && /VÝSTUP NA STROPU \(oříznuto\)/.test(on.title), scroll: on.scroll <= on.width };
       await page.evaluate(() => window.OSCILLA.labs.filter.update({ enabled: false }));
       const off = await until(async () => {
         const v = await view();
         return none(v) && v.label.shown ? v : null;
       }, { ms: 2000, what: `the ceiling indicator clears within 2 s of the boost removed (${w})` });
-      r.cleared = off.playing && !/clipped/.test(off.title);
+      r.cleared = off.playing && !/oříznuto/.test(off.title);
       r.unboosted = await holdQuiet(`the unboosted 1 kHz sine sounds 0.6 s at ${w}`);
       await page.evaluate(() => window.OSCILLA.app.stopNow());
       await until(async () => {
@@ -3970,7 +4210,7 @@ function defineChecks() {
       r.idleAfter = true;
       r.ok = r.idle && r.idleAfter && r.cleared && r.on.status.inBar && r.on.status.inView
         && r.on.source.inView && r.on.labelHidden && r.on.setpointTitle && r.on.scroll
-        && r.on.status.text === '\u26A0\uFE0E OUTPUT AT CEILING (clipped)'
+        && r.on.status.text === '\u26A0\uFE0E VÝSTUP NA STROPU (oříznuto)'
         && r.on.source.text === r.on.status.text && r.on.fraction > 0.5
         && r.unboosted.flagged === 0 && r.unboosted.polls > 1;
       res.sizes[`${w}x${h}`] = r;
@@ -4262,7 +4502,7 @@ function defineChecks() {
         a.notify('error', 'Gate error', 'A persistent error that must never cover a focused control.');
         a.notify('warning', 'Gate warning', 'A second notification.');
       });
-      await sleep(150);
+      await H.toasts(page, 2, `a11y-alerts-never-cover-focus at ${w} px`);
       await page.focus('.osc-skip');
       const seen = new Set();
       let steps = 0;
@@ -4273,9 +4513,15 @@ function defineChecks() {
         const r = await page.evaluate(() => {
           const a = document.activeElement;
           if (!a || a === document.body) return { body: true };
-          // The compact Studio's chips share a data-osc; their node or clip id tells them apart.
-          const key = a.id || (a.dataset.osc ? [a.dataset.osc, a.dataset.nodeId,
-            a.dataset.clipId].filter(Boolean).join(':') : a.outerHTML.slice(0, 60));
+          // One key per element: two toasts' dismiss buttons have the same markup, and with the
+          // sidebar's entries ahead of them (F002) the second one used to read as a repeat; the
+          // compact Studio's chips, which share a data-osc, are told apart the same way.
+          const ids = window.__oscFocusKeys || (window.__oscFocusKeys = new WeakMap());
+          if (!ids.has(a)) {
+            window.__oscFocusN = (window.__oscFocusN || 0) + 1;
+            ids.set(a, window.__oscFocusN);
+          }
+          const key = `${a.id || a.dataset.osc || a.tagName}#${ids.get(a)}`;
           const box = a.getBoundingClientRect();
           const region = document.querySelector('[data-osc="alerts"]');
           const inAlert = region.contains(a);
@@ -4294,8 +4540,7 @@ function defineChecks() {
       res[w] = { steps, distinct: seen.size, covered: covered.slice(0, 6) };
     }
     await page.evaluate(() => { window.OSCILLA.app.alerts = []; });
-    await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(150);
+    await H.viewport(page, 1536, 1024);
     const ok = Object.values(res).every((r) => !r.covered.length && r.distinct > 60);
     return { ok, res };
   }, { timeoutMs: 240000 }); // four widths, ~100 focus steps each, a frame wait per step
@@ -4306,25 +4551,42 @@ function defineChecks() {
       const a = document.activeElement;
       return !a || a === document.body ? 'BODY' : (a.id || a.dataset.osc || a.tagName);
     });
+    // Focus once the step's own change is done (`done(arg)`, run in the page) and focus has
+    // landed on a rendered element; on the deadline, wherever focus is then.
+    const settle = (done, arg) => H.until(async () => {
+      if (!(await page.evaluate(done, arg))) return null;
+      return page.evaluate(() => {
+        const el = document.activeElement;
+        if (!el || el === document.body || el.getBoundingClientRect().height === 0) return null;
+        return el.id || el.dataset.osc || el.tagName;
+      });
+    }, Boolean, 3000).then((v) => v || active());
+    const shown = (sel, what) => until(() => page.evaluate((q) => {
+      const el = document.querySelector(q);
+      return !!el && el.getBoundingClientRect().height > 0;
+    }, sel), { ms: 5000, what: `a11y-focus-never-body: ${what}` });
     // menu item that opens a dialog, closed with Escape -> back on the menu button
     await page.focus('#osc-overflow');
     await page.keyboard.press('Enter');
-    await sleep(100);
+    await shown('[data-osc="header.shortcuts"]', 'the overflow menu opens');
     await page.focus('[data-osc="header.shortcuts"]');
     await page.keyboard.press('Enter');
     await page.waitForSelector('#osc-dlg-help[open]', { timeout: 8000 });
     await page.keyboard.press('Escape');
-    await sleep(200);
-    out.menuDialog = await active();
+    // The close handler hands focus back on a timer (dialogs.js watchDialogs).
+    out.menuDialog = await settle(() => !document.querySelector('#osc-dlg-help').open);
     // menu item that only acts (PNG download) -> back on the menu button
     await page.focus('#osc-export');
     await page.keyboard.press('Enter');
-    await sleep(100);
+    await shown('[data-osc="export.png"]', 'the export menu opens');
     await page.focus('[data-osc="export.png"]');
     await Promise.all([page.waitForEvent('download', { timeout: 8000 }).catch(() => null),
       page.keyboard.press('Enter')]);
-    await sleep(200);
-    out.menuAction = await active();
+    // The menu closes after its action; focus is read once its item is hidden.
+    out.menuAction = await settle(() => {
+      const el = document.querySelector('[data-osc="export.png"]');
+      return !el || el.getBoundingClientRect().height === 0;
+    });
     // dismissing a notification
     await page.evaluate(() => {
       const a = window.OSCILLA.app;
@@ -4332,14 +4594,14 @@ function defineChecks() {
       a.notify('error', 'One', 'first');
       a.notify('error', 'Two', 'second');
     });
-    await sleep(100);
+    await H.toasts(page, 2, 'a11y-focus-never-body');
     await page.focus('[data-osc="alert"] button');
     await page.keyboard.press('Enter');
-    await sleep(150);
-    out.dismissFirst = await active();
+    const toastsLeft = (n) => document
+      .querySelectorAll('[data-osc="alerts"] .osc-toast').length === n;
+    out.dismissFirst = await settle(toastsLeft, 1);
     await page.keyboard.press('Enter');
-    await sleep(150);
-    out.dismissLast = await active();
+    out.dismissLast = await settle(toastsLeft, 0);
     // status-bar export while busy (aria-disabled, never disabled)
     await page.focus('#osc-act-export-audio');
     await Promise.all([page.waitForEvent('download', { timeout: 15000 }).catch(() => null),
@@ -4351,27 +4613,28 @@ function defineChecks() {
     await page.waitForSelector('#osc-dlg-save[open]', { timeout: 8000 });
     await page.fill('#osc-save-name', 'Focus gate');
     await page.keyboard.press('Enter');
-    await sleep(250);
-    out.saveDialog = await active();
+    out.saveDialog = await settle(() => !document.querySelector('#osc-dlg-save').open);
     // deleting the preset from the Presets view (two key presses)
     await H.workspace(page, 'presets');
     await page.click('[data-osc="presets.tab"][data-value="custom"]');
     await page.focus('[data-osc="presets.delete"]');
     await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
-    await sleep(200);
-    out.presetDelete = await active();
+    out.presetDelete = await settle(() => window.OSCILLA.app.customPresets
+      .every((p) => p.name !== 'Focus gate'));
     // a Learn demo hides the Learn view
     await H.workspace(page, 'learn');
     await page.focus('[data-osc="learn.demo"]');
     await page.keyboard.press('Enter');
-    await sleep(300);
-    out.learnDemo = await active();
+    out.learnDemo = await settle(() => window.OSCILLA.app.workspace === 'playground');
     // microphone toggle (fails or prompts quickly; never disables itself)
     await page.focus('#osc-mic-toggle');
     await page.keyboard.press('Enter');
-    await sleep(400);
-    out.micToggle = await active();
+    // The request ends either way: a stream (fake device) or an error (none, or refused).
+    out.micToggle = await settle(() => {
+      const m = window.OSCILLA.labs.mic;
+      return !!m && (m.active || !!m.error);
+    });
     await page.evaluate(() => { const m = window.OSCILLA.labs.mic; if (m && m.active) m.stop(); });
     await page.evaluate(() => { window.OSCILLA.app.alerts = []; window.OSCILLA.app.customPresets = []; });
     await H.workspace(page, 'playground');
@@ -4385,7 +4648,11 @@ function defineChecks() {
     const res = {};
     const states = {
       READY: () => {},
-      PLAYING: async () => { await H.continuous(page, true); await H.spaceDown(page); await sleep(250); },
+      PLAYING: async () => {
+        await H.continuous(page, true);
+        await H.spaceDown(page);
+        await H.playing(page, 'a11y-header-no-overlap-narrow: Space plays');
+      },
       SUSPENDED: () => page.evaluate(() => { window.OSCILLA.app.status = 'SUSPENDED'; }),
       RELEASING: () => page.evaluate(() => { window.OSCILLA.app.status = 'RELEASING'; }),
     };
@@ -4393,11 +4660,17 @@ function defineChecks() {
       await page.setViewportSize({ width: w, height: 800 });
       for (const [name, enter] of Object.entries(states)) {
         await enter();
-        await sleep(150);
+        // The page shows the state once the status bar's label is the one the app builds for
+        // it (one Alpine flush renders the header with it); then its transitions end.
+        await until(() => page.evaluate(() => document.querySelector('[data-osc="status.label"]')
+          .textContent === window.OSCILLA.app.statusLabel), { ms: 5000,
+          what: `a11y-header-no-overlap-narrow: ${w} px shows ${name}` });
+        await H.settled(page);
         const r = await page.evaluate(() => {
-          const header = document.querySelector('.osc-header');
+          const header = document.querySelector('[role="banner"]');
           const hb = header.getBoundingClientRect();
-          const parts = [...header.querySelectorAll('.osc-brand, .osc-nav, .osc-header-actions > *')]
+          const parts = [...header.querySelectorAll('[data-osc="header.menu"], '
+            + '[data-osc="header.brand"], [data-osc="header.actions"] > *')]
             .filter((el) => el.getBoundingClientRect().width > 0);
           const boxes = parts.map((el) => ({ el: el.className.split(' ')[0] || el.tagName, b: el.getBoundingClientRect() }));
           const overlaps = [];
@@ -4419,8 +4692,7 @@ function defineChecks() {
         await H.continuous(page, false);
       }
     }
-    await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(150);
+    await H.viewport(page, 1536, 1024);
     const bad = Object.entries(res).filter(([, r]) => r.overlaps.length || r.outside.length || r.scroll);
     return { ok: !bad.length, bad: Object.fromEntries(bad.slice(0, 6)) };
   });
@@ -4428,8 +4700,7 @@ function defineChecks() {
   def('a11y-bars-cover-no-target', async ({ page }) => {
     const res = {};
     for (const [w, h] of [[320, 640], [375, 812], [768, 900], [1024, 768], [1280, 800], [1536, 1024]]) {
-      await page.setViewportSize({ width: w, height: h });
-      await sleep(250);
+      await H.viewport(page, w, h);
       res[`${w}x${h}`] = await page.evaluate(() => {
         const main = document.getElementById('osc-main');
         main.scrollTop = 0;
@@ -4462,7 +4733,7 @@ function defineChecks() {
             if (!hit || el.contains(hit) || hit.contains(el)) continue;
             const label = hit.closest('label');
             if (label && (label.control === el || label.contains(el))) continue;
-            const bar = hit.closest('.osc-statusbar, .osc-header, [data-osc="alerts"]');
+            const bar = hit.closest('.osc-statusbar, [role="banner"], [data-osc="alerts"]');
             if (bar && !bar.contains(el)) {
               bad.push(`${el.id || el.dataset.osc || el.tagName} under ${bar.className.split(' ')[0]}`);
               break;
@@ -4472,8 +4743,7 @@ function defineChecks() {
         return { tested, bad: bad.slice(0, 8), count: bad.length };
       });
     }
-    await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(150);
+    await H.viewport(page, 1536, 1024);
     const ok = Object.values(res).every((r) => r.count === 0 && r.tested > 10);
     return { ok, res };
   });
@@ -4500,11 +4770,13 @@ function defineChecks() {
           await H.workspace(page, 'playground');
         } else {
           await H.workspace(page, 'learn');
-          await page.locator('[data-osc="learn.demo"]', { hasText: 'Octave steps 125 Hz' }).click();
+          await page.locator('[data-osc="learn.demo"]', { hasText: 'Oktávové kroky 125 Hz' }).click();
           await page.waitForFunction(() => window.OSCILLA.app.workspace === 'playground', null,
             { timeout: 8000 });
         }
-        await sleep(100);
+        // The preset or demo has applied its steps once the field shows them.
+        await H.until(() => page.evaluate((sel) => document.querySelector(sel).value, steps),
+          (v) => v === OCT.join(', '));
         const r = await page.evaluate((sel) => {
           const a = window.OSCILLA.app;
           const plan = a.currentPlan();
@@ -4553,7 +4825,7 @@ function defineChecks() {
         a.alerts = [];
         a.notify('error', 'Gate error', 'Persistent: it must never cover a focused control.');
       });
-      await sleep(150);
+      await H.toasts(page, 1, `a11y-focus-never-obscured at ${w} px`);
       for (const key of KEYS) {
         await page.evaluate(() => { document.getElementById('osc-main').scrollTop = 0; });
         if (key.includes('Shift')) await page.evaluate(focusLastTabStop);
@@ -4575,8 +4847,7 @@ function defineChecks() {
       }
     }
     await page.evaluate(() => { window.OSCILLA.app.alerts = []; });
-    await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(150);
+    await H.viewport(page, 1536, 1024);
     const ok = Object.values(res).every((r) => !r.count && r.distinct > 60);
     return { ok, res };
   }, { timeoutMs: 240000 });
@@ -4616,8 +4887,7 @@ function defineChecks() {
       await H.frames(page, 3);
       res[w] = { afterDismiss, afterReopen: await focused() };
     }
-    await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(150);
+    await H.viewport(page, 1536, 1024);
     const ok = Object.values(res).every((r) => r.afterDismiss === 'safety.reopen'
       && r.afterReopen === 'safety.dismiss');
     return { ok, res };
@@ -4756,8 +5026,8 @@ function defineChecks() {
       engineDetached: !c.engineCtx && c.engineMicNodes === 0 && !c.engineAttachment,
       tracksEnded: out.closedTracks.length > 0 && out.closedTracks.every((t) => t === 'ended'),
       labOffAfterClose: c.active === false && c.hasAnalyser === false,
-      buttonOffAfterClose: c.pressed === 'false' && c.label === 'Use microphone',
-      reasonStated: /audio context was closed/.test(c.error) && c.detected === c.error,
+      buttonOffAfterClose: c.pressed === 'false' && c.label === 'Zapnout mikrofon',
+      reasonStated: /kontext byl uzavřen/.test(c.error) && c.detected === c.error,
       restartOnNewContext: r.active === true && r.newCtx && r.analyserOnEngineCtx
         && r.pressed === 'true' && r.error === '',
       // The user's own Stop states no engine loss (review F1 of #289): the engine emits its
@@ -4765,7 +5035,7 @@ function defineChecks() {
       // call would read "The audio engine disconnected the microphone" here.
       stopAfterRestart: st.active === false && st.pressed === 'false'
         && st.engineMicNodes === 0 && st.error === ''
-        && st.detected === 'UNAVAILABLE (microphone off)',
+        && st.detected === 'NEDOSTUPNÉ (mikrofon vypnutý)',
       noPageErrors: errors.length === errorsBefore,
     };
     const ok = Object.values(v).every(Boolean);
@@ -4841,24 +5111,40 @@ function defineChecks() {
   // the next row and never scroll horizontally, in every status state, with and without the
   // microphone on (WebKit: without only, it has no fake capture device).
   def('a11y-phone-bars-every-state', async ({ page, browserName }) => {
-    const label = () => page.evaluate(() => document.querySelector('[data-osc="status.label"]')
-      .textContent.trim());
+    // The label shown, the label the status bar builds for the state (statusLabel, in the app's
+    // language) and the state itself: each case is checked by its state, not by its wording.
+    const label = () => page.evaluate(() => {
+      const a = window.OSCILLA.app;
+      return { shown: document.querySelector('[data-osc="status.label"]').textContent.trim(),
+        want: a.statusLabel, status: a.status, playing: !!a.playing, releasing: !!a.releasing,
+        sounding: !!a.anySounding };
+    });
+    /** Whether the app is in the state the case is named after. */
+    const IS = {
+      READY: (s) => s.status === 'READY' && !s.sounding,
+      PLAYING: (s) => s.playing && !s.releasing,
+      RELEASING: (s) => s.playing && s.releasing,
+      SUSPENDED: (s) => s.status === 'SUSPENDED',
+      STOPPED: (s) => s.status === 'STOPPED' && !s.sounding,
+      ERROR: (s) => s.status === 'ERROR',
+    };
     const set = (s) => page.evaluate((x) => { window.OSCILLA.app.status = x; }, s);
     const states = {
       READY: () => set('READY'),
       PLAYING: async () => {
         await H.continuous(page, true);
         await H.spaceDown(page);
-        await sleep(250);
+        await H.playing(page, 'phone-bars: Space plays');
       },
       RELEASING: async () => {
         // a release longer than the hard limit is dropped (the voice ends sooner on its own)
         await H.continuous(page, true);
         await page.evaluate(() => window.OSCILLA.app.setEnv('release', '3000'));
         await H.spaceDown(page);
-        await sleep(250);
+        await H.playing(page, 'phone-bars: Space plays before its release');
         await page.keyboard.up(' ');
-        await sleep(100);
+        await until(() => page.evaluate(() => !!window.OSCILLA.app.releasing), { ms: 5000,
+          what: 'phone-bars: letting go of Space starts the 3 s release' });
       },
       SUSPENDED: () => set('SUSPENDED'),
       STOPPED: () => set('STOPPED'),
@@ -4880,32 +5166,46 @@ function defineChecks() {
       RUN.skip(browserName, 'phone-bars-with-microphone', 'no fake capture device in this browser');
     }
     const res = {};
+    const wrapped = {};
     for (const mic of mics) {
       if (mic) {
         await page.evaluate(() => window.OSCILLA.labs.mic.start());
         await page.waitForFunction(() => window.OSCILLA.labs.mic.active, null, { timeout: 5000 });
       }
       for (const w of [320, 360, 375]) {
-        await page.setViewportSize({ width: w, height: 700 });
-        await sleep(150);
+        await H.viewport(page, w, 700);
         for (const [name, enter] of Object.entries(states)) {
           await enter();
           await H.frames(page);
-          const shown = await label();
+          const st = await label();
           const r = await page.evaluate(phoneBars);
-          res[`${w}/${name}${mic ? '/mic' : ''}`] = { shown, bad: r.bad };
+          res[`${w}/${name}${mic ? '/mic' : ''}`] = { shown: st.shown, want: st.want,
+            state: IS[name](st), bad: r.bad };
+          for (const x of r.wrapped) {
+            const k = `${x.t} (${w}${mic ? '/mic' : ''})`;
+            const was = wrapped[k];
+            wrapped[k] = { below: x.top, overMax: Math.max(x.over, was ? was.overMax : -Infinity),
+              cases: (was ? was.cases : 0) + 1 };
+          }
           await reset();
         }
       }
       if (mic) await page.evaluate(() => window.OSCILLA.labs.mic.stop());
     }
     await page.evaluate(() => { window.OSCILLA.app.alerts = []; });
-    await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(150);
-    const bad = Object.entries(res).filter(([k, r]) => r.bad.length
-      || r.shown !== k.split('/')[1]);
-    return { ok: !bad.length, cases: Object.keys(res).length,
-      bad: Object.fromEntries(bad.slice(0, 6)) };
+    await H.viewport(page, 1536, 1024);
+    const bad = Object.entries(res).filter(([, r]) => r.bad.length || !r.state
+      || !r.shown || r.shown !== r.want);
+    // every state shows a label of its own, at every width, with and without the microphone
+    const rows = new Map();
+    for (const [k, r] of Object.entries(res)) {
+      const row = k.split('/').filter((x, i) => i !== 1).join('/');
+      rows.set(row, (rows.get(row) || new Set()).add(r.shown));
+    }
+    const merged = [...rows].filter(([, set]) => set.size !== Object.keys(states).length)
+      .map(([row, set]) => `${row}: ${[...set].join(', ')}`);
+    return { ok: !bad.length && !merged.length, cases: Object.keys(res).length, merged,
+      bad: Object.fromEntries(bad.slice(0, 6)), wrapped };
   });
 
   // About: the last primary nav item, keyboard-operable, a native full-width view whose links
@@ -4927,7 +5227,11 @@ function defineChecks() {
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('#osc-app').dataset.mode === 'about',
       null, { timeout: 8000 });
-    await sleep(200);
+    await until(() => page.evaluate(() => {
+      const v = document.getElementById('osc-view-about');
+      return !!v && v.getBoundingClientRect().height > 0;
+    }), { ms: 5000, what: 'about: the About view is laid out' });
+    await H.settled(page);
     res.view = await page.evaluate(() => {
       const q = (s) => document.querySelector(s);
       const view = q('#osc-view-about');
@@ -4977,8 +5281,8 @@ function defineChecks() {
     }), { ms: 5000, what: 'About: Later unfolds' });
     await page.click('[data-osc="about.next.later-toggle"]');
     const same = (list, want) => list.length === want.length
-      && want.every((m, i) => list[i].id === m.id && list[i].text.includes(m.title)
-        && list[i].text.includes(`${m.done} of ${m.required} done`));
+      && want.every((m, i) => list[i].id === m.id && list[i].text.startsWith(m.title)
+        && list[i].text.endsWith(`${m.done} of ${m.required} issues done`));
     res.roadmapOk = roadmap.length > 0 && same(v.next, folded)
       && v.laterToggle.expanded === 'false'
       && v.laterToggle.text === `Show the ${later.length} later milestones`
@@ -4993,8 +5297,7 @@ function defineChecks() {
     // the evolution stations never overlap, and the links stay at least 24 px tall.
     res.widths = {};
     for (const w of WIDTHS) {
-      await page.setViewportSize({ width: w, height: 900 });
-      await sleep(200);
+      await H.viewport(page, w, 900);
       res.widths[w] = await page.evaluate(() => {
         const view = document.getElementById('osc-view-about');
         const vr = view.getBoundingClientRect();
@@ -5034,28 +5337,27 @@ function defineChecks() {
         return bad.slice(0, 6);
       });
     }
-    await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(150);
+    await H.viewport(page, 1536, 1024);
     // The overflow-menu entry opens the same workspace; leaving restores the product title.
     await H.workspace(page, 'playground');
     res.baseTitle = await page.evaluate(() => document.title);
     await page.click('#osc-overflow');
     await page.click('[data-osc="header.about"]');
-    await sleep(150);
-    res.menuMode = await page.evaluate(() => document.querySelector('#osc-app').dataset.mode);
+    res.menuMode = await H.until(() => page.evaluate(() => document.querySelector('#osc-app')
+      .dataset.mode), (m) => m === 'about');
     await H.workspace(page, 'playground');
     const external = (l, href) => l && l.href === href && l.target === '_blank'
       && /noopener/.test(l.rel) && /noreferrer/.test(l.rel);
     const ok = res.nav.last === 'nav.about'
       && (res.tabbedTo === 'nav.about' || browserName === 'webkit')
-      && v.shown && v.current === 'nav.about' && v.title === 'OSCILLA · About' && v.h2 === 1
-      && v.heading === 'About OSCILLA' && !v.anchors.length && v.traceHidden && v.othersHidden
+      && v.shown && v.current === 'nav.about' && v.title === 'OSCILLA · O aplikaci' && v.h2 === 1
+      && v.heading === 'O aplikaci OSCILLA' && !v.anchors.length && v.traceHidden && v.othersHidden
       && external(v.source, 'https://github.com/korczis/oscilla')
       && external(v.majordomus, 'https://majordomus.dev/')
       && v.email && v.email.href === 'mailto:korczis@gmail.com'
       && res.reducedMotionS < 0.01
       && Object.values(res.widths).every((b) => !b.length)
-      && res.menuMode === 'about' && !/About/.test(res.baseTitle)
+      && res.menuMode === 'about' && !/O aplikaci/.test(res.baseTitle)
       && res.roadmapOk && res.workspacesOk && res.headlineOk;
     return { ok, ...res };
   });
@@ -5187,6 +5489,242 @@ function defineChecks() {
     }
   });
 
+  // C051, one playing state: after each hand-over (the sequencer, then the Studio, then the
+  // sequencer again, then the instrument) the status bar, the scope's owner (the bridge), the
+  // bus and the Studio transport agree, read in one evaluate (one frame), within a named
+  // deadline: no 150 ms poll window in which they disagree.
+  def('one-playing-state', async ({ context, baseUrl }) => {
+    const p = await context.newPage();
+    const errs = [];
+    p.on('pageerror', (e) => errs.push(e.message));
+    const inPage = (fn, arg) => p.evaluate(fn, arg);
+    /** Every view of who plays, read in the same frame. */
+    const views = () => inPage(() => {
+      const O = window.OSCILLA;
+      const a = O.app;
+      return { bus: O.bus.owner(), playback: a.playback ? a.playback.owner : null,
+        seq: !!a.seqPlaying, studio: !!a.studioOwnsOutput(), instrument: !!a.playing,
+        scope: O.viz.state.outputOwner, label: a.statusLabel, pattern: a.statusPatternText,
+        sounding: !!a.anySounding, releasing: !!(a.playing && a.releasing), status: a.status };
+    });
+    // the status bar says it plays by its state (anySounding, its dot; no instrument release,
+    // no error or suspension, statusLabel's order), not by its wording
+    const agree = (want) => (v) => v.bus === want && v.playback === want && v.scope === want
+      && v.seq === (want === 'sequencer') && v.studio === (want === 'studio')
+      && v.instrument === (want === 'instrument') && v.sounding && !v.releasing
+      && v.status !== 'ERROR' && v.status !== 'SUSPENDED';
+    const res = {};
+    const settle = async (want, what) => {
+      try {
+        return await until(async () => {
+          const v = await views();
+          return agree(want)(v) ? v : null;
+        }, { ms: 6000, what: `one-playing-state: ${what}` });
+      } catch (e) {
+        if (!(e instanceof WaitTimeout)) throw e;
+        return { timedOut: true, ...(await views()) };
+      }
+    };
+    try {
+      await p.goto(baseUrl, { waitUntil: 'load' });
+      await H.ready(p);
+      await inPage(() => window.OSCILLA.app.setWorkspace('sequencer'));
+      await until(() => inPage(() => document.querySelector('#osc-app').dataset.mode
+        === 'sequencer'), { ms: 8000, what: 'one-playing-state: the Sequencer opens' });
+      await p.click('#osc-seq-play');
+      res.sequencer = await settle('sequencer', 'the sequence plays, every view says so');
+      await inPage(() => window.OSCILLA.app.studioPlay());
+      res.studio = await settle('studio', 'Studio PLAY takes over, every view says so');
+      await p.click('#osc-seq-play');
+      res.sequencerAgain = await settle('sequencer', 'the sequence takes it back');
+      await inPage(() => {
+        window.OSCILLA.app.setContinuous(true);
+        window.OSCILLA.app.toggleLatch();
+      });
+      res.instrument = await settle('instrument', 'the instrument takes over');
+      await inPage(() => window.dispatchEvent(new Event('pagehide'))); // leave nothing playing
+      const failed = Object.keys(res).filter((k) => res[k].timedOut);
+      if (errs.length) failed.push('pageerror');
+      return { ok: failed.length === 0, failed, errs, ...res };
+    } finally {
+      await p.close({ runBeforeUnload: false }).catch(() => {});
+    }
+  });
+
+  // C050, one stop path: each player is started, then stopped by Escape, a page hide and (for
+  // the instrument and the sequencer, the owners the status-bar key stops, ADR 0050) the
+  // status-bar stop; after each stop the page waits, against a named deadline, for nothing
+  // playing: no bus owner, no sequence, no Studio, no note, an engine census of 0.
+  def('stop-path-one-stopall', async ({ context, baseUrl }) => {
+    const p = await context.newPage();
+    const errs = [];
+    p.on('pageerror', (e) => errs.push(e.message));
+    const inPage = (fn, arg) => p.evaluate(fn, arg);
+    const workspace = async (ws) => {
+      await inPage((w) => window.OSCILLA.app.setWorkspace(w), ws);
+      await until(() => inPage((w) => document.querySelector('#osc-app').dataset.mode === w, ws),
+        { ms: 8000, what: `stop-path-one-stopall: the ${ws} workspace opens` });
+    };
+    /** What still plays, from each owner and the engine's own census. */
+    const sounding = () => inPage(() => {
+      const O = window.OSCILLA;
+      const a = O.app;
+      return { owner: O.bus.owner(), instrument: !!a.playing,
+        sequence: !!O.labs.sequencer.editor.playing, studio: !!a.studioOwnsOutput(),
+        notes: O.engine.noteCount, nodes: O.engine.activeNodeCount,
+        seqSources: O.labs.sequencer.editor.stats().activeSourceCount };
+    });
+    const silent = (s) => s.owner === null && !s.instrument && !s.sequence && !s.studio
+      && s.notes === 0 && s.nodes === 0 && s.seqSources === 0;
+    const settle = async (pred, what) => {
+      try {
+        return await until(async () => { const s = await sounding(); return pred(s) ? s : null; },
+          { ms: 6000, what: `stop-path-one-stopall: ${what}` });
+      } catch (e) {
+        if (!(e instanceof WaitTimeout)) throw e;
+        return { timedOut: true, ...(await sounding()) };
+      }
+    };
+    const PLAYERS = {
+      instrument: { ws: 'playground', start: () => inPage(() => {
+        window.OSCILLA.app.setContinuous(true);
+        window.OSCILLA.app.toggleLatch();
+      }), on: (s) => s.instrument },
+      sequencer: { ws: 'sequencer', start: () => p.click('#osc-seq-play'),
+        on: (s) => s.sequence },
+      studio: { ws: 'studio', start: () => inPage(() => window.OSCILLA.app.studioPlay()),
+        on: (s) => s.studio },
+      synth: { ws: 'synth', start: () => inPage(() => window.OSCILLA.app.synthArm()),
+        on: (s) => s.studio },
+      // K247: a held key plays the one instrument, the Studio transport (its claim), not an
+      // engine voice of the Playground's own.
+      notes: { ws: 'playground', start: async () => {
+        await p.locator('[data-osc="keyboard.readout"]').click();
+        await p.keyboard.down('KeyA');
+      }, on: (s) => s.studio, after: () => p.keyboard.up('KeyA') },
+    };
+    const STOPS = {
+      escape: () => p.keyboard.press('Escape'),
+      pagehide: () => inPage(() => window.dispatchEvent(new Event('pagehide'))),
+      // the status-bar key's own action (the key shows at narrow widths; status-key-stops-only)
+      'status-stop': () => inPage(() => window.OSCILLA.app.statusPlay()),
+    };
+    const res = {};
+    try {
+      await p.goto(baseUrl, { waitUntil: 'load' });
+      await H.ready(p);
+      for (const [stop, doStop] of Object.entries(STOPS)) {
+        for (const [name, pl] of Object.entries(PLAYERS)) {
+          if (stop === 'status-stop' && !['instrument', 'sequencer'].includes(name)) continue;
+          const key = `${name}/${stop}`;
+          await workspace(pl.ws);
+          await pl.start();
+          const on = await settle(pl.on, `${key}: the ${name} plays`);
+          await doStop();
+          const off = await settle(silent, `${key}: nothing plays and the census is 0`);
+          if (pl.after) await pl.after();
+          res[key] = { on: !on.timedOut, off: !off.timedOut, left: off.timedOut ? off : null };
+        }
+      }
+      const failed = Object.keys(res).filter((k) => !res[k].on || !res[k].off);
+      if (errs.length) failed.push('pageerror');
+      return { ok: failed.length === 0, failed, errs, res };
+    } finally {
+      await p.close({ runBeforeUnload: false }).catch(() => {});
+    }
+  });
+
+  // C037, the playback bus: each player is started through its own entry (a latched tone, the
+  // sequencer's Play, Studio PLAY, the Synth's Arm, a held computer key, Listen on a riff) and
+  // the bus names it as the owner within a named deadline; after its stop the bus names nobody.
+  def('bus-names-each-player', async ({ context, baseUrl }) => {
+    const p = await context.newPage();
+    const errs = [];
+    p.on('pageerror', (e) => errs.push(e.message));
+    const inPage = (fn, arg) => p.evaluate(fn, arg);
+    const res = {};
+    /** The bus's owner, polled until it is `want` (null: nobody) or the named deadline. */
+    const owned = async (want, label) => {
+      try {
+        return await until(() => inPage((w) => {
+          const o = window.OSCILLA.bus.owner();
+          return o === w ? { owner: o } : null;
+        }, want), { ms: 6000, what: `bus-names-each-player: ${label}` });
+      } catch (e) {
+        if (!(e instanceof WaitTimeout)) throw e;
+        return { timedOut: true, owner: await inPage(() => window.OSCILLA.bus.owner()) };
+      }
+    };
+    const workspace = async (ws) => {
+      await inPage((w) => window.OSCILLA.app.setWorkspace(w), ws);
+      await until(() => inPage((w) => document.querySelector('#osc-app').dataset.mode === w, ws),
+        { ms: 8000, what: `bus-names-each-player: the ${ws} workspace opens` });
+    };
+    try {
+      await p.goto(baseUrl, { waitUntil: 'load' });
+      await H.ready(p);
+      // the instrument: a latched tone
+      await workspace('playground');
+      await inPage(() => {
+        window.OSCILLA.app.setContinuous(true);
+        window.OSCILLA.app.toggleLatch();
+      });
+      res.instrument = await owned('instrument', 'a latched tone is the instrument');
+      await inPage(() => window.OSCILLA.app.stopNow());
+      res.instrumentOff = await owned(null, 'the stopped tone gives the output back');
+      // the sequencer: its Play button
+      await workspace('sequencer');
+      await p.click('#osc-seq-play');
+      res.sequencer = await owned('sequencer', 'the sequencer\'s Play is the sequencer');
+      await inPage(() => window.OSCILLA.labs.sequencer.editor.stop());
+      res.sequencerOff = await owned(null, 'the stopped sequence gives the output back');
+      // the Studio: PLAY
+      await workspace('studio');
+      await inPage(() => window.OSCILLA.app.studioPlay());
+      res.studio = await owned('studio', 'Studio PLAY is the Studio');
+      await inPage(() => window.OSCILLA.app.studioStop());
+      res.studioOff = await owned(null, 'the stopped Studio gives the output back');
+      // the Synth: Arm (the Studio transport's claim)
+      await workspace('synth');
+      await inPage(() => window.OSCILLA.app.synthArm());
+      res.synth = await owned('studio', 'the Synth\'s Arm claims as the Studio');
+      await inPage(() => window.OSCILLA.app.synthDisarm());
+      res.synthOff = await owned(null, 'the disarmed Synth gives the output back');
+      // the notes: a held computer key in the Playground (armed there by default)
+      await workspace('playground');
+      await p.locator('[data-osc="keyboard.readout"]').click(); // a gesture, on no control
+      // K247: the key arms the one instrument, so the bus names the Studio transport's claim;
+      // the armed run holds the output after the key is up, until Escape (or leaving) ends it.
+      await p.keyboard.down('KeyA');
+      res.notes = await owned('studio', 'a held key arms the one instrument (the Studio claim)');
+      await p.keyboard.up('KeyA');
+      await p.keyboard.press('Escape');
+      res.notesOff = await owned(null, 'Escape ends the keys\' run and gives the output back');
+      // the riff audition: Listen in the patch library
+      await workspace('synth');
+      await inPage(() => window.OSCILLA.app.patchLibraryOpen());
+      const list = p.locator('[data-osc="library.list"]');
+      await until(() => list.isVisible(), { ms: 10000,
+        what: 'bus-names-each-player: the patch library opens' });
+      const inst = p.locator('[data-osc="library.instrument"]');
+      await until(async () => (await inst.locator('option[value="riffs"]').count()) === 1,
+        { ms: 10000, what: 'bus-names-each-player: the Riffs category is offered' });
+      await inst.selectOption('riffs');
+      const listen = p.locator('[data-osc="library.listen"]');
+      await listen.click();
+      res.audition = await owned('audition', 'Listen is the audition');
+      await listen.click();
+      res.auditionOff = await owned(null, 'the stopped Listen gives the output back');
+      const players = ['instrument', 'sequencer', 'studio', 'synth', 'notes', 'audition'];
+      const failed = players.flatMap((k) => [k, `${k}Off`])
+        .filter((k) => !res[k] || res[k].timedOut);
+      if (errs.length) failed.push('pageerror');
+      return { ok: failed.length === 0, failed, errs, ...res };
+    } finally {
+      await p.close({ runBeforeUnload: false }).catch(() => {});
+    }
+  });
+
   // C002 (finding coupling-1): while a measurement owns the output the sequencer is refused
   // exactly like the instrument, with the same notice, and the measurement goes on. The Studio
   // template Measurement Sweep hands the output to MEASURE from the Sequencer workspace, where
@@ -5237,7 +5775,7 @@ function defineChecks() {
         return O.engine.activeNodeCount === 0 && !O.app.measureOwnsOutput()
           && O.labs.sequencer.editor.stats().activeSourceCount === 0 ? true : null;
       }), { ms: 10000, what: 'seq-refused-during-measure: every node released after the abort' });
-      const REFUSAL = /^The output belongs to the measurement/;
+      const REFUSAL = /^Výstup patří měření/; // OUTPUT_REFUSAL (core/output-bus.js, Q104)
       const v = {
         opened: res.opened === true,
         owns: res.owns === true,

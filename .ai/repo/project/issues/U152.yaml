@@ -1,0 +1,25 @@
+id: U152
+milestone: M124
+serves:
+  - "one-instrument#see-what-sounds"
+title: "The XY pad's pointer release is proved with touch too, and xy-wiring.js's header matches padReleasePaths"
+slug: xy-pad-touch-release-proved-header-current
+priority: p3
+profile: implementation
+objective: "Review of #662 (verdict .ai/repo/reviews/662.yaml), findings R5 and R2. R5: the pointer half of U142 is proved with a desktop mouse only; a touch pointercancel on a hidden target is unmeasured. Add a browser check with a touch context (hasTouch, a pointercancel while the pad is hidden by a change of place) that the note ends. R2: src/js/synth/view/xy-wiring.js's header still lists owner in padReleasePaths' signature; correct the header (a guarded path: its own review verdict)."
+why: "A phone is the instrument's first target (project.a-phone-sounds); a release proved only with a mouse is not proved where it matters most."
+depends_on:
+  - "U149"
+scope:
+  - "src/js/synth/view/xy-wiring.js"
+  - "tests/browser/xy-pad.cjs"
+  - "tests/README.md"
+acceptance_criteria:
+  - "In chromium and webkit with a touch context, a pointercancel on the hidden pad after a change of place ends the note."
+  - "xy-wiring.js's header names padReleasePaths' real parameters."
+validation:
+  - "node tests/browser/xy-pad.cjs"
+  - "npm run verify"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-13

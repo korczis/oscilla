@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// suite-pace: shared (that a touch unlocks the context; no level or timing judged)
 // A phone sounds (owner report 2026-11-02: "on the phone it makes no sound").
 //
 // Browsers let a page start audio only inside a user activation, and for a touch the HTML
@@ -80,8 +81,9 @@ async function runOne(name) {
       (t) => t === 'playback', 'touch-audio: the page asks for a playback audio session');
     check('audio-session-playback', session.ok, `navigator.audioSession.type is ${session.last}`);
 
-    // One tap on a part of the page that starts nothing: only the unlock acts on it.
-    await page.tap('.osc-header');
+    // One tap on a part of the page that starts nothing: only the unlock acts on it (the page
+    // header's workspace name; the Pro shell, F002, replaced .osc-header).
+    await page.tap('[data-osc="page.title"]');
     const state = await pollFor(() => page.evaluate(() => {
       const ctx = window.OSCILLA.engine.ctx;
       return ctx ? ctx.state : 'none';

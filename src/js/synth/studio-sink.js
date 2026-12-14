@@ -8,15 +8,22 @@
 // plays notes, active() is null and the keys play the Playground voice as before (midi/notes.js
 // falls back when route() gives no sink). midi/ui.js routes the Studio workspace to it.
 //
+// V503: noteOn(note, velocity, { at }) and noteOff(note, { at }) take a context time `at` (the
+// call-and-response answer, planned on the audio clock); without it a note plays now.
+//
 //   createStudioSink({ get, setupAudio, ensureAudio, say, registry }) -> { noteOn, noteOff,
-//     allOff, active() -> this sink | null }   get() -> { handle, transport }, as the Synth's
+//     allOff, active() -> this sink | null, heldNotes() -> [{ note, node }] }   get()
+//     -> { handle, transport }, as the Synth's; heldNotes is a test and debug read of the held
+//     map: each note still held, on the node it went to, in the order pressed (K175, S18)
 
+import { forcedOff } from '../audio/gate.js';
 import { routedNode } from './picker.js';
 import { NODE_REGISTRY, playsNotes } from '../studio/registry.js';
 
 export const STUDIO_SINK_TEXT = Object.freeze({
-  none: 'Nothing in this Studio plays notes: add a Keys node or an engine to play from the keys.',
-  refused: 'A measurement owns the output: the keys play after it.',
+  none: 'V tomto Studiu nic nehraje noty: přidejte uzel Keys nebo engine, ať klávesy mají co hrát.',
+  refused: 'Výstup teď patří měření: klávesy zahrají, až skončí.',
+  unarmed: 'Studio se pro klávesy nespustilo: stiskněte Play nebo to zkuste znovu.',
 });
 
 export function createStudioSink({ get, setupAudio = () => {}, ensureAudio = () => {},
@@ -32,7 +39,7 @@ export function createStudioSink({ get, setupAudio = () => {}, ensureAudio = () 
     return { t: transport, m: handle ? handle.getModel() : null };
   };
 
-  function noteOn(note, velocity) {
+  function noteOn(note, velocity, { at } = {}) {
     const { t, m } = parts();
     if (!t || !m) return { ok: false, reason: 'no-audio' };
     const n = target(m);
@@ -45,23 +52,28 @@ export function createStudioSink({ get, setupAudio = () => {}, ensureAudio = () 
       const r = t.arm();
       if (!r || !r.ok) {
         const refusedByOwner = r && r.code === 'claim-refused';
-        say(refusedByOwner ? STUDIO_SINK_TEXT.refused : (r && r.reason) || '', true);
+        say(refusedByOwner ? STUDIO_SINK_TEXT.refused : (r && r.reason)
+          || STUDIO_SINK_TEXT.unarmed, true);
         return { ok: false, reason: refusedByOwner ? 'measurement' : (r && r.code) || 'arm' };
       }
     }
     // The same note pressed again after a re-route (98's R6): release it on the node it went
     // to first, so that node's note never hangs when the map moves on.
     const was = held.get(note);
-    if (was && was !== n.id) t.live(was, { kind: 'off', note });
+    if (was && was !== n.id) t.live(was, { kind: 'off', note, at });
     held.set(note, n.id);
-    return t.live(n.id, { kind: 'on', note, velocity });
+    const r = t.live(n.id, { kind: 'on', note, velocity, at });
+    if (r && r.ok === false && /range$/.test(r.code || '')) say(r.reason, true); // K060
+    if (r && r.owned) say(r.owned.reason); // K103: the timeline owns that gate while it plays
+    return r;
   }
 
-  function noteOff(note) {
+  function noteOff(note, info) {
     const { t, m } = parts();
     const id = held.has(note) ? held.get(note) : (t && m && (target(m) || {}).id);
     held.delete(note);
-    return t && id ? t.live(id, { kind: 'off', note }).ok : false;
+    return t && id ? t.live(id, { kind: 'off', note, forced: forcedOff(info),
+      at: info && info.at }).ok : false;
   }
 
   function allOff() {
@@ -75,18 +87,12 @@ export function createStudioSink({ get, setupAudio = () => {}, ensureAudio = () 
     return count;
   }
 
-  /** Leaving the Studio (21's R2): every live note off and an armed-only run disarmed, so the
-   *  transport no longer owns the output; a run the user started with PLAY is left alone. */
-  function leave() {
-    const { t } = parts();
-    held.clear();
-    if (!t || !t.armed) return false;
-    allOff();
-    t.disarm();
-    return true;
-  }
+  /** A test and debug read (synthDebug().sinkHeld, midi.cjs keyboard-studio-held; not a
+   *  contract): each note still held, on the node it went to, in the order pressed. A key down
+   *  across a place change stays in it until its release (K175, S18; U133). */
+  const heldNotes = () => [...held].map(([note, node]) => ({ note, node }));
 
-  const sink = { noteOn, noteOff, allOff, leave };
+  const sink = { noteOn, noteOff, allOff, heldNotes };
   sink.active = () => {
     const { handle } = get();
     return handle && target(handle.getModel()) ? sink : null;

@@ -7,7 +7,7 @@ description: Every surface's interface (shell, panels, dialogs, controls) is Flo
 statement: The interface of every surface, Studio included, is built from Flowbite Pro on Tailwind (project.ui-uses-flowbite-pro, ADR 0061), themed with OSCILLA's palette in dark and light; the domain views (charts, Signal Path, the Studio graph, nodes, cables and timeline, the spectrogram, meters and readouts) keep their meaning, the Signal Path grammar, the dataviz rules and tabular numerals as the content of Pro cards; no surface carries the brand mark, logo, product name, product colourway, panel layout, traced face or other trade dress of any product, and no surface uses another UI kit or a flow-editor theme; every surface may carry a restrained old-school modular hardware treatment (jacks with nuts, plugs on cable ends, cables with sag, sheen and shadow, screws, wooden cheeks, brushed or anodised metal plates, a subtle surface texture, LED glow; never rivets), drawn only by the one synth-theme layer, in which every colour is an OSCILLA token, every texture is procedural (CSS, SVG or token-driven) and never a bitmap, nothing animates a gradient or uses glassmorphism, no glow but on an LED that shows real state, motion honours prefers-reduced-motion, and no lamp, needle or scale implies a measurement, a calibration or a dB SPL figure the engine has not produced; and with the logo hidden the screen still obviously belongs to OSCILLA.
 status: active
 class: blocking
-depends_on: [project.no-fake-science@2]
+depends_on: [project.no-fake-science@3]
 tags: [design, visual, studio, synth, v4, flowbite]
 x-majordomus:
   tests: [tests/unit/visual-identity-lock-v4.test.mjs, tests/unit/ui-flowbite-pro.test.mjs, tests/unit/synth-panel-tokens.test.mjs, tests/unit/synth-wording.test.mjs]
@@ -203,11 +203,12 @@ is a review rejection even when every functional test passes.
   "analog", "vintage", "warm" or "fat" claim in the Synth's code, markup or Learn copy.
 - `npm run test:visual`, in the release gate and CI's visual job (ADR 0029): a pixel
   regression, beyond the accepted tolerance, of a view with an accepted reference
-  (`scripts/visual-gate.mjs`, `scripts/visual-measure.mjs`, `scripts/visual-studio.mjs`;
+  (`scripts/visual-gate.mjs`, `scripts/visual-measure.mjs`, `scripts/visual-studio.mjs`,
+  `scripts/visual-synth.mjs` for the Synth panel and bay in both themes, desktop and phone;
   regions and values under `tests/visual/`). A re-skinned view gets a new reference, and
   accepting it, with its reason, is the review.
-- `tests/browser/synth.cjs` check `s-look` (in `npm run test:studio`: CI's studio job and the
-  release gate): on the rendered Synth panel, in the dark and the light theme, no legacy `svg`
+- `tests/browser/synth.cjs` check `s-look` (in `npm run test:synth`, which CI's studio job runs
+  after `test:studio`, and the release gate): on the rendered Synth panel, in the dark and the light theme, no legacy `svg`
   stroke on a jack or a plate, every jack ring and every cable colour at 3:1 or more on the
   bay card, every plate label at 4.5:1 or more on its plate, a keyboard-focused jack's ring
   shown, and a card that folds with `aria-expanded`. A re-skinned surface outside the Synth

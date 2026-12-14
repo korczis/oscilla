@@ -5,11 +5,14 @@ kind: rule
 title: Risky changes merge only with a recorded review verdict for the reviewed content
 description: A pull request that changes a guarded path merges only with a committed verdict file that says merge, names the reviewer, records the digest of the guarded content the pull request changes and lists no open P0 or P1 finding.
 statement: A pull request touching src/js/audio, src/js/analysis, src/js/experiments, src/js/studio, src/js/synth, src/js/measurement, src/js/calibration, src/js/core/storage*, src/js/core/safety*, src/js/ui/measure.js, src/js/ui/measure/, src/js/ui/experiments.js, src/js/ui/findings.js, scripts/release-*, the build, pack, stamp and deploy-verification scripts (scripts/build*, scripts/pack-single-file.mjs, scripts/stamp-build.mjs, scripts/verify-deploy.mjs, scripts/verify-dist.mjs), the release rules' tests (tests/unit/release-*, tests/unit/version-authority.test.mjs, tests/browser/live-smoke.cjs), anything under .github/, or the programs and tests that enforce the process rules (scripts/review-verdict.mjs, scripts/fail-first.mjs, scripts/ci-workflow-rules.mjs, scripts/yaml-subset.mjs, their tests under tests/unit/ and tests/unit/fixtures/git-repo.mjs) merges only with .ai/repo/reviews/<pr>.yaml carrying `verdict: merge`, the reviewer session, a `content` equal to the SHA-256 of the guarded paths the pull request changes against its merge base (mode, blob and name of each, as merged with the base branch for the run), and no finding of severity P0 or P1 with status open; a train (a train/ branch or title, or a body with a member table) merges only when each member's own verdict at its head, where one exists, says merge, or the train's verdict judges that member by name under `members`; the guarded list that applies is the base branch's, the verdict is written by a reviewer who did not build the change, and a pull request is bound from the first CI run of a head that contains this rule's job.
-status: active
+status: deprecated
 class: blocking
 depends_on: []
 tags: [ci, process, review]
 ---
+
+> Deprecated on 2026-12-13: superseded by `review-verdict.v3.md`, which adds
+> `tests/unit/ci-main-browser-gate.test.mjs` to the guarded paths (plan issue R069).
 
 # Version 2 (2026-11-03)
 
@@ -157,18 +160,21 @@ What it cannot see:
   two together: whether they still work together is what the suites of the same run are
   for, not this rule.
 - A pull request whose last green run is older than `main`. Protection on `main` requires
-  the `gate` check and, by the owner's decision of 2026-10-30, no longer an up-to-date branch
-  (`contexts: [gate]`, `strict: false`; read it with
-  `gh api repos/korczis/oscilla/branches/main/protection -q .required_status_checks`). A run
-  judges GitHub's merge of the head into `main` as `main` stood when the run started, with
-  the guarded list and program `origin/main` held then. The pull request merges on that run
-  however old it is, so what lands on `main` after it does not judge it: a path added to
+  the `gate` check and an up-to-date branch (`contexts: [gate]`, `strict: true`; it was
+  relaxed on 2026-10-30 and is strict again; read it with
+  `gh api repos/korczis/oscilla/branches/main/protection -q .required_status_checks`), so a
+  pull request merges only on a run of a head that contains `main` as it stands. While the
+  relaxation held, a run judged GitHub's merge of the head into `main` as `main` stood when
+  the run started, with the guarded list and program `origin/main` held then, and the pull
+  request merged on that run however old it was, so what landed on `main` after it did not
+  judge it: a path added to
   `GUARDED`, a change to this rule or its program, and a guarded file that `main` changed
   under the reviewed one (the reviewer never saw the two together, and no suite ran them
   together either). Nothing judges the pull request later: this job runs only for a pull
-  request, `ci.yml` does not run on a push to `main`, and a later pull request's run judges
-  only the guarded paths that pull request changes. Merging `main` into the branch starts a
-  run that does; nothing requires it.
+  request (and, since ADR 0083, for its merge-queue entry on `merge_group`, once the owner's
+  ruleset requires the queue), `ci.yml` does not run on a push to `main`, and a later pull
+  request's run judges only the guarded paths that pull request changes. Merging `main` into
+  the branch started a run that did, and while the relaxation held nothing required it.
 - A merge that bypasses branch protection. An administrator's merge past protection is the
   owner's and is not checked here; the protection setting itself is the owner's too, and
   this paragraph is re-read against it when it changes.

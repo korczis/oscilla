@@ -4,8 +4,10 @@
 # The suites of `npm run release-gate` run as parallel jobs and `gate` aggregates them: the
 # serial gate measured 519 s (engine 167 s + browser 287 s + browser install 43 s), and the dsp,
 # labs, sequencer and visual suites add about 100 s more; split, the wall time is the slowest
-# job (about 4 min). Every job runs the same npm scripts as the local release-gate; matrix legs
-# narrow the browsers with OSC_BROWSERS. A failed job names the suite; `gate` names the job.
+# job (about 4 min). Every job runs the same npm scripts as the local release-gate, the browser
+# legs (leg-1, leg-2) the same suites dealt over runners (test:leg, tests/browser/lib/shards.cjs);
+# matrix legs narrow the browsers with OSC_BROWSERS. A failed leg's summary names the suite;
+# `gate` names the job.
 #
 # Playwright browsers are not cached: in the measured install step the apt dependencies took
 # 28 s (not cacheable by a browser cache) and the downloads of all three browsers 13 s, about
@@ -25,23 +27,30 @@
 # is 20 jobs, so every pull request used to cost a whole CI round. The `changes` job asks the
 # BASE branch's .github/scripts/ci-changes.mjs whether the pull request changes anything the
 # browser and visual legs could observe. Only when every changed path is a regular file under
-# .ai/repo/project/, .ai/repo/reviews/, .ai/repo/releases/, docs/ or a top-level *.md (and at
-# least one path changed) in a pull request into main is the answer `runtime=false` (a train
+# .ai/repo/project/, .ai/repo/reviews/, .ai/repo/releases/, .ai/repo/adrs/,
+# .ai/repo/knowledge/ (E055), docs/ or a top-level *.md (and at least one path changed) in a
+# pull request into main is the answer `runtime=false` (a train
 # or stacked base runs everything: the head's `gate` would satisfy main's required check too),
-# and then the engine, suites, measure, studio, browser and visual jobs are skipped;
+# and then the browser legs (leg-1, leg-2) and the visual job are skipped;
 # anything else, an empty diff, an error or a missing answer runs them (fail closed). unit, knowledge, fail-first and review-verdict always
 # run: the plan, knowledge and build:check tests guard what a non-runtime change can break.
-# `gate` accepts a skipped job only when it is one of those six and `changes` succeeded with
-# `runtime=false`. ci.yml is started by pull_request only (project.ci-bounded, `triggers`), so
-# nothing on main is path-gated here; the classifier answers runtime for any other event.
+# `gate` accepts a skipped job only when it is one of those three and `changes` succeeded with
+# `runtime=false`. ci.yml is started by pull_request and merge_group only (project.ci-bounded
+# v2, `triggers`), so nothing on main is path-gated here; on merge_group the classifier judges
+# the queued pull request by HEAD^1..HEAD, the queue's merge of it (ADR 0083), and it answers
+# runtime for any other event.
 # Tested by tests/unit/ci-changes.test.mjs.
 name: CI
 
-# pull_request only (project.ci-bounded, `triggers`): the fail-first and review-verdict jobs
-# judge a pull request, and a manual run on a PR's branch would have none to judge while its
-# `gate` landed on the same commit as the required check.
+# pull_request and merge_group only (project.ci-bounded v3, `triggers`; ADR 0083): a pull
+# request is judged on its own branch, then again in the merge queue on main plus the pull
+# requests ahead of it, which is the tree that lands. The fail-first and review-verdict jobs
+# judge a pull request in both: on merge_group the one the queue ref names
+# (gh-readonly-queue/main/pr-<N>-<sha>). A manual run would have none to judge while its `gate`
+# landed on the same commit as the required check, so it stays excluded.
 on:
   pull_request:
+  merge_group:
 
 permissions:
   contents: read
@@ -51,9 +60,11 @@ defaults:
   run:
     shell: bash
 
+# A newer push to a pull request cancels its older run; a merge-queue run is never cancelled (a
+# cancelled group drops out of the queue), and every queue entry has its own ref.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   unit:
@@ -62,7 +73,7 @@ jobs:
     # skips under CI without them (a full checkout measured 4 s against 2 s shallow, in the
     # knowledge job).
     name: unit, build, artifact rules
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -88,9 +99,11 @@ jobs:
       # pull request over the budget, failing on verify-dist, still gets its size summary.
       - name: Size of dist/index.html against the budget and the merge base (step summary)
         if: ${{ !cancelled() }}
+        env:
+          QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
         timeout-minutes: 2
         run: |
-          node scripts/size-report.mjs --base-branch "origin/$GITHUB_BASE_REF" \
+          node scripts/size-report.mjs --base-branch "origin/${GITHUB_BASE_REF:-${QUEUE_BASE#refs/heads/}}" \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
   changes:
@@ -101,10 +114,14 @@ jobs:
     # classifier (the pull request that introduces it) answers runtime=true with a warning and
     # runs no copy at all, so no pull request is ever skipped by a program it carries. The base
     # is named by its full ref, so a tag called origin/<base> cannot stand in for it (#255, R2).
-    # Full history, so the merge base is in the clone.
+    # Full history, so the merge base is in the clone. On merge_group the base is the queue's
+    # base_ref and the classifier itself diffs HEAD^1..HEAD (ADR 0083): the command line is the
+    # same on both events, so a base copy that knows only pull_request answers runtime=true.
     name: changes (does the pull request touch a runtime path)
-    runs-on: ubuntu-latest
-    timeout-minutes: 4
+    runs-on: [self-hosted, linux, oscilla]
+    # 8, not 4: a self-hosted runner with an empty tool cache spent 3 min 59 s in setup-node
+    # (run 48996203716, #671 R2); a warm one takes about 1 min 17 s
+    timeout-minutes: 8
     outputs:
       runtime: ${{ steps.classify.outputs.runtime }}
     steps:
@@ -118,8 +135,13 @@ jobs:
       - name: Classify the changed paths with the base branch's classifier
         id: classify
         timeout-minutes: 2
+        env:
+          QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
         run: |
-          base="refs/remotes/origin/$GITHUB_BASE_REF"
+          name="${GITHUB_BASE_REF:-${QUEUE_BASE#refs/heads/}}"
+          name_ok='^[A-Za-z0-9._/-]+$'
+          [[ "$name" =~ $name_ok ]] || { echo "::error::ci-changes: no base branch"; exit 1; }
+          base="refs/remotes/origin/$name"
           prog=.github/scripts/ci-changes.mjs
           judge="$RUNNER_TEMP/ci-changes.mjs"
           git show-ref --verify --quiet "$base"
@@ -133,18 +155,40 @@ jobs:
             echo "runtime=true" >> "$GITHUB_OUTPUT"
           fi
 
-  engine:
-    name: V1 engine checks (${{ matrix.browser }})
+  leg-1:
+    # ci-speed (2026-11-09): every browser suite of `npm run test:release` but the visual gate
+    # (test:engine, dsp, labs, sequencer, measure, studio, synth, browser, census) runs in one of
+    # these legs, per browser: tests/browser/lib/shards.cjs reads the suites from package.json
+    # and deals them over LEGS[browser] legs by their measured seconds
+    # (tests/browser/shard-weights.json). A suite declared `suite-pace: shared` runs two at a
+    # time on the 4-vCPU runner (OSC_SUITE_JOBS); one declared `solo` (it judges the realtime
+    # output or the audio clock against a deadline) runs alone, after them. Every suite runs
+    # whatever the one before returned (lib/run-suites.cjs); the census is dealt over two
+    # processes by --part. tests/unit/browser-shards.test.mjs holds every suite of every
+    # browser to exactly one leg and these matrices to LEGS: two legs a browser, six jobs, one
+    # round on the six hosted jobs the account keeps for OSCILLA (Q102). They replace six jobs a
+    # browser (engine, suites, measure, studio, browser, census), whose work measured 58 job-min
+    # chromium, 88 firefox, 97 webkit one by one (runs 42513898661, 42509049766, 42520947188,
+    # 42522764794), each job adding its setup again. Firefox keeps the PulseAudio null sink its
+    # AudioContext needs on the runner, while Chromium's realtime clock stalls behind that sink,
+    # so each browser has its own legs.
+    name: Browser leg 1 (${{ matrix.browser }})
     needs: changes
     if: needs.changes.outputs.runtime != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    # the sum of the step limits (15 + 13 + 70), rounded up (project.ci-bounded)
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
         browser: [chromium, firefox, webkit]
     env:
       OSC_BROWSERS: ${{ matrix.browser }}
+      OSC_LEG: 1
+      OSC_SUITE_JOBS: 2
+      # a suite's own bound in run-suites: two at a time slow each, and integration-map alone
+      # took 735 s in WebKit, near the 20-minute default
+      OSC_SUITE_MS: 1800000
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -163,83 +207,37 @@ jobs:
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=ci_null
           pactl set-default-sink ci_null
-      - name: V1 engine checks against the V2 engine
-        run: mkdir -p logs && npm run test:engine 2>&1 | tee logs/engine-${{ matrix.browser }}.log
-        timeout-minutes: 15
+      - name: Leg 1 of the browser's release-gate suites, file:// and /oscilla/
+        # a leg measures 29-52 min one by one by the weights (shards.cjs --plan); its shared
+        # suites two at a time it should take less, and the bound leaves room for a slow runner
+        run: mkdir -p logs && npm run test:leg 2>&1 | tee logs/leg-1-${{ matrix.browser }}.log
+        timeout-minutes: 70
       - name: Upload the log on failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: logs-engine-${{ matrix.browser }}
+          name: logs-leg-1-${{ matrix.browser }}
           path: logs/
           retention-days: 14
 
-  suites:
-    # Per browser: Firefox needs a PulseAudio null sink to run an AudioContext on the runner,
-    # while Chromium's realtime clock stalls behind that sink, so each gets its own job.
-    name: DSP, labs, sequencer (${{ matrix.browser }})
+  leg-2:
+    name: Browser leg 2 (${{ matrix.browser }})
     needs: changes
     if: needs.changes.outputs.runtime != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    # the sum of the step limits (15 + 13 + 70), rounded up (project.ci-bounded)
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
         browser: [chromium, firefox, webkit]
     env:
       OSC_BROWSERS: ${{ matrix.browser }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Install the browser
-        run: .github/scripts/ci-install.sh browser ${{ matrix.browser }}
-        timeout-minutes: 15
-      - name: Audio sink for headless Firefox (no sound server on the runner)
-        if: matrix.browser == 'firefox'
-        timeout-minutes: 13
-        run: |
-          .github/scripts/ci-install.sh apt pulseaudio
-          pulseaudio --start --exit-idle-time=-1
-          pactl load-module module-null-sink sink_name=ci_null
-          pactl set-default-sink ci_null
-      - name: DSP modules
-        shell: bash
-        run: mkdir -p logs && npm run test:dsp 2>&1 | tee logs/dsp.log
-        timeout-minutes: 5
-      - name: Chart renderers and lab controllers
-        shell: bash
-        run: npm run test:labs 2>&1 | tee logs/labs.log
-        timeout-minutes: 5
-      - name: Pattern sequencer on real Web Audio
-        shell: bash
-        run: npm run test:sequencer 2>&1 | tee logs/sequencer.log
-        timeout-minutes: 5
-      - name: Upload the logs on failure
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: logs-suites-${{ matrix.browser }}
-          path: logs/
-          retention-days: 14
-
-  measure:
-    # V3: the measurement engine on real Web Audio (v3-measure.cjs) and the MEASURE /
-    # EXPERIMENTS workspaces of dist (v3-ui.cjs), one browser per job like the browser gate.
-    name: V3 measurement and UI (${{ matrix.browser }})
-    needs: changes
-    if: needs.changes.outputs.runtime != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 50
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [chromium, firefox, webkit]
-    env:
-      OSC_BROWSERS: ${{ matrix.browser }}
+      OSC_LEG: 2
+      OSC_SUITE_JOBS: 2
+      # a suite's own bound in run-suites: two at a time slow each, and integration-map alone
+      # took 735 s in WebKit, near the 20-minute default
+      OSC_SUITE_MS: 1800000
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -258,142 +256,16 @@ jobs:
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=ci_null
           pactl set-default-sink ci_null
-      - name: Measurement engine and MEASURE / EXPERIMENTS UI, file:// and /oscilla/
-        run: mkdir -p logs && npm run test:measure 2>&1 | tee logs/measure-${{ matrix.browser }}.log
-        timeout-minutes: 20
+      - name: Leg 2 of the browser's release-gate suites, file:// and /oscilla/
+        # a leg measures 29-52 min one by one by the weights (shards.cjs --plan); its shared
+        # suites two at a time it should take less, and the bound leaves room for a slow runner
+        run: mkdir -p logs && npm run test:leg 2>&1 | tee logs/leg-2-${{ matrix.browser }}.log
+        timeout-minutes: 70
       - name: Upload the log on failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: logs-measure-${{ matrix.browser }}
-          path: logs/
-          retention-days: 14
-
-  studio:
-    # V3.1: the STUDIO workspace, graph editor, timeline, transport and automation editors of dist
-    # (v31-studio-graph.cjs, v31-studio-timeline.cjs), one browser per job like the measure gate.
-    name: V3.1 Studio UI (${{ matrix.browser }})
-    needs: changes
-    if: needs.changes.outputs.runtime != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [chromium, firefox, webkit]
-    env:
-      OSC_BROWSERS: ${{ matrix.browser }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Install ${{ matrix.browser }}
-        run: .github/scripts/ci-install.sh browser ${{ matrix.browser }}
-        timeout-minutes: 15
-      - name: Audio sink for headless Firefox (no sound server on the runner)
-        if: matrix.browser == 'firefox'
-        timeout-minutes: 13
-        run: |
-          .github/scripts/ci-install.sh apt pulseaudio
-          pulseaudio --start --exit-idle-time=-1
-          pactl load-module module-null-sink sink_name=ci_null
-          pactl set-default-sink ci_null
-      - name: STUDIO workspace, graph and timeline editors, file:// and /oscilla/
-        run: mkdir -p logs && npm run test:studio 2>&1 | tee logs/studio-${{ matrix.browser }}.log
-        timeout-minutes: 15
-      - name: Upload the log on failure
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: logs-studio-${{ matrix.browser }}
-          path: logs/
-          retention-days: 14
-
-  browser:
-    name: Browser gate (${{ matrix.browser }})
-    needs: changes
-    if: needs.changes.outputs.runtime != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 65
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [chromium, firefox, webkit]
-    env:
-      OSC_BROWSERS: ${{ matrix.browser }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Install ${{ matrix.browser }}
-        run: .github/scripts/ci-install.sh browser ${{ matrix.browser }}
-        timeout-minutes: 15
-      - name: Audio sink for headless Firefox (no sound server on the runner)
-        if: matrix.browser == 'firefox'
-        timeout-minutes: 13
-        run: |
-          .github/scripts/ci-install.sh apt pulseaudio
-          pulseaudio --start --exit-idle-time=-1
-          pactl load-module module-null-sink sink_name=ci_null
-          pactl set-default-sink ci_null
-      - name: dist from file:// and the /oscilla/ sub-path; layout, touch targets, stop, journeys
-        # The train's browser suites (cross-links, first-screen, surface-census) take the chain
-        # past 15 min on a hosted runner (~20 min measured, run 41333897971). WebKit's chain with
-        # merge train 3's journeys and suites: cross-links ends at 25.7 min (run 41582489422) and
-        # the 30-minute bound ran out in first-screen; the job bounds 65.
-        run: mkdir -p logs && npm run test:browser 2>&1 | tee logs/browser-${{ matrix.browser }}.log
-        timeout-minutes: 45
-      - name: Upload the log on failure
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: logs-browser-${{ matrix.browser }}
-          path: logs/
-          retention-days: 14
-
-  census:
-    name: Control census (${{ matrix.browser }})
-    runs-on: ubuntu-latest
-    # the sum of the step limits (15 + 13 + 35), rounded up (project.ci-bounded)
-    timeout-minutes: 65
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [chromium, firefox, webkit]
-    env:
-      OSC_BROWSERS: ${{ matrix.browser }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Install ${{ matrix.browser }}
-        run: .github/scripts/ci-install.sh browser ${{ matrix.browser }}
-        timeout-minutes: 15
-      - name: Audio sink for headless Firefox (no sound server on the runner)
-        if: matrix.browser == 'firefox'
-        timeout-minutes: 13
-        run: |
-          .github/scripts/ci-install.sh apt pulseaudio
-          pulseaudio --start --exit-idle-time=-1
-          pactl load-module module-null-sink sink_name=ci_null
-          pactl set-default-sink ci_null
-      - name: Every control of every workspace has a row, and every row round-trips (C021)
-        run: mkdir -p logs && npm run test:census 2>&1 | tee logs/census-${{ matrix.browser }}.log
-        timeout-minutes: 35
-      - name: Upload the log on failure
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: logs-census-${{ matrix.browser }}
+          name: logs-leg-2-${{ matrix.browser }}
           path: logs/
           retention-days: 14
 
@@ -401,7 +273,7 @@ jobs:
     name: Visual regression gate
     needs: changes
     if: needs.changes.outputs.runtime != 'false'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     # The accepted linux-x64 values in tests/visual/baseline.json were measured in this image
     # (system-ui renders differently on a bare runner). Its tag must equal the lockfile's
@@ -416,7 +288,7 @@ jobs:
         run: |
           want="$(node -p "require('./package-lock.json').packages['node_modules/playwright'].version")"
           test "$want" = "1.63.0" || { echo "lockfile playwright $want, image v1.63.0"; exit 1; }
-      - name: 1536x1024 --play scene, the MEASURE and STUDIO references against the accepted baselines
+      - name: 1536x1024 --play scene, the MEASURE, STUDIO and SYN references against the accepted baselines
         run: npm run test:visual
         timeout-minutes: 8
       - name: Upload current, reference, diff and report on failure
@@ -428,15 +300,17 @@ jobs:
             tests/visual/out-gate/
             tests/visual/out-measure/
             tests/visual/out-studio/
+            tests/visual/out-synth/
           retention-days: 14
 
   knowledge:
     # The .ai/ layer, checked by the same `majordomus doctor` the pre-commit hook and
     # `npm run verify` run locally, at a pinned release: the archive is downloaded from the
-    # release and checked against its SHA-256 here (the digest of v1.0.0-alpha.9's x86_64 Linux
-    # glibc archive in the release's SHA256SUMS and its record .ai/repo/releases/v1.0.0-alpha.9.yaml
-    # in korczis/prismatic-majordomus), so neither the installer script nor the latest release
-    # can change what CI runs. Bump the version and the digest together.
+    # release and checked against its SHA-256 here (the digest of the MJ_VERSION release's x86_64
+    # Linux glibc archive in its SHA256SUMS and its record .ai/repo/releases/v<MJ_VERSION>.yaml in
+    # korczis/prismatic-majordomus), so neither the installer script nor the latest release can
+    # change what CI runs. Bump the version and the digest together, here only: the version is
+    # written nowhere else in .github/ (tests/unit/majordomus-pin-one-source.test.mjs, R049).
     # The verdict is .github/doctor-verdict.jq (tested by tests/unit/ci-knowledge-job.test.mjs):
     # every doctor FAIL fails the job except the git-hook wiring entries of policy
     # `enforcement`, which describe a developer checkout's hooks that a CI runner does not
@@ -444,32 +318,81 @@ jobs:
     # output without an OK layout line.
     # The download retries, so one transient asset error does not stall every merge. Full
     # history, because curated knowledge cites V1 commits and the ADR check reads every ref.
-    name: .ai layer (majordomus doctor 1.0.0-alpha.9)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    name: .ai layer (majordomus doctor, the pinned release)
+    # Hosted, not lundra (R071): on lundra, shared at loads of 70 to 89, `majordomus plan roadmap
+    # --json` outlived its 180 s spawn bound in two runs in a row (49120400029 and Main checks
+    # of 1845c21bd; 14 s on a developer Mac), after the doctor timeouts of R065, the locale of
+    # R066 and a lost runner (R070). The job waits beside the browser legs, off the critical path.
+    runs-on: ubuntu-24.04
+    # 40, not 15 (R065): measured on lundra, the job's host until R071 and kept as the bound
+    # for a shared self-hosted runner: there the doctor step took 4 min at a load of 16 and
+    # was still running at the 15-minute job bound at a load of 70 to 89 (runs 49071190257
+    # and Main checks of 895c4b941, every other check green); a hosted runner takes 2.
+    # Its rerun lost the roadmap step at that step's 5-minute bound (07:22 to 07:27Z).
+    # Off the critical path: the browser legs run beside it for about 45 minutes.
+    timeout-minutes: 40
     env:
-      MJ_VERSION: 1.0.0-alpha.9
+      # C numbers whatever the runner's locale (R066): a defence kept from lundra, the job's
+      # host until R071, whose runners inherit LC_NUMERIC=hr_HR.UTF-8 from /etc/default/locale,
+      # and the pinned Majordomus's mj_ms strips only a '.' from EPOCHREALTIME, so bash read
+      # 1797158602,042 - 1797158028,099 as the comma operator and an octal 099 and doctor
+      # exited 1 with every check passing (run 49098610686, #662).
+      LC_ALL: C.UTF-8
+      MJ_VERSION: 1.0.1
       MJ_TARGET: x86_64-unknown-linux-gnu
-      MJ_SHA256: a73710f2e52b3712017c850739d8bebc95764ba51333fddfb369df49eeeb8063
+      MJ_SHA256: 524adfd3f2a3fdb3314f53f8c134e4050be5f9ebc31018b70fa9c7d5a940ae77
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Install Majordomus ${{ env.MJ_VERSION }} (pinned version and digest)
         timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           a="majordomus-v${MJ_VERSION}-${MJ_TARGET}.tar.gz"
-          curl -fsSL --proto '=https' --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 \
-            -o "$RUNNER_TEMP/$a" \
-            "https://github.com/korczis/prismatic-majordomus/releases/download/v${MJ_VERSION}/$a"
+          # The public download URL first; where it fails (the pinned release's returned 504 for hours on
+          # 2026-11-08 while the API served the same asset), the same asset of the same tag and
+          # repository through the API, three bounded attempts. Either way the digest decides.
+          # Each public attempt is bounded too (R055, project.ci-bounded): 4 x 20 s + 3 x 5 s,
+          # then the fallback's 3 x 60 s + 2 x 5 s, 285 s in all, inside the step's 5 minutes, so
+          # a stalled transfer cannot use the step before the API route gets its turn.
+          if ! curl -fsSL --proto '=https' --retry 3 --retry-all-errors --retry-delay 5 --connect-timeout 20 \
+            --max-time 20 -o "$RUNNER_TEMP/$a" \
+            "https://github.com/korczis/prismatic-majordomus/releases/download/v${MJ_VERSION}/$a"; then
+            echo "::warning::the release download URL failed; fetching $a through the GitHub API"
+            for i in 1 2 3; do
+              timeout 60 gh release download "v${MJ_VERSION}" -R korczis/prismatic-majordomus \
+                -p "$a" -D "$RUNNER_TEMP" --clobber && break
+              [ "$i" = 3 ] && exit 1
+              sleep 5
+            done
+          fi
           echo "${MJ_SHA256}  $RUNNER_TEMP/$a" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/mj" && tar -xzf "$RUNNER_TEMP/$a" -C "$RUNNER_TEMP/mj"
           echo "$RUNNER_TEMP/mj/majordomus-v${MJ_VERSION}-${MJ_TARGET}/bin" >> "$GITHUB_PATH"
       - name: The installed version is the pinned one
         run: test "$(majordomus version)" = "majordomus ${MJ_VERSION}"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # P015: the /lab/ milestone status is Majordomus's; here, with the pinned majordomus on
+      # PATH, the facts' status of every milestone is compared with `majordomus plan roadmap
+      # --json`. OSC_FACTS_MAJORDOMUS makes a missing majordomus a failure, never a skip
+      # (tests/unit/facts-majordomus.test.mjs, which also guards that this step exists).
+      - name: The /lab/ milestone status is majordomus plan roadmap --json's
+        timeout-minutes: 10
+        env:
+          OSC_FACTS_MAJORDOMUS: '1'
+        run: node --test tests/unit/facts-majordomus.test.mjs
       - name: majordomus doctor (git-hook wiring excepted)
+        # Its own bound under the job's, so a starved host fails this step by name, and its
+        # duration in the log, so a run shows how close it came (R065).
+        timeout-minutes: 20
         run: |
+          start=$SECONDS
           set +e; majordomus doctor --json > doctor.jsonl; code=$?; set -e
+          echo "majordomus doctor: $((SECONDS - start)) s"
           jq -r 'select(.level == "FAIL" or .level == "WARN")
             | "\(.level) \(.category) \(.subject): \(.message)"' doctor.jsonl
           case "$code" in 0|10) ;; *) echo "::error::majordomus doctor exited $code"; exit 1 ;; esac
@@ -487,7 +410,7 @@ jobs:
     # judges is the base branch's copy (.github/scripts/base-rule.sh), not the one this pull
     # request carries.
     name: fail-first (feat/fix tests fail without the change)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, oscilla]
     timeout-minutes: 15
     permissions:
       contents: read
@@ -507,16 +430,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
         run: |
+          # In the merge queue the pull request is the one the queue ref names (pr-<N>-<sha>, the
+          # <sha> being the entry's base, HEAD^1), HEAD must be the queue's merge commit onto that
+          # base, and HEAD^2 the pull request's head (--check-head, after gh pr view; ADR 0083:
+          # merge method MERGE); the assignment fails the step on the script's exit 2, which `eval "$(...)"`
+          # would throw away.
+          vars="$(.github/scripts/queued-pr.sh)"; eval "$vars"
           if [ -z "$PR" ]; then echo "::error::fail-first: no pull request to judge"; exit 1; fi
           n=0
-          until gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json title,body,headRefName > "$RUNNER_TEMP/pr.json"; do
+          until gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json title,body,headRefName,headRefOid > "$RUNNER_TEMP/pr.json"; do
             n=$((n + 1)); [ "$n" -lt 3 ] || { echo "::error::could not read PR $PR"; exit 1; }
             sleep 10
           done
-          .github/scripts/base-rule.sh "origin/$GITHUB_BASE_REF" scripts/fail-first.mjs \
+          .github/scripts/queued-pr.sh --check-head "$QUEUED_HEAD" "$RUNNER_TEMP/pr.json"
+          [ -n "$HEAD_SHA" ] || HEAD_SHA="$(jq -r .headRefOid "$RUNNER_TEMP/pr.json")"
+          .github/scripts/base-rule.sh "origin/$BASE" scripts/fail-first.mjs \
             --pr-json "$RUNNER_TEMP/pr.json" --head "$HEAD_SHA" \
-            --base-branch "origin/$GITHUB_BASE_REF"
+            --base-branch "origin/$BASE"
 
   review-verdict:
     # project.review-verdict: a PR that changes a guarded path (the audio, analysis, experiments
@@ -539,7 +472,7 @@ jobs:
     # as it is now and handed over in PR_JSON, not as an argument, so the base branch's copy is
     # called with the same command line whichever arguments it knows.
     name: review-verdict (guarded paths need a recorded review)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, oscilla]
     timeout-minutes: 10
     permissions:
       contents: read
@@ -556,19 +489,30 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
           PR_JSON: ${{ runner.temp }}/pr.json
         run: |
+          # In the merge queue the pull request is the one the queue ref names (pr-<N>-<sha>);
+          # HEAD is the queue's merge of it onto HEAD^1 (main plus the pull requests ahead), so
+          # the content judged is HEAD^1..HEAD, as a pull_request run judges its merge commit. That
+          # is the whole pull request only for the queue's merge commit of its head (merge method
+          # MERGE, grouping ALLGREEN): queued-pr.sh refuses a HEAD without two parents or whose
+          # HEAD^1 is not the base the ref's <sha> names (DIFF_BASE is that sha), and --check-head
+          # a HEAD^2 that is not the pull request's head. Assigned first, so exit 2 fails the step.
+          vars="$(.github/scripts/queued-pr.sh)"; eval "$vars"
           if [ -z "$PR" ]; then echo "::error::review-verdict: no pull request to judge"; exit 1; fi
           n=0
-          until gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json title,body,headRefName > "$PR_JSON"; do
+          until gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json title,body,headRefName,headRefOid > "$PR_JSON"; do
             n=$((n + 1)); [ "$n" -lt 3 ] || { echo "::error::could not read PR $PR"; exit 1; }
             sleep 10
           done
-          .github/scripts/base-rule.sh "origin/$GITHUB_BASE_REF" scripts/review-verdict.mjs \
-            --pr "$PR" --head HEAD --base-branch "origin/$GITHUB_BASE_REF"
+          .github/scripts/queued-pr.sh --check-head "$QUEUED_HEAD" "$PR_JSON"
+          .github/scripts/base-rule.sh "origin/$BASE" scripts/review-verdict.mjs \
+            --pr "$PR" --head HEAD --base-branch "$DIFF_BASE"
 
   gate:
-    # The required check. Every job it judges succeeded, or (E026) is one of the six path-gated
+    # The required check. Every job it judges succeeded, or (E026) is one of the three path-gated
     # jobs and was skipped while `changes` succeeded with runtime=false. A skip for any other
     # reason, a cancelled or failed job, and a failed or silent `changes` fail it. It needs
     # flake-ledger too (gate-needs: every job), and the verdict drops that job's entry before
@@ -579,8 +523,8 @@ jobs:
     # whatever the verdict, and project.ci-bounded forbids continue-on-error.
     name: gate
     if: always()
-    needs: [unit, knowledge, fail-first, review-verdict, changes, engine, suites, measure, studio, browser, census, visual, flake-ledger]
-    runs-on: ubuntu-latest
+    needs: [unit, knowledge, fail-first, review-verdict, changes, leg-1, leg-2, visual, flake-ledger]
+    runs-on: [self-hosted, linux, oscilla]
     timeout-minutes: 5
     steps:
       - name: Every release-gate job passed, or was skipped for a non-runtime change
@@ -593,7 +537,7 @@ jobs:
             | all(.value.result == "success"
                 or ($nonruntime and .value.result == "skipped"
                     and (.key as $k
-                         | ["engine", "suites", "measure", "studio", "browser", "visual"]
+                         | ["leg-1", "leg-2", "visual"]
                          | any(. == $k))))
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
@@ -610,8 +554,8 @@ jobs:
     # and never the gate's; on a first attempt it is skipped.
     name: flake ledger (checks that passed only on a re-run)
     if: ${{ always() && fromJSON(github.run_attempt) > 1 }}
-    needs: [unit, knowledge, fail-first, review-verdict, changes, engine, suites, measure, studio, browser, census, visual]
-    runs-on: ubuntu-latest
+    needs: [unit, knowledge, fail-first, review-verdict, changes, leg-1, leg-2, visual]
+    runs-on: [self-hosted, linux, oscilla]
     timeout-minutes: 5
     permissions:
       contents: read

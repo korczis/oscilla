@@ -11,26 +11,7 @@
  * icon whose geometry differs per status, and the V2 toast convention of a 3 px leading edge.
  */
 
-/* ---------- Workspace frame: full-width views keyed on `workspace` ---------- */
-.osc-app:is([data-mode="measure"], [data-mode="experiments"]) :is(.osc-top, .osc-row3,
-  .osc-workspace) {
-  display: none;
-}
-
-/* .osc-view's min-height would cap the row at the scroll area and let content spill past it
-   (the Learn/Presets defect): the row follows the content. */
-.osc-app:is([data-mode="measure"], [data-mode="experiments"]) .osc-main {
-  grid-template-rows: max-content;
-}
-
-.osc-view--measure,
-.osc-view--experiments {
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-}
-
+/* ---------- Workspace frame: full-width views (the registry shows them, ui/shell.js) ------ */
 .osc-measure,
 .osc-experiments {
   display: grid;
@@ -1041,8 +1022,8 @@ ul.osc-x-ev-list {
   color: var(--osc-orange);
 }
 
-/* ---------- 768-1279: two columns, every MEASURE panel visible ---------- */
-@media (max-width: 1279.98px) {
+/* ---------- 768-1535 px of window: two columns, every MEASURE panel visible ---------- */
+@media (max-width: 1535.98px) {
   .osc-measure,
   .osc-experiments {
     grid-template-columns: repeat(2, minmax(0, 1fr));

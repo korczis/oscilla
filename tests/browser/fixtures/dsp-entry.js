@@ -60,11 +60,11 @@ async function liveTonePeak() {
     osc.start();
     // Wait on the audio clock, not the wall clock: a starved CI runner renders far less than
     // 600 ms of audio in 600 ms, leaving the analyser window mostly silent. Require one full FFT
-    // window plus 100 ms of rendered audio (5 s deadline).
-    const need = t0 + an.fftSize / ctx.sampleRate + 0.1;
+    // window plus 150 ms of rendered audio (5 s deadline); the last 50 ms are the margin that
+    // lets the analyser take in the block that crossed the window, on the audio clock too.
+    const need = t0 + an.fftSize / ctx.sampleRate + 0.15;
     const deadline = performance.now() + 5000;
     while (ctx.currentTime < need && performance.now() < deadline) await sleep(50);
-    await sleep(50);
     const reader = createAnalyserReader(an);
     const spec = reader.readFrequency();
     const p = findPeak(spec, {

@@ -1,0 +1,55 @@
+id: K180
+milestone: M067
+serves:
+  - "connected-instrument#engines"
+title: "The engine voice cap is the owner's 8 voices at 1/8 gain (Q021), not 16"
+slug: the-engine-voice-cap-is-the-owner-s-8-voices-at-1-8-gain-q02
+priority: p0
+profile: implementation
+objective: "Lands as fix(synth). src/js/synth/voice-pool.js:20 says MAX_VOICES = 16 and its header cites 'Q021: 16 voices per engine', but the owner decided Q021 on 2026-11-03 as up to 8 voices at 1/8 gain each (Q021's evidence). After: MAX_VOICES is 8, every engine node's per-voice gain is 1/8 as V502's note voices, the comment cites the decision as recorded, and a ninth held note steals as the pool's rule says. The contradiction is cited on both sides: the voice-pool.js header and its unit test both name Q021 as the source of 16 voices, while Q021's recorded evidence (owner, 2026-11-03) says up to 8 at 1/8 gain (b0's hardening audit wunt31ptg S6, 2026-11-05); the fix corrects the code, the test and both citations together."
+why: "af nav-pages audit wf_ed1cc8d6-3e8 and Play audit wf_99782352-a93 on origin/main 6d5efa89 (v3.19.0), after the owner's complaint in the af session 2026-11-04/05: views feel lost, Play does not work on most pages, nothing runs through one bus, engines are not wrapped, many top-nav pages are obsolete, unconnected, not realtime, poor. Decided by af and b0 on 2026-11-05 under the owner's order of that day 'discuss answers with other llms, do not wait for human, be llm autonomous' (Q090)."
+scope:
+  - "src/js/synth/voice-pool.js"
+  - "src/js/studio/adapters/voices.js"
+  - "tests/unit/synth-voice-pool.test.mjs"
+  - "tests/browser/instrument-dsp.cjs"
+  - "tests/README.md"
+  - "dist"
+current_state: "Criteria audit on main 04d33aaf (2026-11-11) by oscilla-0b with a read-only audit agent, each finding read at its source: not stamped. Landed by train T5 #522 (4096a085, verdict 522.yaml; C1-K180-1 P3 open: voices 6.02 dB louder at the same Level, for the release notes). Met: the unit criteria (synth-voice-pool 9/9: MAX_VOICES equals Q021, voicePeak 1/8, the ninth note steals). Not as written: (1) the node census after stop is asserted only for the additive engine (synth-engines.cjs e-poly :387-409); no per-engine census for fm, am, wavetable or perc; (2) the offline renders ask for 48 kHz (fixtures/synth-engines-offline-entry.js) rather than each context's own rate; (3) the validation names tests/browser/instrument-dsp.cjs, which holds no K180 check (they are in synth-engines.cjs). Gap (1) closed on test/k180-engine-census: e-census-fm, -am, -wavetable and -perc in synth-engines.cjs play Q021's eight notes and wait until the runtime and engine census return to their count before the notes (130 -> 170..202 -> 130 in all three engines); a leaking fm voice fails it (165 after). Gaps (2) the fixed 48 kHz offline renders and (3) the validation naming instrument-dsp.cjs remain. Gap (2) met on test/k180-engine-census: the eight offline o-* checks render at 44.1 and 48 kHz (both must pass), and a voice gain calibrated at 48 kHz fails o-headroom and o-morph at 44.1 kHz only. Gap (3) restated with oscilla-43's agreement, for c3 to see in the train body: the validation now names tests/browser/synth-engines.cjs instead of instrument-dsp.cjs, which never held a K180 check; the proof (e-poly and the four e-census checks, the o-* renders) has lived in synth-engines.cjs since 761c0486. Stamp after it lands. Done on 2026-11-12 on main 35f0ca0b (v3.36.1): every criterion met, the restated validation included (evidence below)."
+depends_on: []
+acceptance_criteria:
+  - "A unit test reads Q021's recorded answer and asserts MAX_VOICES equals it and each engine voice's gain is 1/8; a ninth note steals the first-released or oldest slot."
+  - "Offline render in Chromium, Firefox and WebKit at each context's own rate: 8 held notes of each engine peak at or below the ceiling, and the node census is 0 after stop."
+  - "The pull request carries a reviewer's verdict (src/js/synth is guarded; project.review-verdict)."
+  - "Fail-first: the unit test and the browser check named here fail on the merge base (project.fail-first)."
+  - "Browser checks run through tests/browser/lib/suite.cjs with lib/wait.cjs deadlines and assume no sample rate; tests/browser/timing-baseline.json and tests/unit/ui-flowbite-pro-baseline.json do not grow; the iphone.cjs census reach does not fall."
+  - "Done only after each criterion is re-checked on a main commit (b0's rule of 2026-11-05)."
+validation:
+  - "node --test tests/unit/synth-voice-pool.test.mjs"
+  - "node tests/browser/synth-engines.cjs"
+  - "npm test"
+evidence_required:
+  - "verified"
+created_at: '2026-11-05'
+updated_at: 2026-11-12T05:34:44Z
+started_at: 2026-11-12T05:33:35Z
+started_event: sha256:247d6c956d86f1b1f3d9851e85cde9ad7879823296e5cdb59db165659b814a10
+verified_at: 2026-11-12T05:34:00Z
+verified_event: sha256:d2fdc76bf768eb669e6710e95e5ccad471587df8794dd515856c84cd53bc73ab
+completed_at: 2026-11-12T05:34:44Z
+completed_event: sha256:b277748106a3f5a8d7e79be0f80e60ec736a27d3087ef9581c0d5f2554f9df1f
+evidence:
+  - covers: "verified"
+    type: test
+    command: "node --test tests/unit/synth-voice-pool.test.mjs tests/unit/synth-engines.test.mjs; node tests/browser/synth-engines.cjs"
+    result: "On main 35f0ca0b (v3.36.1): synth-voice-pool and synth-engines units 18/18 (MAX_VOICES equals Q021, voicePeak 1/8, the ninth note steals). synth-engines.cjs exit 0, desktop 25/25 and phone 3/3 in chromium, firefox and webkit. This includes e-poly, e-census-fm/-am/-wavetable/-perc (each engine's runtime and engine census back to its count before Q021's eight notes after stop), and the offline o-* renders at both 44.1 and 48 kHz (o-headroom: the sum and each voice within the ceiling; o-morph). Negative controls were recorded when built: a leaking fm voice (761c0486) and a 48 kHz-calibrated gain (2aa9d4d0)."
+    artifact: "35f0ca0b8559580ebd75078db4d33a03699ae9f7"
+    commit: 35f0ca0b8559580ebd75078db4d33a03699ae9f7
+    recorded_at: 2026-11-12T05:34:21Z
+  - covers: "verified"
+    type: ci
+    command: "gh pr view 522 / 538 checks: gate, fail-first"
+    result: "the fix landed in train T5 #522 (verdict 522.yaml, fail-first success); the census and rate checks landed in T14 #537 and T15 #538 (35f0ca0b, v3.36.1), gate success"
+    artifact: ".ai/repo/reviews/522.yaml"
+    commit: 35f0ca0b8559580ebd75078db4d33a03699ae9f7
+    recorded_at: 2026-11-12T05:34:32Z

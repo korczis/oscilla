@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// suite-pace: solo (MEASURE runs loopback measurements through the UI on the realtime engine)
 // OSCILLA V3 UI gate: the MEASURE and EXPERIMENTS workspaces of the built dist/index.html in
 // chromium, firefox and webkit, each from file:// AND from a GitHub-Pages-like sub-path
 // (http://127.0.0.1:<port>/oscilla/).
@@ -185,11 +186,12 @@
 //   no-console-errors
 'use strict';
 const { serveDist } = require('./lib/serve.cjs');
+const shell = require('./lib/shell.cjs');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const playwright = require('playwright');
+const suite = require('./lib/suite.cjs');
 const seam = require('./lib/measure-seam.cjs');
 const { until } = require('./lib/wait.cjs');
 
@@ -199,10 +201,22 @@ const arg = (name, fallback) => {
   return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback;
 };
 const DIST = path.resolve(__dirname, '..', '..', 'dist', 'index.html');
-const BROWSERS = arg('browsers', process.env.OSC_BROWSERS || 'chromium,firefox,webkit').split(',');
-const ORIGINS = arg('origins', 'file,http').split(',');
+const RUN = suite.open({ name: 'v3-ui', browsers: arg('browsers'),
+  origins: arg('origins'), defaultOrigins: ['file', 'http'] });
+const playwright = RUN.playwright;
+const BROWSERS = RUN.browsers;
+const ORIGINS = RUN.origins;
 const ONLY = arg('only', '') ? new Set(arg('only', '').split(',')) : null;
 const JSON_OUT = arg('json', '');
+
+// A calibration state as the page shows it: Czech over English data (U114 b, rule
+// project.no-fake-science v3). Each reading is positive: "KALIBROVÁNO" is a substring of
+// "NEKALIBROVÁNO", and an English negative ("no UNCALIBRATED") holds for every Czech text.
+const ENGLISH_STATE = /\b(?:UN)?CALIBRATED\b|PENDING INPUT CHECK|CHARACTERIZE PLAYBACK CHAIN/;
+const calibrated = (t) => typeof t === 'string' && /(?:^|\s)KALIBROVÁNO\b/.test(t)
+  && !/NEKALIBROVÁNO/.test(t) && !ENGLISH_STATE.test(t);
+const uncalibrated = (t) => typeof t === 'string' && /NEKALIBROVÁNO/.test(t)
+  && !ENGLISH_STATE.test(t);
 
 // The fake microphone's tone: Firefox's built-in fake stream is a 1 kHz sine of amplitude 0.1
 // (measured: peak 0.100, mean square -23.0 dB); Chromium's default fake device only beeps, so it
@@ -270,21 +284,24 @@ const H = {
     && c.ports === 0 && c.tracks === 0,
   waitState: (page, states, ms = RUN_MS) => page.waitForFunction(
     (list) => list.includes(window.OSCILLA.measure.state), states, { timeout: ms, polling: 50 }),
-  /** Reach a workspace through the nav; a grouped one (ANALYZE, SYNTHESIS) opens its group. */
+  /** Reach a workspace through the sidebar (lib/shell.cjs: the drawer and a group as needed). */
   navTo: async (page, ws) => {
-    const item = `[data-osc="nav.${ws}"]`;
-    const group = await page.evaluate((s) => {
-      const el = document.querySelector(s);
-      const g = el && el.closest('[data-osc-nav-group]');
-      return g && el.offsetParent === null ? g.dataset.oscNavGroup : null;
-    }, item);
-    if (group) await page.click(`[data-osc="nav-group.${group}"]`);
-    await page.click(item);
+    await shell.navTo(page, ws);
   },
   workspace: async (page, ws) => {
     await H.navTo(page, ws);
-    await page.waitForFunction((w) => document.querySelector('#osc-app').dataset.mode === w, ws);
-    await sleep(120);
+    await page.waitForFunction((w) => document.querySelector('#osc-app').dataset.mode === w, ws,
+      { timeout: 15000 });
+    // The switch enters the workspace and marks its panels in an Alpine $nextTick.
+    await H.ticked(page);
+  },
+  /** Resolves once Alpine has run every $nextTick queued so far (its render and effects). */
+  ticked: (page) => page.evaluate(() => new Promise((r) => { window.Alpine.nextTick(r); })),
+  /** Resolves once the engine's audio clock, which the capture io shares, moved `s` seconds. */
+  audioAfter: async (page, s, what) => {
+    const t0 = await page.evaluate(() => window.OSCILLA.engine.snapshot().time);
+    return until(() => page.evaluate((t) => window.OSCILLA.engine.snapshot().time >= t, t0 + s),
+      { ms: 10000 + s * 1000, what });
   },
   clean: (page) => page.evaluate(() => {
     const a = window.OSCILLA.app;
@@ -351,17 +368,18 @@ const H = {
 
 /** In-page: every rendered text node and label of the two workspaces that mentions SPL. */
 function splMentions() {
+  const clip = 120; // characters of a text kept for the failure detail
   const out = [];
   for (const id of ['osc-view-measure', 'osc-view-experiments']) {
     const root = document.getElementById(id);
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
     for (let n = walker.currentNode; n; n = walker.nextNode()) {
       if (n.nodeType === 3) {
-        if (/SPL/.test(n.textContent)) out.push(n.textContent.trim().slice(0, 120));
+        if (/SPL/.test(n.textContent)) out.push(n.textContent.trim().slice(0, clip));
       } else {
         for (const a of ['aria-label', 'title', 'placeholder', 'aria-description']) {
           const v = n.getAttribute(a);
-          if (v && /SPL/.test(v)) out.push(`${a}: ${v.slice(0, 120)}`);
+          if (v && /SPL/.test(v)) out.push(`${a}: ${v.slice(0, clip)}`);
         }
       }
     }
@@ -414,7 +432,12 @@ function defineChecks(fixtures) {
     res.run1 = await H.run(page, () => page.click('#osc-measure-primary')); // Start measurement
     if (res.run1.state !== 'COMPLETE') return { ok: false, failed: ['run1'], ...res };
     res.workers = await page.evaluate((n) => window.__oscWorkers.slice(n), workers0);
-    await sleep(200);
+    // The result is drawn: the response chart and the quality summary are on the page.
+    await until(() => page.evaluate(() => {
+      const quality = document.querySelector('[data-osc="measure.quality"]');
+      return !!document.querySelector('#osc-measure-chart-response .uplot')
+        && !!quality && quality.textContent.trim() !== '';
+    }), { ms: 5000, what: 'loopback-workflow: the result is drawn' }).catch(() => null);
     res.done = await page.evaluate(() => {
       const q = (s) => document.querySelector(s);
       const text = (s) => (q(s) ? q(s).textContent.replace(/\s+/g, ' ').trim() : null);
@@ -433,7 +456,7 @@ function defineChecks(fixtures) {
         // the assessment of the same capture.
         clipping: [...document.querySelectorAll('[data-osc="measure.bar"] .osc-q')]
           .map((li) => ({ text: li.textContent.replace(/\s+/g, ' ').trim(), title: li.title }))
-          .find((x) => /^CLIPPING /.test(x.text)) || null,
+          .find((x) => /^OŘEZ /.test(x.text)) || null,
         codes: window.OSCILLA.app.meas.quality.reasons.map((r) => r.code),
       };
     });
@@ -451,7 +474,10 @@ function defineChecks(fixtures) {
       error: e.message }));
     await page.setViewportSize({ width: 1536, height: 1024 });
     await page.click('[data-osc="measure.tab"][data-value="ir"]');
-    await sleep(150);
+    await until(() => page.evaluate(() => document.querySelector('#osc-m-tab-ir')
+      .getAttribute('aria-selected') === 'true'
+      && !!document.querySelector('#osc-measure-chart-ir .uplot')),
+    { ms: 5000, what: 'loopback-workflow: the IR tab shows its chart' }).catch(() => null);
     res.ir = await page.evaluate(() => ({
       text: document.querySelector('[data-osc="measure.irSummary"]').textContent,
       chart: !!document.querySelector('#osc-measure-chart-ir .uplot'),
@@ -509,34 +535,35 @@ function defineChecks(fixtures) {
     const v = H.verdict({
       banner: res.banner,
       preflightReady: res.afterPreflight.state === 'READY'
-        && res.afterPreflight.primary === 'Start measurement',
+        && res.afterPreflight.primary === 'Spustit měření',
       run1: res.run1.state === 'COMPLETE',
       analysisWorker: res.workers.length === 1 && res.workers[0].sameText
         && res.workers[0].kinds[0] === 'ready' && res.workers[0].kinds.at(-1) === 'result',
       history: d.state === 'COMPLETE' && d.history.includes('ANALYZING')
         && d.history.includes('ARMED'),
-      bar: d.bar.length === 5 && d.bar.includes('CAPTURE COMPLETE') && d.bar.includes('INPUT OK'),
-      clippingFromPeak: !!d.clipping && d.clipping.text === 'CLIPPING NONE'
-        && /no sample at or above 0\.98 of digital full scale/.test(d.clipping.title)
+      // U115 7b: the bar, its titles and the quality status as shown, in Czech over English data.
+      bar: d.bar.length === 5 && d.bar.includes('ZÁZNAM HOTOVO') && d.bar.includes('VSTUP OK'),
+      clippingFromPeak: !!d.clipping && d.clipping.text === 'OŘEZ ŽÁDNÝ'
+        && /žádný vzorek na ani nad 0\.98 digitálního plného rozsahu/.test(d.clipping.title)
         && !d.codes.includes('CLIPPING_NOT_EXCLUDED'),
       barPhone: res.barPhone.fits === true,
-      quality: /^(GOOD|USABLE)$/.test(d.quality) && d.reasons > 0,
-      response: /^Frequency response \(/.test(d.response) && /TEST CONTEXT/.test(d.shown)
-        && d.primary === 'Save experiment' && d.chart,
-      ir: /^Impulse response: direct peak/.test(res.ir.text) && res.ir.chart
+      quality: /^(DOBRÁ|POUŽITELNÁ)$/.test(d.quality) && d.reasons > 0,
+      response: /^Frekvenční odezva \(/.test(d.response) && /TESTOVACÍHO KONTEXTU/.test(d.shown)
+        && d.primary === 'Uložit experiment' && d.chart,
+      ir: /^Impulsní odezva: přímá špička/.test(res.ir.text) && res.ir.chart
         && res.ir.tabs === 'true' && res.rtaTab === 'osc-m-tab-rta',
       // T019: the full-overlap tail estimates an upper bound, with the window it was read over
       // and the estimate's scatter (review of #343 R1: never an unconditional upper bound).
-      irTail: /tail level estimate ≤ −?\d+ dB re peak \(noise or unfinished decay\)/
+      irTail: /odhad úrovně dozvuku ≤ −?\d+ dB vůči špičce \(šum nebo nedokončený dozvuk\)/
         .test(res.ir.text)
-        && res.ir.notes.some((n) => /full-overlap-tail, the mean power [\d.]+ ms to [\d.]+ ms /
-          .test(n) && /after the peak\. A decay still running there counts as noise, so the noise/
-          .test(n) && /lies at or below this level, within the estimate's own scatter;/.test(n))
-        && !res.ir.notes.some((n) => /so the level is an upper bound/.test(n))
+        && res.ir.notes.some((n) => /full-overlap-tail, střední výkon [\d.]+ ms až [\d.]+ ms /
+          .test(n) && /po špičce\. Dozvuk, který tam ještě běží, se počítá jako šum, takže šum/
+          .test(n) && /leží na této úrovni nebo pod ní, v rámci vlastního rozptylu odhadu;/.test(n))
+        && !res.ir.notes.some((n) => /úroveň je horní mez/.test(n))
         && !!res.irPhone && res.irPhone.fits,
       rtaStored: !!res.rtaStored && res.rtaStored.badges.includes('NOISE CHECK SNAPSHOT')
         && !res.rtaStored.badges.includes('LIVE') && res.rtaStored.live === false
-        && /fewer than 6 FFT bins/.test(res.rtaStored.notes), // rta.v2: Hann limit (V382)
+        && /pokrývají méně než 6 FFT binů/.test(res.rtaStored.notes), // rta.v2: Hann limit (V382)
       announcements: announced.every((t) => res.live.filter((x) => x === t).length === 1)
         && !res.live.some((t) => /%/.test(t)),
       zero: H.zero(res.counts) && H.zero(res.counts2),
@@ -634,7 +661,7 @@ function defineChecks(fixtures) {
     const counts = await H.until(() => H.counts(page), H.zero, 3000);
     await page.evaluate(() => window.OSCILLA.measure.useLoopback());
     const ok = res.state === 'READY' && res.kind === 'microphone' && res.tracks >= 1
-      && res.rows.some((r) => /^Sample rate\s*\d+ Hz$/.test(r)) && H.zero(counts);
+      && res.rows.some((r) => /^Vzorkovací frekvence\s*\d+ Hz$/.test(r)) && H.zero(counts);
     return { ok, ...res, counts };
   });
 
@@ -673,9 +700,9 @@ function defineChecks(fixtures) {
       await page.evaluate(() => window.OSCILLA.measure.useLoopback());
       const v = H.verdict({
         disabledBefore: res.before.modesDisabled && res.before.averagingDisabled
-          && res.before.button === 'Start live RTA',
+          && res.before.button === 'Spustit živé RTA',
         refused: !res.refused.running && !!res.refused.error && res.refused.modesDisabled
-          && res.refused.averagingDisabled && res.refused.button === 'Start live RTA',
+          && res.refused.averagingDisabled && res.refused.button === 'Spustit živé RTA',
         zero: idle(res.counts),
       });
       return { ...v, ...res };
@@ -702,7 +729,7 @@ function defineChecks(fixtures) {
     res.thirdUnder = third ? third.underResolved.filter(Boolean).length : null;
     res.sampleRate = await page.evaluate(() => window.OSCILLA.engine.ctx.sampleRate);
     res.thirdBands = thirdBandCount(res.sampleRate);
-    res.thirdUi = await H.until(ui, (u) => /highest band 1 kHz/.test(u.summary), 3000);
+    res.thirdUi = await H.until(ui, (u) => /nejvyšší pásmo 1 kHz/.test(u.summary), 3000);
     res.snapshot = await page.evaluate(() => window.OSCILLA.measure.liveRtaSnapshot());
     res.spl = await page.evaluate(splMentions);
     // Octave bands.
@@ -752,8 +779,10 @@ function defineChecks(fixtures) {
     for (const a of ['slow', 'instant', 'fast']) {
       await page.click(`[data-osc="measure.rtaAveraging"][data-value="${a}"]`);
       const l = await H.until(live, (x) => x && x.averaging === a && x.frames > 5, 4000);
-      const u = await H.until(ui, (x) => new RegExp(a.toUpperCase()).test(x.summary), 3000);
-      res.averaging[a] = !!l && l.averaging === a && new RegExp(a.toUpperCase()).test(u.summary);
+      // The shown averaging word (U115 7b: INSTANT reads OKAMŽITĚ; FAST and SLOW are IEC terms).
+      const word = { instant: 'OKAMŽITĚ', fast: 'FAST', slow: 'SLOW' }[a];
+      const u = await H.until(ui, (x) => x.summary.includes(word), 3000);
+      res.averaging[a] = !!l && l.averaging === a && u.summary.includes(word);
     }
     // Peak hold: every held peak is at or above its band's level.
     await page.click('[data-osc="measure.rtaPeak"]');
@@ -764,11 +793,12 @@ function defineChecks(fixtures) {
     // Freeze: no frame is analysed while frozen; the summary says so.
     await page.click('[data-osc="measure.rtaFreeze"]');
     const fz0 = await live();
-    await sleep(400);
+    // 0.4 s of the capture's audio clock: an analysis that was not frozen would take frames.
+    await H.audioAfter(page, 0.4, 'live-rta: 0.4 s of audio pass while frozen').catch(() => null);
     const fz1 = await live();
     res.freeze = { frozen: fz1.frozen, held: fz0.frames === fz1.frames
       && JSON.stringify(fz0.values) === JSON.stringify(fz1.values),
-    ui: (await H.until(ui, (u) => /frozen\.$/.test(u.summary), 3000)).summary };
+    ui: (await H.until(ui, (u) => /zmrazeno\.$/.test(u.summary), 3000)).summary };
     await page.click('[data-osc="measure.rtaFreeze"]');
     const fz2 = await H.until(live, (l) => l && l.frames > fz1.frames + 5, 3000);
     res.unfreeze = !!fz2 && !fz2.frozen;
@@ -814,12 +844,12 @@ function defineChecks(fixtures) {
     const s = res.stops;
     const v = H.verdict({
       disabledBefore: res.before.modesDisabled && res.before.averagingDisabled
-        && res.before.button === 'Start live RTA',
+        && res.before.button === 'Spustit živé RTA',
       third: res.third.ok && res.third.bands === res.thirdBands,
-      thirdUi: res.thirdUi.summary.startsWith(`RTA, 1/3 OCTAVE, ${res.thirdBands} bands, FAST`)
-        && /^LIVE · microphone input/.test(res.thirdUi.source)
+      thirdUi: res.thirdUi.summary.startsWith(`RTA, 1/3 OKTÁVY, ${res.thirdBands} pásem, FAST`)
+        && /^ŽIVĚ · vstup mikrofonu/.test(res.thirdUi.source)
         && /dB relative \(dBFS-like\)/.test(res.thirdUi.source) && res.thirdUi.chart
-        && res.thirdUi.chip === '1/3 OCTAVE' && !res.thirdUi.modesDisabled,
+        && res.thirdUi.chip === '1/3 OKTÁVY' && !res.thirdUi.modesDisabled,
       underResolved: res.thirdUnder > 0,
       snapshot: !!res.snapshot && res.snapshot.algorithm === 'oscilla.rta.v2'
         && res.snapshot.windowAlgorithm === 'oscilla.window.hann.v1'
@@ -834,7 +864,7 @@ function defineChecks(fixtures) {
       fft: !!res.fft && res.fft.ok && /^RTA, FFT/.test(res.fftUi.summary),
       averaging: Object.values(res.averaging).every(Boolean),
       peaks: res.peaks,
-      freeze: res.freeze.frozen && res.freeze.held && /frozen\.$/.test(res.freeze.ui)
+      freeze: res.freeze.frozen && res.freeze.held && /zmrazeno\.$/.test(res.freeze.ui)
         && res.unfreeze,
       during: res.during.liveTap && res.during.tracks >= 1 && res.during.liveLoop === 1,
       stops: Object.values(s).every((x) => x.on && x.zero && !x.running),
@@ -894,7 +924,10 @@ function defineChecks(fixtures) {
     await page.fill('#osc-lc-obs', '-32.5');
     await page.fill('#osc-lc-cond', 'gate: synthetic values');
     await page.click('[data-osc="levelCal.save"]');
-    await sleep(100);
+    await until(() => page.evaluate(() => !!window.OSCILLA.measure.levelCalibration
+      && !document.getElementById('osc-dlg-level-cal').open),
+    { ms: 5000, what: 'calibration: the level calibration is stored' }).catch(() => null);
+    await H.ticked(page);
     res.level = await page.textContent('[data-osc="measure.levelIndicator"]');
     res.state = await page.textContent('[data-osc="measure.levelState"]');
     res.bound = await page.evaluate(() => {
@@ -914,7 +947,7 @@ function defineChecks(fixtures) {
     // Alpine renders on a later frame: wait (bounded) for the state asserted, never a sleep.
     await page.waitForFunction(() => {
       const el = document.querySelector('[data-osc="measure.levelVoid"]');
-      return /PENDING INPUT CHECK/.test(document.querySelector(
+      return /ČEKÁ NA KONTROLU VSTUPU/.test(document.querySelector(
         '[data-osc="measure.levelIndicator"]').textContent) && el && el.offsetParent !== null;
     }, null, { timeout: 3000, polling: 50 }).catch(() => {});
     res.pending = await page.textContent('[data-osc="measure.levelIndicator"]');
@@ -932,24 +965,23 @@ function defineChecks(fixtures) {
     await H.loopback(page);
     res.after = await page.textContent('[data-osc="measure.levelIndicator"]');
     await page.evaluate(() => window.OSCILLA.app.measureSetLevelManual(false));
-    const calibrated = (t) => /CALIBRATED/.test(t) && !/UNCALIBRATED/.test(t);
     return { ...res, ...H.verdict({
       profile: res.bad === false && res.good === true && calibrated(res.freq)
         && /gate-mic/.test(res.name),
-      needsCapture: /Capture the reference first/.test(res.needsCapture),
+      needsCapture: /^Nejdřív zachyťte referenci/.test(res.needsCapture),
       scale: /mean-square scale/.test(res.scale),
-      unboundRefused: /^Run the setup check first/.test(res.noInputNote)
-        && /^Run the setup check first: a level calibration is valid only for the input/
+      unboundRefused: /^Nejdřív spusťte kontrolu nastavení/.test(res.noInputNote)
+        && /^Nejdřív spusťte kontrolu nastavení: kalibrace úrovně platí jen pro vstup/
           .test(res.unbound.error) && !res.unbound.stored && res.unbound.open
-        && /UNCALIBRATED/.test(res.unboundLevel),
-      checked: res.checked === 'READY' && /bound to the input checked last/.test(res.boundNote),
+        && uncalibrated(res.unboundLevel),
+      checked: res.checked === 'READY' && /vázaná na naposledy zkontrolovaný vstup/.test(res.boundNote),
       invalidRefused: !!res.refused,
       boundCalibrated: calibrated(res.level) && res.bound && res.dialogClosed
-        && /entered by hand, bound to the input checked when it was stored/.test(res.state),
-      otherInputVoids: /UNCALIBRATED/.test(res.voided),
-      pendingCheck: /PENDING INPUT CHECK/.test(res.pending)
-        && /^Pending input check:/.test(res.pendingText),
-      cleared: /UNCALIBRATED/.test(res.after),
+        && /zadaná ručně, vázaná na vstup zkontrolovaný při uložení/.test(res.state),
+      otherInputVoids: uncalibrated(res.voided),
+      pendingCheck: /ČEKÁ NA KONTROLU VSTUPU/.test(res.pending) && !ENGLISH_STATE.test(res.pending)
+        && /^ČEKÁ NA KONTROLU VSTUPU: kalibrace úrovně se použije/.test(res.pendingText),
+      cleared: uncalibrated(res.after),
     }) };
   });
 
@@ -995,15 +1027,14 @@ function defineChecks(fixtures) {
     await H.loopback(page);
     const r = res.result;
     return { ...res, ...H.verdict({
-      stored: res.stored === true && /CALIBRATED/.test(res.before)
-        && !/UNCALIBRATED/.test(res.before),
+      stored: res.stored === true && calibrated(res.before),
       complete: res.run.state === 'COMPLETE',
       notApplied: !r.applied && r.unit === 'dB relative (dBFS-like)'
         && /a different input device/.test(r.voided || ''),
       qualitySays: /^level calibration not applied/.test(r.quality || '')
         && r.levelCalibrated === false,
       recordUncalibrated: r.recorded === false,
-      indicatorFollows: /UNCALIBRATED/.test(res.after),
+      indicatorFollows: uncalibrated(res.after),
       noSpl: res.spl.length === 0,
     }) };
   });
@@ -1020,7 +1051,11 @@ function defineChecks(fixtures) {
     });
     await page.click('[data-osc="measure.levelCal"]');
     await page.evaluate(() => window.OSCILLA.app.play('hold'));
-    await sleep(300);
+    // The tone sounds: 0.3 s of the voice on the audio clock, past its attack.
+    await until(() => page.evaluate(() => {
+      const e = window.OSCILLA.engine.snapshot();
+      return e.playing && e.time >= e.t0 + 0.3;
+    }), { ms: 10000, what: 'level-reference: the reference tone sounds' }).catch(() => null);
     const captured = await page.evaluate(() => window.OSCILLA.app.measureCaptureLevelReference());
     await page.evaluate(() => { window.OSCILLA.app.stopNow(); });
     const res = { captured };
@@ -1049,7 +1084,8 @@ function defineChecks(fixtures) {
     const pending = page.evaluate(() => window.OSCILLA.app.measureCaptureLevelReference());
     await page.waitForFunction(() => window.OSCILLA.measure.referenceCapturing, null,
       { timeout: 5000 });
-    await sleep(400);
+    // Half-way: 0.4 s of the capture's audio clock into it.
+    await H.audioAfter(page, 0.4, 'level-reference: the capture is under way').catch(() => null);
     await page.click('[data-osc="levelCal.stop"]');
     res.stopped = await pending;
     res.stopError = await page.evaluate(() => window.OSCILLA.app.meas.levelForm.error);
@@ -1066,7 +1102,7 @@ function defineChecks(fixtures) {
     // master gain 0.08 → about −25 dB on the band scale (a few dB for the limiter chain)
     return { ...res, ...H.verdict({
       captured: captured === true,
-      readingText: /^Reading −\d+\.\d\d dB relative, 1000 Hz one-third-octave band/.test(
+      readingText: /^Hodnota −\d+\.\d\d dB relativně, pásmo třetiny oktávy 1000 Hz/.test(
         res.reading),
       method: !!res.cal && res.cal.method === 'captured' && res.cal.scale === 'band-mean-square'
         && res.cal.schemaVersion === 2,
@@ -1074,10 +1110,12 @@ function defineChecks(fixtures) {
       testContextNamed: !!res.cal && /TEST CONTEXT/.test(res.cal.conditions || ''),
       plausible: obs > -40 && obs < -15,
       dialogClosed: res.dialogClosed,
-      calibrated: /CALIBRATED/.test(res.indicator) && !/UNCALIBRATED/.test(res.indicator),
-      voided: /UNCALIBRATED/.test(res.voided),
-      reason: /taken with a different input device.*sample rate/.test(res.voidText || ''),
-      stopped: res.stopped === false && /stopped/.test(res.stopError),
+      calibrated: calibrated(res.indicator),
+      voided: uncalibrated(res.voided),
+      // The reason as shown, built from its differences (U114 b): the state first, in Czech.
+      reason: /^NEKALIBROVÁNO: vstup se od kalibrace úrovně liší \(jiné vstupní zařízení; vzorkovací frekvence při kalibraci/
+        .test((res.voidText || '').trim()) && !ENGLISH_STATE.test(res.voidText || ''),
+      stopped: res.stopped === false && /zastaveno/.test(res.stopError),
       clean: H.zero(res.counts),
     }) };
   });
@@ -1143,11 +1181,11 @@ function defineChecks(fixtures) {
     }));
     return { run, ...res, ...H.verdict({
       complete: run.state === 'COMPLETE',
-      noFailure: !res.alerts.includes('Measurement failed'),
+      noFailure: !res.alerts.includes('Měření selhalo'),
       reset: res.normalization === 'none',
-      disabled: res.disabled === true && res.avail.ok === false && /outside/.test(res.avail.reason),
+      disabled: res.disabled === true && res.avail.ok === false && /mimo změřený rozsah/.test(res.avail.reason),
       refused: res.refused === false,
-      response: /^Frequency response/.test(res.summary || ''),
+      response: /^Frekvenční odezva/.test(res.summary || ''),
       // Undecimated: every sample of the 22 ms span (1056 at 48 kHz, 970 at 44.1 kHz).
       irDirect: !!res.ir && res.ir.factor === 1
         && res.ir.inSpan >= Math.floor(0.022 * res.ir.sampleRate) - 1,
@@ -1193,7 +1231,10 @@ function defineChecks(fixtures) {
       await page.fill('#osc-lc-cond', 'gate: created after the measurement');
       await page.click('[data-osc="levelCal.save"]');
       await page.fill('#osc-m-notes', 'edited after');
-      await sleep(100);
+      await until(() => page.evaluate(() => !!window.OSCILLA.measure.levelCalibration
+        && !document.getElementById('osc-dlg-level-cal').open),
+      { ms: 5000, what: 'provenance: the new level calibration is stored' }).catch(() => null);
+      await H.ticked(page);
       res.level = await page.textContent('[data-osc="measure.levelIndicator"]');
       res.after = await evidence();
       // The stored noise-check snapshot keeps the calibration its run applied (none).
@@ -1215,12 +1256,12 @@ function defineChecks(fixtures) {
       const r = res.record;
       return { ...res, ...H.verdict({
         imported: res.importA === true && res.importB === true,
-        calibratedNow: /CALIBRATED/.test(res.level) && !/UNCALIBRATED/.test(res.level),
+        calibratedNow: calibrated(res.level),
         rtaAsMeasured: !!res.rtaY && !/SPL/.test(res.rtaY),
         quietBefore: res.before === '',
-        stated: res.after.startsWith('Calibration changed after this measurement; the saved '
-          + 'record keeps the calibration it was measured with (frequency profile "mic-a", levels '
-          + 'relative).') && /Notes edited after this measurement started are saved as an /
+        stated: res.after.startsWith('Kalibrace se po tomto měření změnila; uložený záznam si '
+          + 'ponechá kalibraci, se kterou se měřilo (frekvenční profil „mic-a“, úrovně '
+          + 'relativní).') && /Poznámky upravené po začátku tohoto měření se uloží jako anotace/
           .test(res.after) && !/SPL/.test(res.after),
         namesA: !!r.frequency && r.frequency.id === res.profileA && r.frequency.name === 'mic-a'
           && !!r.corrected,
@@ -1257,7 +1298,8 @@ function defineChecks(fixtures) {
       return a.measureApplyRecipeHash(new URL(a.measureRecipeUrl()).hash,
         { origin: 'hashchange' });
     });
-    await sleep(100);
+    // The link is applied in that call; its render follows in Alpine's next tick.
+    await H.ticked(page);
     res.afterLink = await page.evaluate(() => ({ saved: window.OSCILLA.app.meas.saved,
       label: document.querySelector('#osc-measure-save').textContent.trim() }));
     // Save once more (as a programmatic caller can) after a metadata edit.
@@ -1281,10 +1323,10 @@ function defineChecks(fixtures) {
     return { ...res, ...H.verdict({
       applied: res.applied === true,
       staysSaved: res.afterLink.saved === true
-        && res.afterLink.label === 'Update name and notes',
+        && res.afterLink.label === 'Aktualizovat název a poznámky',
       sameRun: res.again === res.id,
-      neverNotSaved: !res.alerts.some((t) => /not saved/.test(t))
-        && res.alerts.includes('Experiment updated'),
+      neverNotSaved: !res.alerts.some((t) => /nebyl uložen|není uložen/.test(t))
+        && res.alerts.includes('Experiment aktualizován'),
       annotated: res.stored.name === 'Gate resave renamed'
         && res.stored.notes === 'typed after the save',
       oneRecord: res.stored.records === 1,
@@ -1335,7 +1377,7 @@ function defineChecks(fixtures) {
     await page.evaluate(() => { window.OSCILLA.app.alerts = []; });
     await page.click('#osc-measure-save');
     await settle(async () => (await stored()).ann === 'typed after the save'
-      && /are stored as its annotation/.test(await status()),
+      && /jsou uložené jako jeho anotace/.test(await status()),
     'the update stores the notes as the annotation and the page says so');
     res.after = await stored();
     res.stated = await status();
@@ -1357,16 +1399,16 @@ function defineChecks(fixtures) {
       a.alerts = [];
     });
     return { ...res, ...H.verdict({
-      notYet: /^These notes are not stored yet: "Update name and notes" saves them/
-        .test(res.pending) && !/are saved as an annotation/.test(res.pending),
-      button: res.button.label === 'Update name and notes' && res.button.disabled === false,
+      notYet: /^Tyto poznámky zatím nejsou uložené: „Aktualizovat název a poznámky“ je uloží/
+        .test(res.pending) && !/se uloží jako anotace/.test(res.pending),
+      button: res.button.label === 'Aktualizovat název a poznámky' && res.button.disabled === false,
       notStoredBefore: res.before.ann === null,
       stored: res.after.ann === 'typed after the save'
         && /^at start\b/.test(res.after.env || ''),
-      statedStored: /are stored as its annotation/.test(res.stated),
-      updated: res.alerts1.includes('Experiment updated'),
-      kept: res.kept.ann === 'from Experiments' && res.alerts2.includes('Nothing to update')
-        && !res.alerts2.some((t) => /not saved/.test(t)),
+      statedStored: /jsou uložené jako jeho anotace/.test(res.stated),
+      updated: res.alerts1.includes('Experiment aktualizován'),
+      kept: res.kept.ann === 'from Experiments' && res.alerts2.includes('Není co aktualizovat')
+        && !res.alerts2.some((t) => /nebyl uložen|není uložen/.test(t)),
     }) };
   });
 
@@ -1384,7 +1426,10 @@ function defineChecks(fixtures) {
       return e ? { level: !!e.calibration.level, hash: e.provenance.resultHash } : null;
     }, res.id);
     await page.evaluate((id) => window.OSCILLA.app.experimentsOpen(id), res.id);
-    await sleep(200);
+    await until(() => page.evaluate(() => {
+      const el = document.querySelector('[data-osc="exp.calibrationClaim"]');
+      return !!el && el.offsetParent !== null && el.textContent.trim() !== '';
+    }), { ms: 5000, what: 'the detail shows its calibration statement' }).catch(() => null);
     res.statement = await page.evaluate(() => {
       const el = document.querySelector('[data-osc="exp.calibrationClaim"]');
       return el && el.offsetParent !== null ? el.textContent.trim() : '';
@@ -1429,9 +1474,12 @@ function defineChecks(fixtures) {
       const el = document.querySelector('[data-osc="exp.stimulusFinding"]');
       return el && el.offsetParent !== null ? el.textContent.trim() : '';
     });
+    const said = await page.evaluate(() => (window.OSCILLA.app.alerts || []).length);
     await page.click('[data-osc="exp.repeat"]', { timeout: 5000 })
       .catch(() => page.evaluate((id) => window.OSCILLA.app.experimentsRepeat(id), res.id));
-    await sleep(150);
+    // Repeat answers with an alert (a refusal here).
+    await until(() => page.evaluate((n) => (window.OSCILLA.app.alerts || []).length > n, said),
+      { ms: 5000, what: 'unmeasurable-stimulus: Repeat answers' }).catch(() => null);
     res.repeat = await lastAlert();
     res.workspace = await page.evaluate(() => window.OSCILLA.app.workspace);
     res.valuesKept = await page.evaluate((v) => JSON.stringify(window.OSCILLA.app.meas.values)
@@ -1546,7 +1594,7 @@ function defineChecks(fixtures) {
         renamedByPut, stillGood: (await s.get('fixture-b')).quality.status === b.quality.status
           && (await s.get('fixture-b')).environment.notes === b.environment.notes };
     }, { dupId: res.dup, before: fixtures.b.experiment.provenance.resultHash });
-    const [dl] = await Promise.all([page.waitForEvent('download'),
+    const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }),
       page.click('[data-osc="exp.export"]')]);
     const file = await dl.path();
     const text = fs.readFileSync(file, 'utf8');
@@ -1555,7 +1603,7 @@ function defineChecks(fixtures) {
       const parsed = JSON.parse(t);
       return parsed.kind === 'oscilla-experiment' && parsed.experimentId === 'fixture-b';
     }, text);
-    const [csv] = await Promise.all([page.waitForEvent('download'),
+    const [csv] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }),
       page.click('[data-osc="exp.csvTransfer"]')]);
     const csvText = fs.readFileSync(await csv.path(), 'utf8');
     res.csv = { name: csv.suggestedFilename(), head: csvText.split('\n')[0],
@@ -1566,7 +1614,7 @@ function defineChecks(fixtures) {
       mode: document.querySelector('#osc-app').dataset.mode,
       shown: document.querySelector('[data-osc="measure.shown"]').textContent,
       banner: document.querySelector('[data-osc="measure.testContext"]').offsetParent !== null,
-    })), (x) => x.mode === 'measure' && /Saved experiment/.test(x.shown) && x.banner, 5000));
+    })), (x) => x.mode === 'measure' && /Uložený experiment/.test(x.shown) && x.banner, 5000));
     await H.workspace(page, 'experiments');
     // Explicit delete: the dialog asks first; Cancel keeps it, Delete removes it.
     await page.evaluate((id) => window.OSCILLA.app.experimentsOpen(id), res.dup);
@@ -1603,7 +1651,7 @@ function defineChecks(fixtures) {
       export: /\.oscilla\.json$/.test(res.exportName) && res.exportValid,
       csv: /\.csv$/.test(res.csv.name) && /^# OSCILLA/.test(res.csv.head) && !res.csv.spl
         && res.csv.unit,
-      inspect: res.inspect.mode === 'measure' && /Saved experiment/.test(res.inspect.shown)
+      inspect: res.inspect.mode === 'measure' && /Uložený experiment/.test(res.inspect.shown)
         && res.inspect.banner,
       deleted: res.deleted,
     });
@@ -2947,7 +2995,8 @@ function defineChecks(fixtures) {
     await H.workspace(page, 'measure');
     const res = {};
     const download = async (sel) => {
-      const [dl] = await Promise.all([page.waitForEvent('download'), page.click(sel)]);
+      const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }),
+        page.click(sel)]);
       return { name: dl.suggestedFilename(), text: fs.readFileSync(await dl.path(), 'utf8') };
     };
     res.loaded = await page.evaluate(() => window.OSCILLA.app.measureImportCalibrationText(
@@ -3027,11 +3076,11 @@ function defineChecks(fixtures) {
     const loop = await view();
     await page.evaluate(() => window.OSCILLA.measure.useMicrophone());
     const before = await view();
-    const base = { loopChoice: !loop.disabled && /TEST CONTEXT/.test(loop.status)
+    const base = { loopChoice: !loop.disabled && /TESTOVACÍHO KONTEXTU/.test(loop.status)
         && loop.options.some((o) => o.testContext && o.value === loop.value),
       defaultFirst: before.options[0].value === '' && before.value === '' && !before.disabled
         // Listed only after a check opened the microphone (earlier checks may have done so).
-        && /Run the setup check to list the inputs|listed by the browser|lists no input/
+        && /aby se vstupy vypsaly|vypsané prohlížečem|nevypisuje žádný vstup/
           .test(before.status) };
     if (!FAKE_MIC.has(browserName) || origin !== 'http') {
       await page.evaluate(() => window.OSCILLA.measure.useLoopback());
@@ -3115,16 +3164,16 @@ function defineChecks(fixtures) {
     return { ...res, chosen, ...H.verdict({
       ...base,
       firstDefault: res.firstState === 'READY' && c[0] === null,
-      listed: !!chosen && !/Run the setup check/.test(res.listed.status),
+      listed: !!chosen && !/aby se vstupy vypsaly/.test(res.listed.status),
       selected: !!chosen && res.afterSelect.value === chosen.value
         && res.afterSelect.deviceId === chosen.value,
       exact: res.secondState === 'READY' && c.includes(chosen && chosen.value)
         && !!res.inputNow && res.inputNow.exact === chosen.value
         && res.ioDeviceId === chosen.value,
       goneShown: !!res.gone && res.gone.missing && res.gone.msg && res.gone.value === chosen.value
-        && /no longer available/.test(res.gone.message)
-        && /not available$/.test(res.gone.options.findLast((o) => !o.testContext).label),
-      goneAnnounced: (res.liveLog || []).some((t) => /no longer available/.test(t)),
+        && /už není k dispozici/.test(res.gone.message)
+        && /není k dispozici$/.test(res.gone.options.findLast((o) => !o.testContext).label),
+      goneAnnounced: (res.liveLog || []).some((t) => /už není k dispozici/.test(t)),
       goneRefused: res.goneState !== 'READY'
         && /selected input device is not available/.test(res.blockers || ''),
       backToDefault: res.defaultState === 'READY' && c.at(-1) === null,
@@ -3153,7 +3202,11 @@ function defineChecks(fixtures) {
     res.applied = await H.until(async () => ({ v: await values(), ws: await page.evaluate(() =>
       document.querySelector('#osc-app').dataset.mode), freq: await page.evaluate(() =>
       window.OSCILLA.app.frequency) }), (x) => same(x.v) && x.ws === 'measure', 3000);
-    await sleep(400);
+    // The link's announcement is the last act of applying it; anything it would start has
+    // started by then.
+    await H.until(() => page.evaluate(() => window.OSCILLA.app.alerts.map((a) => a.title)),
+      (t) => t.includes('Recept měření načten z odkazu'), 5000);
+    await H.ticked(page);
     res.idle = await page.evaluate(() => ({ state: window.OSCILLA.measure.state,
       counts: window.OSCILLA.measure.counts(),
       alerts: window.OSCILLA.app.alerts.map((a) => a.title) }));
@@ -3175,7 +3228,7 @@ function defineChecks(fixtures) {
       url: window.OSCILLA.app.meas.recipeLink,
       field: document.querySelector('[data-osc="measure.recipeLinkUrl"]').value,
       alerts: window.OSCILLA.app.alerts.map((a) => a.title) })),
-    (x) => x.dialog || x.alerts.includes('Recipe link copied'), 3000);
+    (x) => x.dialog || x.alerts.includes('Odkaz na recept zkopírován'), 3000);
     if (res.copy.dialog) await page.click('[data-osc="measure.recipeLinkDone"]');
     // A link opened in a new page (load): MEASURE opens with the recipe and nothing runs.
     const p2 = await context.newPage();
@@ -3183,7 +3236,14 @@ function defineChecks(fixtures) {
     p2.on('pageerror', (e) => errors2.push(e.message));
     await p2.goto(`${baseUrl.split('#')[0]}#mr=${res.param}`, { waitUntil: 'load' });
     await p2.waitForSelector('html[data-ready="true"]', { timeout: 15000 });
-    await sleep(300);
+    // MEASURE opened with the link's recipe.
+    await H.until(() => p2.evaluate(() => {
+      const v = window.OSCILLA.app.meas.values;
+      return { ws: document.querySelector('#osc-app').dataset.mode,
+        v: { f1: v.f1, f2: v.f2, duration: v.duration, level: v.level, repeats: v.repeats,
+          aggregation: v.aggregation, noiseCheckS: v.noiseCheckS, phase: v.phase } };
+    }), (x) => x.ws === 'measure' && same(x.v), 5000);
+    await H.ticked(p2);
     res.load = await p2.evaluate(() => {
       const v = window.OSCILLA.app.meas.values;
       return { ws: document.querySelector('#osc-app').dataset.mode,
@@ -3209,9 +3269,9 @@ function defineChecks(fixtures) {
       applied: same(res.applied.v) && res.applied.ws === 'measure',
       coexists: res.applied.freq === 440,
       neverStarts: res.idle.state === 'IDLE' && H.zero(res.idle.counts)
-        && res.idle.alerts.includes('Measurement recipe loaded from the link'),
-      refused: res.refused.errors.some((t) => /Start frequency/.test(t)) && res.refused.shown
-        && res.refused.alerts.includes('Recipe link not applied') && res.unchanged,
+        && res.idle.alerts.includes('Recept měření načten z odkazu'),
+      refused: res.refused.errors.some((t) => /Počáteční frekvence/.test(t)) && res.refused.shown
+        && res.refused.alerts.includes('Odkaz na recept nebyl použit') && res.unchanged,
       copied: res.copy.hash.includes(`mr=${res.param}`) && res.copy.url.includes(`mr=${res.param}`)
         && (res.copy.dialog ? res.copy.field === res.copy.url : true),
       load: res.load.ws === 'measure' && same(res.load.v) && res.load.state === 'IDLE'
@@ -3335,7 +3395,7 @@ function defineChecks(fixtures) {
     await ctx3.close();
 
     const quotaOk = !res.quota || (res.quota.hits >= 1 && !res.quota.saved
-      && res.quota.alerts.some((t) => /^Experiment not saved: .*browser storage is full/.test(t))
+      && res.quota.alerts.some((t) => /^Experiment nebyl uložen: .*browser storage is full/.test(t))
       && res.quota.state === 'COMPLETE' && res.quota.shown === 'result' && res.quota.saveEnabled
       && res.afterFree.saved === true);
     return { ...res, ...H.verdict({
@@ -3352,6 +3412,137 @@ function defineChecks(fixtures) {
         && res.noStore.saved && res.noStore.kind === 'memory' && res.noStore.persistent === false
         && /memory for this page view/.test(res.noStore.note || '') && res.noStoreRows === 1,
       noStoreClean: res.noStoreErrors.length === 0,
+    }) };
+  });
+
+  // calibration-czech (U114 b, rule project.no-fake-science v3): the calibration states are
+  // English data and are shown in Czech. Walks what is rendered in the Measure and Experiments
+  // views (visible text, titles, accessible names) in the states that show one: idle, after a
+  // run with a profile covering part of the range (each result tab), a level calibration voided
+  // by another input, one waiting for the input check, and a saved and an older record opened in
+  // Experiments. Derived from the page, not from a list: any binding left unwrapped fails here.
+  def('calibration-czech', async ({ page }) => {
+    const walk = (root) => page.evaluate(([id, src]) => {
+      const re = new RegExp(src);
+      const view = document.getElementById(id);
+      if (!view) return { english: [`no #${id}`], czech: 0 };
+      const out = [];
+      let czech = 0;
+      const shown = (el) => !!el && el.offsetParent !== null && !el.closest('template');
+      const w = document.createTreeWalker(view, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        if (!shown(n.parentElement)) continue;
+        if (re.test(n.textContent)) out.push(n.textContent.trim().slice(0, 60));
+        if (/NEKALIBROVÁNO|KALIBROVÁNO|ČEKÁ NA KONTROLU VSTUPU/.test(n.textContent)) czech++;
+      }
+      for (const el of view.querySelectorAll('[title], [aria-label]')) {
+        if (!shown(el)) continue;
+        for (const k of ['title', 'aria-label']) {
+          const v = el.getAttribute(k);
+            if (v && re.test(v)) out.push(`${k}: ${v.slice(0, 60)}`);
+        }
+      }
+      return { english: out, czech };
+    }, [root, ENGLISH_STATE.source]);
+    const res = {};
+    const clean = () => page.evaluate(() => {
+      const a = window.OSCILLA.app;
+      a.measureClearLevelCalibration();
+      a.measureClearCalibration();
+      a.measureSetLevelManual(false);
+      a.measureSetExpert(false);
+      a.alerts = [];
+    });
+    try {
+      await H.workspace(page, 'measure');
+      await H.loopback(page);
+      res.idle = await walk('osc-view-measure');
+      res.preset = await page.textContent('#osc-measure-flow .osc-m-preset');
+      res.importA = await page.evaluate(() => window.OSCILLA.app.measureImportCalibrationText(
+        'Hz,dB\n1000,0\n4000,1\n', 'part.csv'));
+      await page.fill('#osc-m-name', 'Gate calibration-czech');
+      await page.click('#osc-measure-primary'); // Check setup
+      await H.waitState(page, ['READY', 'INVALID', 'ERROR'], 15000);
+      res.run = await H.run(page, () => page.click('#osc-measure-primary'));
+      if (res.run.state !== 'COMPLETE') return { ok: false, failed: ['run'], ...res };
+      await page.evaluate(() => window.OSCILLA.app.measureSetExpert(true));
+      for (const tab of ['response', 'ir', 'rta']) {
+        await page.click(`[data-osc="measure.tab"][data-value="${tab}"]`);
+        res[`after-${tab}`] = await walk('osc-view-measure');
+      }
+      await page.click('[data-osc="measure.tab"][data-value="response"]');
+      res.badges = await page.evaluate(() => [...document.querySelectorAll('.osc-m-badge')]
+        .filter((el) => el.offsetParent !== null).map((el) => el.textContent.trim()));
+      await page.click('#osc-measure-save');
+      res.save = await H.saved(page);
+      res.savedId = await page.evaluate(() => window.OSCILLA.app.meas.savedId);
+      // A level calibration bound to one input, then another input: the reason is shown.
+      res.stored = await page.evaluate(() => {
+        const a = window.OSCILLA.app;
+        window.OSCILLA.measure.setInputNow({ device: { label: 'Mic A', id: 'mic-a' },
+          constraints: { applied: { echoCancellation: false, noiseSuppression: false,
+            autoGainControl: false, channelCount: 1 } }, sampleRate: 48000 });
+        a.measureSetLevelManual(true);
+        Object.assign(a.meas.levelForm, { referenceHz: '1000', referenceDb: '94',
+          observedDb: '-32.5', conditions: 'gate: calibration-czech' });
+        return a.measureSaveLevelCalibration();
+      });
+      await page.evaluate(() => window.OSCILLA.measure.setInputNow({
+        device: { label: 'Mic B', id: 'mic-b' }, constraints: { applied: {
+          echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+          channelCount: 1 } }, sampleRate: 22050 }));
+      await page.waitForFunction(() => /NEKALIBROVÁNO/.test(document.querySelector(
+        '[data-osc="measure.levelIndicator"]').textContent), null, { timeout: 3000, polling: 50 })
+        .catch(() => {});
+      res.voided = await walk('osc-view-measure');
+      res.reason = await page.evaluate(() => document
+        .querySelector('[data-osc="measure.levelVoid"]').textContent.trim());
+      res.reasonTitle = await page.getAttribute('[data-osc="measure.levelIndicator"]', 'title');
+      await page.evaluate(() => window.OSCILLA.measure.setInputNow(null));
+      await page.waitForFunction(() => /ČEKÁ NA KONTROLU VSTUPU/.test(document.querySelector(
+        '[data-osc="measure.levelIndicator"]').textContent), null, { timeout: 3000, polling: 50 })
+        .catch(() => {});
+      res.pending = await walk('osc-view-measure');
+      await clean();
+      await H.workspace(page, 'experiments');
+      if (res.savedId) {
+        await page.evaluate((id) => window.OSCILLA.app.experimentsOpen(id), res.savedId);
+        await H.until(() => page.evaluate((id) => !!window.OSCILLA.app.exps.detail
+          && window.OSCILLA.app.exps.detail.id === id, res.savedId), Boolean, 5000);
+        res.saved = await walk('osc-view-experiments');
+      }
+      // The older record; older-claim may have imported it already (a second import is refused).
+      res.olderId = await page.evaluate(async ([json, hash]) => {
+        const id = await window.OSCILLA.app.experimentsImportText(json);
+        if (id) return id;
+        const row = (await window.OSCILLA.experiments.store().list())
+          .find((x) => x.resultHash === hash);
+        return row ? row.experimentId : null;
+      }, [fixtures.older.json, fixtures.older.experiment.provenance.resultHash]);
+      if (res.olderId) {
+        await page.evaluate((id) => window.OSCILLA.app.experimentsOpen(id), res.olderId);
+        await H.until(() => page.evaluate((id) => !!window.OSCILLA.app.exps.detail
+          && window.OSCILLA.app.exps.detail.id === id, res.olderId), Boolean, 5000);
+        res.older = await walk('osc-view-experiments');
+      }
+    } finally {
+      await clean();
+      await page.evaluate(() => { window.OSCILLA.app.alerts = []; });
+    }
+    const walks = ['idle', 'after-response', 'after-ir', 'after-rta', 'voided', 'pending',
+      'saved', 'older'];
+    return { ...res, ...H.verdict({
+      walked: walks.every((k) => res[k] && Array.isArray(res[k].english)),
+      noEnglish: walks.every((k) => res[k] && res[k].english.length === 0),
+      // Each walk reads something: the Czech state is on the page where a state is shown.
+      readsCzech: ['idle', 'after-response', 'voided', 'pending', 'saved', 'older']
+        .every((k) => res[k] && res[k].czech > 0),
+      preset: (res.preset || '').trim() === 'PROMĚŘIT ŘETĚZEC PŘEHRÁVÁNÍ',
+      badges: res.badges.length > 0 && res.badges.some((b) => /KALIBROVÁNO/.test(b))
+        && !res.badges.some((b) => ENGLISH_STATE.test(b)),
+      reason: /^NEKALIBROVÁNO: vstup se od kalibrace úrovně liší \(/.test(res.reason || '')
+        && res.reasonTitle === res.reason,
+      stored: res.importA === true && res.stored === true && res.save === null,
     }) };
   });
 
@@ -3372,8 +3563,14 @@ function defineChecks(fixtures) {
 
   def('light-theme', async ({ page }) => {
     await H.workspace(page, 'measure');
+    const before = await page.evaluate(() => window.OSCILLA.app.theme);
     await page.evaluate(() => window.OSCILLA.app.toggleTheme());
-    await sleep(150);
+    // The theme changed and its colour transitions finished (a looping animation never ends).
+    await until(() => page.evaluate((t) => window.OSCILLA.app.theme !== t
+      && document.getAnimations().every((a) => a.playState !== 'running'
+        || a.effect.getComputedTiming().endTime === Infinity), before),
+    { ms: 5000, what: 'light-theme: the theme applied and its transitions finished' })
+      .catch(() => null);
     const res = await page.evaluate(() => {
       const el = document.createElement('span');
       el.className = 'osc-q osc-q--warn';
@@ -3474,6 +3671,7 @@ async function runOne(browserName, origin, baseUrl, fixtures) {
   const { buildFixtures } = await import(pathToFileURL(path.join(__dirname, 'fixtures',
     'v3-experiments.mjs')).href);
   const fixtures = await buildFixtures();
+  await RUN.ready();
   const server = ORIGINS.includes('http') ? await serveDist(DIST, { prefix: 'oscilla-v3ui-' }) : null;
   const all = {};
   let failed = 0;
@@ -3486,6 +3684,7 @@ async function runOne(browserName, origin, baseUrl, fixtures) {
         const res = await runOne(b, o, base, fixtures);
         all[key] = res;
         const names = Object.keys(res);
+        RUN.reportLeg({ leg: key, checks: names.length });
         const bad = names.filter((n) => !res[n].ok);
         failed += bad.length;
         console.log(`${bad.length ? 'FAIL' : 'PASS'} ${key}/v3-ui: ${names.length - bad.length}/`

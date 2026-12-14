@@ -20,12 +20,13 @@
 // (K061: one entry, one gate call; NODE_ADD, EDGE_ADD and TRACK_ADD (K149) may name an unused
 // id, NODE_ADD a metadata.panel { id, module }, which PASTE, DUPLICATE and PATCH_INSERT drop);
 // timeline additions
-// (V416-V420): CLIP_UPDATE, CLIP_SET_TIME_BASE, MARKER_MOVE; patch additions (V426, patches.js):
+// (V416-V420): CLIP_UPDATE, CLIP_SET_TIME_BASE, MARKER_MOVE, NOTES_GRID_SET (W008); patch additions (V426, patches.js):
 // PATCH_INSERT { patch, at?, route? } ("Insert <name>") and PATCH_REPLACE { patch, at? } ("Replace
 // graph with <name>"), the explicit insert-or-replace intent of §114; PATCH_REPLACE { patch,
 // onto, label? } replaces the parameters of the nodes `onto` maps (patches.js patchParams: a
 // preset, K020 and K066), keeping every node and edge; `route` names the patch node the keys
-// then play (metadata.noteTarget, K066), which METADATA_SET { noteTarget } also sets.
+// then play (metadata.noteTarget, K066), which METADATA_SET { noteTarget } also sets;
+// METADATA_SET { synthAmounts } merges the Synth's remembered amount depths (review S10).
 // Tempo-linked clips (§90-§91, `clip.musical`): CLIP_ADD with timeBase 'tempo' (or startBeats /
 // durationBeats) creates one; CLIP_MOVE / CLIP_RESIZE keep it linked and re-derive its beats from
 // the new seconds; TRANSPORT_SET with a new tempo rescales every tempo-linked clip (absolute
@@ -80,6 +81,7 @@ import {
 import { validateStudioCommit } from './validate.js';
 import { createHistory, STUDIO_HISTORY_LIMIT } from './history.js';
 import { PatchError, insertPatch, patchParams, replaceWithPatch } from './patches.js';
+import { gridSet } from './notes-grid.js';
 import { NO_TRACE } from '../core/trace.js';
 
 export { STUDIO_HISTORY_LIMIT };
@@ -573,6 +575,13 @@ const REDUCERS = {
     };
   },
 
+  NOTES_GRID_SET(model, a, ctx) { // W008: notes-grid.js gridSet, one undo entry
+    const r = gridSet(requireIn(model.timeline.clips, a.clipId, 'clip'), a.grid, a.mode);
+    if (r.refused) reject(r.refused);
+    const out = REDUCERS.CLIP_UPDATE(model, { clipId: a.clipId, payload: r.payload }, ctx);
+    return out.label ? { ...out, label: 'Mřížka klipu' } : out;
+  },
+
   CLIP_SET_TIME_BASE(model, a) {
     const clip = requireIn(model.timeline.clips, a.clipId, 'clip');
     if (!CLIP_TIME_BASES.includes(a.timeBase)) reject(`Unknown time base "${String(a.timeBase)}".`);
@@ -710,19 +719,23 @@ const REDUCERS = {
     const cur = model.metadata;
     const { noteTarget: was, ...rest } = cur;
     const target = a.noteTarget === undefined ? was : a.noteTarget || undefined;
+    // synthAmounts merges (the Synth's amount depths, schema.js; review S10 of src/js/synth)
+    const amounts = a.synthAmounts ? { ...cur.synthAmounts, ...a.synthAmounts }
+      : cur.synthAmounts;
     const metadata = { ...rest, title: a.title ?? cur.title, notes: a.notes ?? cur.notes,
-      ...(target ? { noteTarget: target } : {}) };
-    if (metadata.title === cur.title && metadata.notes === cur.notes && target === was) {
+      ...(target ? { noteTarget: target } : {}), ...(amounts ? { synthAmounts: amounts } : {}) };
+    if (metadata.title === cur.title && metadata.notes === cur.notes && target === was
+      && JSON.stringify(amounts) === JSON.stringify(cur.synthAmounts)) {
       return { model, label: '' };
     }
-    if (target === was) return { model: { ...model, metadata }, label: 'Change Studio details' };
+    if (target === was) return { model: { ...model, metadata }, label: 'Změnit podrobnosti Studia' };
     const n = target ? requireNode(model, target) : null;
     if (n && !playsNotes(n.type, ctx.registry)) {
-      reject(`${n.metadata.name} does not play notes: the keys play a node with the notes or `
-        + 'hits capability.');
+      reject(`${n.metadata.name} nehraje noty: klávesy hrají uzel se schopností notes nebo `
+        + 'hits.');
     }
     return { model: { ...model, metadata },
-      label: n ? `Play ${n.metadata.name} from the keys` : 'Play the Synth panel from the keys' };
+      label: n ? `Hrát ${n.metadata.name} z kláves` : 'Hrát panel Synthu z kláves' };
   },
 
   PASTE(model, a, ctx) {
@@ -1073,6 +1086,7 @@ export function createStudioStore(initialModel, {
         return { ok: true, revision };
       }).ok;
     },
+    gestureId: () => history.gestureId(),
     canUndo: () => history.canUndo(),
     canRedo: () => history.canRedo(),
     undoLabel: () => history.undoLabel(),

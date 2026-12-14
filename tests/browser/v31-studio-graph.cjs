@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// suite-pace: shared (the graph editor; no audio judged)
 // OSCILLA V3.1 Studio workspace and graph editor gate: the built dist/index.html in chromium,
 // firefox and webkit, from file:// (every check) and from a GitHub-Pages-like sub-path
 // (http://127.0.0.1:<port>/oscilla/, the smoke checks). Spec §50-§80, §118-§141, §185,
@@ -137,6 +138,11 @@
 //   light-theme          node titles, port labels and cables keep contrast on the light theme
 //   dark-theme           §272 C6: node category and control-input labels keep 4.5:1 on the
 //                        node surface in the dark theme
+//   view-zoom            K170 at 1536x1024 and 390x844 touch, on a fresh page: the model's
+//                        graph zoom equals --osc-sg-z on the world element on every frame from
+//                        load, keys docked (armed) and not; a fitted view fits again on Arm,
+//                        Disarm and a window resize (Frame All then changes nothing), and after
+//                        Zoom in neither Arm nor Disarm changes the zoom
 //   screenshots          tests/visual/out-studio/ (not committed): desktop, phone, light
 //   no-console-errors
 'use strict';
@@ -152,6 +158,10 @@ const { until } = require('./lib/wait.cjs');
 // from its source and never restates it (tests/unit/browser-collection-counts.test.mjs).
 const studioSubviews = async () => (await import(pathToFileURL(path.join(__dirname, '..', '..',
   'src', 'js', 'ui', 'studio', 'workspace.js')).href)).STUDIO_SUBVIEWS;
+
+// A Studio clip-target reason, from the module that words it: a check never restates its text.
+const clipTargetText = async (key) => (await import(pathToFileURL(path.join(__dirname, '..', '..',
+  'src', 'js', 'studio', 'clip-targets.js')).href)).CLIP_TARGET_TEXT[key];
 
 const argv = process.argv.slice(2);
 const arg = (name, fallback) => {
@@ -255,13 +265,13 @@ const H = {
   port: (node, dir, port) => `.osc-sg-node[data-node-id="${node}"] .osc-sg-port[data-dir="${dir}"]`
     + `[data-port="${port}"] .osc-sg-glyph`,
   nodeTitle: (node) => `.osc-sg-node[data-node-id="${node}"] .osc-sg-title`,
+  /** Press at a, move to b and release; the caller polls the state the gesture commits. */
   drag: async (page, a, b, steps = 12) => {
     await page.mouse.move(a.x, a.y);
     await page.mouse.down();
     await page.mouse.move(a.x + (b.x - a.x) / steps, a.y + (b.y - a.y) / steps);
     await page.mouse.move(b.x, b.y, { steps });
     await page.mouse.up();
-    await sleep(60);
   },
   /** Press at a and move to b without releasing (no settling sleep: the caller polls). */
   stroke: async (page, a, b, steps = 12) => {
@@ -436,7 +446,8 @@ function defineChecks() {
     await step(() => page.click('[data-osc="studio.inspector.savePatch"]'));
     await page.fill('[data-osc="studio.patch.name"]', 'Audit');
     await page.click('[data-osc="studio.patch.save"]');
-    await sleep(150);
+    await until(() => page.evaluate(() => !document.querySelector('#osc-dlg-studio-patch[open]')),
+      { ms: 5000, what: 'controls-labelled: the first Audit patch is saved, its dialog closed' });
     // The same name again: the explicit replace confirmation (§155).
     await page.click('[data-osc="studio.inspector.savePatch"]');
     await page.fill('[data-osc="studio.patch.name"]', 'Audit');
@@ -457,17 +468,24 @@ function defineChecks() {
     await step(() => page.click('[data-osc="studio.copyLink"]'));
     await close();
     await page.click('[data-osc="studio.save"]');
-    await sleep(150);
+    await until(() => page.evaluate(() => /^Saved (?!patch )/.test(window.OSCILLA.app.studio.live)),
+      { ms: 5000, what: 'controls-labelled: the project save is announced' });
     await step(() => page.click('[data-osc="studio.open"]'));
-    await sleep(150);
+    // The library fills its list after an asynchronous read: its row buttons are audited too.
+    await until(() => page.evaluate(() => !!document.querySelector('#osc-dlg-studio-library[open] '
+      + '[data-osc="studio.saved.list"] .osc-sp-row[data-kind="project"]')),
+    { ms: 5000, what: 'controls-labelled: the library lists the saved project' });
     await collect();
     await close();
-    // Phone: the subview tabs.
+    // Phone: the subview tabs, shown below the breakpoint and hidden above it.
+    const tabsShown = (want, what) => until(() => page.evaluate((w) => [...document
+      .querySelectorAll('[data-osc="studio.subview"]')].every((t) => (t.getClientRects().length
+      > 0) === w), want), { ms: 5000, what });
     await page.setViewportSize({ width: 375, height: 812 });
-    await sleep(150);
+    await tabsShown(true, 'controls-labelled: the subview tabs at 375 px');
     await collect();
     await page.setViewportSize({ width: 1536, height: 1024 });
-    await sleep(150);
+    await tabsShown(false, 'controls-labelled: the subview tabs hidden again at 1536 px');
     const all = [...seen.values()];
     const never = all.filter((c) => !c.visible).map((c) => c.osc);
     const unnamed = all.filter((c) => c.unnamed).map((c) => c.osc);
@@ -528,7 +546,8 @@ function defineChecks() {
     const vp = await H.center(page, '.osc-sg-viewport');
     const drop = { x: vp.x - vp.w / 4, y: vp.y + vp.h / 4 };
     await H.drag(page, item, drop, 16);
-    const m2 = await H.model(page);
+    const m2 = await H.settle(() => H.model(page), (m) => m.nodes.length === n0 + 2,
+      'library-add: the dropped Pan node');
     const pan = m2.nodes.at(-1);
     const dropLogical = await page.evaluate((p) => window.OSCILLA.studio.editor.clientToGraph(p.x,
       p.y), drop);
@@ -566,10 +585,13 @@ function defineChecks() {
     const a = await H.center(page, H.nodeTitle('lfo-1'));
     const zoom = (await page.evaluate(() => window.OSCILLA.studio.editor.getView())).zoom;
     await H.drag(page, a, { x: a.x - 80, y: a.y + 40 }, 40);
-    const after = (await H.model(page)).nodes.find((n) => n.id === 'lfo-1');
-    const d1 = await page.evaluate(() => document.querySelector(
-      '.osc-sg-edge[data-edge-id="edge-4"] .osc-sg-edge-line').getAttribute('d'));
-    const depth1 = await H.undoDepth(page);
+    const moved = await H.settle(async () => ({
+      after: (await H.model(page)).nodes.find((n) => n.id === 'lfo-1'),
+      d1: await page.evaluate(() => document.querySelector(
+        '.osc-sg-edge[data-edge-id="edge-4"] .osc-sg-edge-line').getAttribute('d')),
+      depth1: await H.undoDepth(page),
+    }), (v) => v.depth1 === depth0 + 1 && v.d1 !== d0, 'node-drag: the move commits');
+    const { after, d1, depth1 } = moved;
     const expectX = Math.round((before.x - 80 / zoom) / 8) * 8;
     const expectY = Math.round((before.y + 40 / zoom) / 8) * 8;
     await page.keyboard.press(`${MOD}+z`);
@@ -604,10 +626,11 @@ function defineChecks() {
       banner: document.querySelector('[data-osc="studio.graph.banner"]').textContent,
     }), id);
     await page.mouse.up();
-    await sleep(80);
-    const m = await H.model(page);
+    const m = await H.settle(() => H.model(page), (x) => x.edges.some((e) => e.to.node === id),
+      'cable-connect: the released cable is an edge');
     const edge = m.edges.find((e) => e.to.node === id);
-    const live = await H.live(page);
+    const live = await H.settle(() => H.live(page),
+      (l) => l.includes('Connected Envelope 1 to Scope 1'), 'cable-connect: it is announced');
     return { ...H.verdict({
       edge: !!edge && edge.from.node === 'env-1' && edge.from.port === 'audio',
       feedback: during.compatible && during.dimmed > 0 && during.preview,
@@ -625,6 +648,8 @@ function defineChecks() {
     const a = await H.center(page, H.port('osc-1', 'out', 'audio'));
     const b = await H.center(page, H.port('filter-1', 'in', 'Q'));
     await H.drag(page, a, b);
+    await H.settle(() => H.live(page), (l) => l.some((t) => t.startsWith('Connection rejected:')),
+      'cable-reject: the type refusal is announced');
     const m1 = await H.model(page);
     // Feedback: Mixer → Gain, then Gain → Mixer by drag.
     const ids = await page.evaluate(() => {
@@ -642,8 +667,9 @@ function defineChecks() {
     const e1 = (await H.model(page)).edges.length;
     await H.drag(page, await H.center(page, H.port(ids.gain, 'out', 'audio')),
       await H.center(page, H.port(ids.mix, 'in', 'in2')));
+    const live = await H.settle(() => H.live(page), (l) => l.some((t) => t.startsWith(FEEDBACK)),
+      'cable-reject: the feedback refusal is announced');
     const m2 = await H.model(page);
-    const live = await H.live(page);
     return { ...H.verdict({
       typeRefused: m1.edges.length === e0,
       typeReason: live.some((t) => t.startsWith('Connection rejected: Audio output cannot connect '
@@ -665,8 +691,8 @@ function defineChecks() {
       '[data-osc="studio.add.item"]')].map((b) => b.dataset.type));
     await page.fill('[data-osc="studio.add.search"]', 'gain');
     await page.press('[data-osc="studio.add.search"]', 'Enter');
-    await sleep(80);
-    const m1 = await H.model(page);
+    const m1 = await H.settle(() => H.model(page), (m) => m.nodes.length === m0.nodes.length + 1,
+      'cable-to-blank: Enter adds the Gain');
     const gain = m1.nodes.at(-1);
     const edge = m1.edges.find((e) => e.to.node === gain.id);
     const depth1 = await H.undoDepth(page);
@@ -774,14 +800,57 @@ function defineChecks() {
     const m1 = await H.settle(() => H.model(page), (m) => !m.nodes.some((n) => n.id === 'env-1'),
       'Shift+Delete removed the Envelope');
     const d1 = await H.undoDepth(page);
-    // M on a clicked cable (edge-3, Filter -> Master), twice.
-    const pt = await page.evaluate(() => {
-      const p = document.querySelector('.osc-sg-edge[data-edge-id="edge-3"] .osc-sg-edge-line');
-      const q = p.getPointAtLength(p.getTotalLength() / 2);
-      const m = p.getScreenCTM();
-      return { x: q.x * m.a + q.y * m.c + m.e, y: q.x * m.b + q.y * m.d + m.f };
-    });
-    await page.mouse.click(pt.x, pt.y);
+    // M on a clicked cable (edge-3, Filter -> Master), twice. R2-T5-8: the click point is
+    // computed, never a fixed fraction of the path (its midpoint lay on edge-5 once K232 showed
+    // the Filter's Q port): a point of edge-3 farther than CLEAR_PX from every other cable's
+    // hit stroke, each measured as a distance to samples along that path, not by the topmost
+    // element; the one with the most room. No such point fails by name, and the click must
+    // select edge-3 alone before M is pressed.
+    const pick = await page.evaluate(({ id, clear }) => {
+      const screen = (p) => {
+        const m = p.getScreenCTM();
+        return (q) => ({ x: q.x * m.a + q.y * m.c + m.e, y: q.x * m.b + q.y * m.d + m.f });
+      };
+      const along = (p, from = 0, to = 1) => {
+        const len = p.getTotalLength();
+        const at = screen(p);
+        const n = Math.max(2, Math.ceil(len * (to - from)));
+        return Array.from({ length: n + 1 }, (_, i) => at(p.getPointAtLength(len
+          * (from + ((to - from) * i) / n))));
+      };
+      const hitOf = (g) => g.querySelector('.osc-sg-edge-hit');
+      const half = (p) => (parseFloat(getComputedStyle(p).strokeWidth) || 0) / 2
+        * Math.hypot(p.getScreenCTM().a, p.getScreenCTM().b);
+      const groups = [...document.querySelectorAll('.osc-sg-edge[data-edge-id]')];
+      const own = groups.find((g) => g.dataset.edgeId === id);
+      if (!own) return { none: `${id} is not drawn` };
+      const others = groups.filter((g) => g !== own).map((g) => ({ id: g.dataset.edgeId,
+        reach: half(hitOf(g)), pts: along(hitOf(g)) }));
+      let best = null;
+      for (const q of along(hitOf(own), 0.1, 0.9)) {
+        const el = document.elementFromPoint(q.x, q.y);
+        const g = el && el.closest('[data-edge-id]');
+        if (!g || g !== own || el.closest('[data-node-id]')) continue;
+        let room = Infinity;
+        let near = null;
+        for (const o of others) {
+          for (const r of o.pts) {
+            const d = Math.hypot(r.x - q.x, r.y - q.y) - o.reach;
+            if (d < room) [room, near] = [d, o.id];
+          }
+        }
+        if (room > clear && (!best || room > best.room)) best = { ...q, room, near };
+      }
+      return best || { none: `no point of ${id} lies ${clear} px clear of every other cable` };
+    }, { id: 'edge-3', clear: 4 });
+    if (pick.none) throw new Error(`no click point unique to edge-3: ${pick.none}`);
+    await page.mouse.click(pick.x, pick.y);
+    const picked = await H.settle(() => page.evaluate(() => window.OSCILLA.studio.selection.edges
+      .slice()), (e) => e.length === 1 && e[0] === 'edge-3', 'the click selected edge-3');
+    if (!(picked.length === 1 && picked[0] === 'edge-3')) {
+      throw new Error(`the click at ${Math.round(pick.x)},${Math.round(pick.y)} (${
+        pick.room.toFixed(1)} px clear of ${pick.near}) selected [${picked}], not edge-3`);
+    }
     await page.keyboard.press('m');
     const mutedOf = async () => ({ model: (await H.model(page)).edges.find((e) => e.id === 'edge-3')
       .props.muted, drawn: await page.evaluate(() => document.querySelector(
@@ -807,7 +876,8 @@ function defineChecks() {
       bridgeOneEntry: d1 === d0 + 1,
       muted: mu1.model && mu1.drawn, unmuted: !mu2.model && !mu2.drawn, muteEntries: d2 === d1 + 2,
       tidied: p1 !== p0, tidyOneEntry: d3 === d2 + 1, tidyStable: p2 === p1 && d4 === d3,
-    }), mu1, mu2, p0, p1 };
+    }), mu1, mu2, p0, p1, pick: { x: Math.round(pick.x), y: Math.round(pick.y),
+      room: Math.round(pick.room * 10) / 10, near: pick.near } };
   });
 
   /**
@@ -932,7 +1002,8 @@ function defineChecks() {
     await H.drag(page, { x: lfo.left - 12, y: Math.max(lfo.bottom, spec.bottom) + 14 },
       { x: spec.left + 30, y: lfo.top + 20 });
     await page.keyboard.up('Shift');
-    const s2 = await H.sel(page);
+    const s2 = await H.settle(() => H.sel(page), (s) => s.nodes.includes('lfo-1')
+      && s.nodes.includes('spectrum-1'), 'multi-select: the rectangle selects');
     const m0 = await H.model(page);
     // Copy, paste, duplicate (osc-1 + env-1 with their internal edge).
     await page.click(H.nodeTitle('osc-1'));
@@ -974,9 +1045,9 @@ function defineChecks() {
       .getBoundingClientRect().toJSON());
     const blank = { x: vp.left + 20, y: vp.bottom - 20 };
     await H.drag(page, blank, { x: blank.x + 60, y: blank.y - 30 });
-    const v1 = await page.evaluate(() => window.OSCILLA.studio.editor.getView());
     const target = { x: vp.left + vp.width / 2, y: vp.top + vp.height / 2 };
     const getView = () => page.evaluate(() => window.OSCILLA.studio.editor.getView());
+    const v1 = await H.settle(getView, (v) => v.panX !== v0.panX, 'blank drag pans');
     await page.mouse.move(target.x, target.y);
     // K007: a plain wheel pans by its deltas and keeps the zoom.
     await page.mouse.wheel(30, 40);
@@ -1015,7 +1086,9 @@ function defineChecks() {
     await page.click(H.nodeTitle('master-1'));
     await page.keyboard.press('f');
     const v5 = await page.evaluate(() => window.OSCILLA.studio.editor.getView());
-    await sleep(350); // the VIEW_SET commit is debounced (UI bookkeeping only)
+    // The VIEW_SET commit is debounced (UI bookkeeping only): the model holds the framed view.
+    await H.settle(() => H.model(page), (m) => m.view.zoom === v5.zoom && m.view.panX === v5.panX
+      && m.view.panY === v5.panY, 'pan-zoom-frame: the framed view is committed');
     const dirty = await page.evaluate(() => window.OSCILLA.studio.dirty);
     const depth1 = await H.undoDepth(page);
     const zoomText = await page.evaluate(() => document.querySelector(
@@ -1144,22 +1217,27 @@ function defineChecks() {
       const e = document.querySelector('.osc-si-field[data-field="frequency"] .osc-si-error');
       return e && !e.hidden ? e.textContent : '';
     });
-    // A slider drag is one history entry.
+    // A slider drag is one history entry. The Inspector is a scroll panel: with the keys docked
+    // (the Studio opens armed, Q105) Q can sit below its fold, so it is scrolled into view as a
+    // user would before the drag.
     const depth0 = await H.undoDepth(page);
-    const slider = await page.evaluate(() => document.querySelector(
-      '.osc-si-field[data-field="Q"] .osc-si-slider').getBoundingClientRect().toJSON());
+    const slider = await page.evaluate(() => {
+      const el = document.querySelector('.osc-si-field[data-field="Q"] .osc-si-slider');
+      el.scrollIntoView({ block: 'nearest' });
+      return el.getBoundingClientRect().toJSON();
+    });
     await H.drag(page, { x: slider.left + slider.width * 0.2, y: slider.top + slider.height / 2 },
       { x: slider.left + slider.width * 0.7, y: slider.top + slider.height / 2 }, 20);
-    await sleep(80);
-    const depth1 = await H.undoDepth(page);
+    const depth1 = await H.settle(() => H.undoDepth(page), (d) => d > depth0,
+      'inspector: the slider drag commits');
     const q = (await H.model(page)).nodes.find((n) => n.id === 'filter-1').params.Q;
-    // R7 (clip-targets.js): a low-pass Q lane would never play (its AudioParam is in dB), so
-    // Filter 1 (low-pass) offers no AUTOMATE on Q and says why; as a band-pass it does.
-    const noQLane = await page.evaluate(() => {
+    // K232 (clip-targets.js laneMap): a low-pass Q lane plays, each point mapped to the
+    // biquad's dB Q, so Filter 1 (low-pass) offers AUTOMATE on Q with no reason against it; as
+    // a band-pass it does too.
+    const qLaneLowpass = await page.evaluate(() => {
       const f = document.querySelector('.osc-si-field[data-field="Q"]');
-      const why = f.querySelector('[data-osc="studio.inspector.no-automate"]');
-      return !f.querySelector('[data-osc="studio.inspector.automate"]')
-        && !!why && /dB AudioParam/.test(why.textContent);
+      return !!f.querySelector('[data-osc="studio.inspector.automate"]')
+        && !f.querySelector('[data-osc="studio.inspector.no-automate"]');
     });
     await page.evaluate(() => window.OSCILLA.studio.store.dispatch({ type: 'NODE_PARAM_SET',
       nodeId: 'filter-1', key: 'type', value: 'bandpass' }));
@@ -1199,7 +1277,7 @@ function defineChecks() {
       renamed: name === 'HF Filter' && cardTitle === 'HF FILTER',
       clipDuration: clip.duration === 1.5,
       announced: live.includes('Changed Filter 1 Cutoff'),
-      automate: lane.join() === 'frequency:2,Q:1', revealed, noQLane,
+      automate: lane.join() === 'frequency:2,Q:1', revealed, qLaneLowpass,
     }), f1, f2, err, depth0, depth1, q, live: live.slice(-4) };
   });
 
@@ -1362,13 +1440,14 @@ function defineChecks() {
     const meterIndex = list.indexOf('Meter 1 / Audio input');
     for (let i = 0; i < meterIndex; i++) await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
-    await sleep(80);
-    const m = await H.model(page);
+    const conn = await H.settle(async () => ({ m: await H.model(page),
+      back: await page.evaluate(() => {
+        const n = document.activeElement.closest && document.activeElement.closest('.osc-sg-node');
+        return n ? n.dataset.nodeId : document.activeElement.tagName;
+      }) }), (v) => v.back === 'filter-1' && v.m.edges.some((e) => e.from.node === 'filter-1'
+      && e.to.node === id), 'keyboard-connect: the edge, focus back on Filter 1');
+    const { m, back } = conn;
     const edge = m.edges.find((e) => e.from.node === 'filter-1' && e.to.node === id);
-    const back = await page.evaluate(() => {
-      const n = document.activeElement.closest && document.activeElement.closest('.osc-sg-node');
-      return n ? n.dataset.nodeId : document.activeElement.tagName;
-    });
     // Arrows nudge the selection; Shift x4; one history entry per key sequence.
     const x0 = m.nodes.find((n) => n.id === 'filter-1').x;
     const depth0 = await H.undoDepth(page);
@@ -1587,14 +1666,14 @@ function defineChecks() {
     const expAx = exp.region ? await axIgnored(`#osc-dlg-studio-patch [data-osc="${exp.region}"]`)
       : 'missing';
     await page.evaluate(() => document.getElementById('osc-dlg-studio-patch').close());
-    // Library, Delete, Confirm delete: the dialog stays open.
+    // Library, Smazat, Potvrdit smazání: the dialog stays open.
     await page.click('[data-osc="studio.open"]');
     await page.waitForSelector('#osc-dlg-studio-library[open] [data-osc="studio.saved.delete"]',
       { timeout: 10000 });
     await page.click('#osc-dlg-studio-library [data-osc="studio.saved.delete"]');
-    await page.waitForSelector('#osc-dlg-studio-library button[aria-label^="Confirm delete"]',
+    await page.waitForSelector('#osc-dlg-studio-library button[aria-label^="Potvrdit smazání"]',
       { timeout: 10000 });
-    await page.click('#osc-dlg-studio-library button[aria-label^="Confirm delete"]');
+    await page.click('#osc-dlg-studio-library button[aria-label^="Potvrdit smazání"]');
     const del = await H.settle(() => said('osc-dlg-studio-library', 'deleted|no longer|detached'),
       (v) => !!v.region, 'C4: Delete is said inside the Library');
     const delAx = del.region ? await axIgnored(`#osc-dlg-studio-library [data-osc="${del.region}"]`)
@@ -1851,7 +1930,10 @@ function defineChecks() {
       await page.keyboard.press('Enter');
       await page.waitForSelector('#osc-dlg-studio-connect:not([open])',
         { timeout: 30000, state: 'attached' });
-      await sleep(80);
+      await H.settle(async () => ({ f: await focusAt(page),
+        e: (await H.model(page)).edges.length }), (v) => v.e === e0 + 1 && v.f.shown
+        && v.f.pane === 'inspector', 'inspector-phone-focus: Connect lands focus in the Inspector');
+      // Judged a few frames later still, so a focus that moves on afterwards is caught.
       await H.frames(page, 3);
       const afterConnect = await focusAt(page);
       const e1 = (await H.model(page)).edges.length;
@@ -1860,7 +1942,8 @@ function defineChecks() {
       await page.keyboard.press('Enter');
       await page.waitForSelector('#osc-dlg-studio-connect[open]', { timeout: 30000 });
       await page.keyboard.press('Escape');
-      await sleep(80);
+      await H.settle(() => focusAt(page), (f) => f.shown && f.pane === 'inspector',
+        'inspector-phone-focus: Escape returns focus to the Inspector');
       await H.frames(page, 3);
       const afterCancel = await focusAt(page);
       // U7: Delete from the Inspector.
@@ -2104,6 +2187,9 @@ function defineChecks() {
 
   def('inactive-cables', async ({ page }) => {
     // V431 A5/X3 (#14): cables that carry nothing are drawn and labelled as such (§237).
+    // The reason a linear cable into a low-pass Q is not applied, from its source (K232 made it
+    // Czech and names the log mapping that is applied).
+    const filterQ = await clipTargetText('filterQ');
     await H.fresh(page);
     const ids = await page.evaluate(() => {
       const s = window.OSCILLA.studio.store;
@@ -2152,13 +2238,14 @@ function defineChecks() {
         && idle.rec.cross !== ''
         && /No Web Audio route: Recorder\/Export 1 is offline only/.test(idle.rec.title),
       noEffectDrawn: /\bis-inactive\b/.test(idle.q.cls) && idle.q.route === 'no-effect'
-        && idle.q.cross !== '' && /No audible effect: .*not applied/.test(idle.q.title),
+        && idle.q.cross !== ''
+        && idle.q.title.includes(`No audible effect: ${filterQ}`),
       liveUnchanged: !/is-inactive/.test(idle.live.cls) && idle.live.cross === ''
         && idle.live.route === 'live' && !/is-inactive/.test(idle.liveControl.cls),
       distinctDash: idle.rec.dash !== idle.live.dash && idle.q.dash !== idle.liveControl.dash,
       noRunningEmphasis: running.live.width === 2 && running.rec.width < 2
         && running.q.width < 2,
-      inspectorReason: /^No audible effect: .*not applied/.test(note),
+      inspectorReason: note.trim().startsWith(`No audible effect: ${filterQ}`),
       bandpassLive: !/is-inactive/.test(after.q.cls) && after.q.cross === '' && noteAfter
         && /is-inactive/.test(after.rec.cls),
     }), idle, running: { live: running.live.width, rec: running.rec.width, q: running.q.width },
@@ -2210,10 +2297,13 @@ function defineChecks() {
       s.dispatch({ type: 'EDGE_ADD', from: { node: 'env-1', port: 'audio' },
         to: { node: g.created.nodes[0], port: 'audio' } });
     });
-    await sleep(250);
-    const rt = await page.evaluate(() => window.OSCILLA.studio.runtime.debugInfo());
-    const time = await page.evaluate(() => document.querySelector('[data-osc="studio.time"]')
-      .textContent);
+    const edited = await H.settle(async () => ({
+      rt: await page.evaluate(() => window.OSCILLA.studio.runtime.debugInfo()),
+      time: await page.evaluate(() => document.querySelector('[data-osc="studio.time"]')
+        .textContent),
+    }), (v) => v.rt.modelNodeCount === 7 && v.rt.compiledRevision !== null
+      && v.time !== '00:00.000', 'play-stop: the edits reach the runtime, the clock runs');
+    const { rt, time } = edited;
     await page.click('[data-osc="studio.stop"]');
     const off = await H.until(() => H.counts(page), (c) => !c.playing && c.engineNodes === 0
       && c.engineSources === 0 && c.runtimeNodes === 0, 3000);
@@ -2221,8 +2311,11 @@ function defineChecks() {
     await page.evaluate(() => window.OSCILLA.app.studioPlay());
     await H.until(() => H.counts(page), (c) => c.playing, 3000);
     await page.evaluate(() => { window.OSCILLA.app.setWorkspace('playground'); });
-    await sleep(150);
-    await page.evaluate(() => window.OSCILLA.app.statusPlay());
+    await until(() => page.evaluate(() => document.querySelector('#osc-app').dataset.mode
+      === 'playground'), { ms: 5000, what: 'play-stop: the Playground is the workspace' });
+    // The instrument's own Play (Podržet a hrát / Spustit). The status bar's Play is not it any
+    // more: it stops whatever sounds, the Studio transport included (U127, Q114).
+    await page.evaluate(() => window.OSCILLA.app.statusPlayInstrument());
     const excl = await H.until(() => H.counts(page), (c) => !c.playing, 2000);
     const instrument = await page.evaluate(() => !!window.OSCILLA.app.isSounding);
     await page.evaluate(() => window.OSCILLA.app.stopNow());
@@ -2246,15 +2339,14 @@ function defineChecks() {
       return true;
     });
     await page.evaluate(() => window.OSCILLA.app.setWorkspace('playground'));
-    await sleep(150);
-    const compact = await page.evaluate(() => ({
+    const compact = await H.settle(() => page.evaluate(() => ({
       chips: [...document.querySelectorAll('[data-osc="studio.compact.node"]')].map((b) =>
         b.textContent),
       clips: [...document.querySelectorAll('[data-osc="studio.compact.clip"]')].map((b) =>
         b.textContent),
       visible: document.querySelector('[data-osc="studio.compact"]').getBoundingClientRect()
         .height > 0,
-    }));
+    })), (c) => c.visible && c.chips.length > 0, 'compact-sync: the compact Studio is drawn');
     // Move a clip in Compact (keyboard), see it in the model the full Studio projects.
     await page.focus('[data-osc="studio.compact.clip"][data-clip-id="clip-2"]');
     await page.keyboard.press('ArrowRight');
@@ -2270,9 +2362,9 @@ function defineChecks() {
       '[data-osc="studio.inspector.start"]').value);
     await page.click('[data-osc="studio.library.item"][data-type="filter"]');
     await page.evaluate(() => window.OSCILLA.app.setWorkspace('playground'));
-    await sleep(120);
-    const chips2 = await page.evaluate(() => [...document.querySelectorAll(
-      '[data-osc="studio.compact.node"]')].map((b) => b.textContent));
+    const chips2 = await H.settle(() => page.evaluate(() => [...document.querySelectorAll(
+      '[data-osc="studio.compact.node"]')].map((b) => b.textContent)),
+    (c) => c.length > compact.chips.length, 'compact-sync: the added Filter reaches Compact');
     // Selecting a chip in Compact selects it in the shared store.
     await page.click('[data-osc="studio.compact.node"][data-node-id="lfo-1"]');
     const sel = await H.sel(page);
@@ -2427,12 +2519,17 @@ function defineChecks() {
     await page.waitForSelector('#osc-dlg-studio-library[open] [data-osc="studio.saved.insert"]',
       { timeout: 10000 });
     await page.click('[data-osc="studio.saved.insert"]');
-    await sleep(150);
-    const n1 = (await H.model(page)).nodes.length;
+    const n1 = (await H.settle(() => H.model(page), (m) => m.nodes.length > n0,
+      'patches-files: Insert adds the patch')).nodes.length;
     await page.evaluate(() => window.OSCILLA.app.studioUndo());
     const n2 = (await H.model(page)).nodes.length;
-    // Untrusted files are refused before anything changes.
-    const m0 = await page.evaluate(() => JSON.stringify(window.OSCILLA.studio.model));
+    // Untrusted files are refused before anything changes. The document is compared without
+    // its view: the refusal's alert shortens the graph viewport, and a view still in fit mode
+    // fits it again (K170; presentation only, outside studioHash and history).
+    // The view itself is asserted by v31-studio-graph view-zoom (K170).
+    const doc = () => page.evaluate(() => JSON.stringify({ ...window.OSCILLA.studio.model,
+      view: null }));
+    const m0 = await doc();
     const hostile = JSON.parse(text);
     hostile.graph.nodes[0].metadata.name = '<img src=x onerror=alert(1)>';
     hostile.graph.edges.push({ id: 'edge-99', from: { node: 'env-1', port: 'audio' },
@@ -2445,7 +2542,7 @@ function defineChecks() {
       bad.push(await page.evaluate((x) => window.OSCILLA.app.studioImportText(x).ok, t));
       await H.frames(page);
     }
-    const m1 = await page.evaluate(() => JSON.stringify(window.OSCILLA.studio.model));
+    const m1 = await doc();
     const live = await H.live(page);
     return { ...H.verdict({
       dirtyAfterEdit: dirty0 === true,
@@ -2481,20 +2578,19 @@ function defineChecks() {
         '[data-osc="studio.subview"]')].map((t) => t.getBoundingClientRect().height));
       const a = await H.center(page, H.port('env-1', 'out', 'audio'));
       await page.touchscreen.tap(a.x, a.y);
-      await sleep(100);
-      const mode = await page.evaluate(() => ({
+      const mode = await H.settle(() => page.evaluate(() => ({
         on: window.OSCILLA.studio.editor.inSelectionMode(),
         banner: document.querySelector('[data-osc="studio.graph.banner"]').textContent,
-        compat: document.querySelectorAll('.osc-sg-port.is-compatible').length }));
+        compat: document.querySelectorAll('.osc-sg-port.is-compatible').length })),
+      (v) => v.on && v.compat > 0, 'mobile-tap-connect: the tap starts a connection');
       const b = await H.center(page, H.port(id, 'in', 'audio'));
       await page.touchscreen.tap(b.x, b.y);
-      await sleep(120);
-      const m = await H.model(page);
+      const m = await H.settle(() => H.model(page), (x) => x.edges.some((e) => e.to.node === id),
+        'mobile-tap-connect: the second tap connects');
       const edge = m.edges.find((e) => e.to.node === id);
       // Subviews: Inspector replaces the graph.
       await page.tap('[data-osc="studio.subview"][data-value="inspector"]');
-      await sleep(80);
-      const vis = await page.evaluate(() => ({
+      const vis = await H.settle(() => page.evaluate(() => ({
         graph: document.querySelector('.osc-st-graph').getBoundingClientRect().height,
         insp: document.querySelector('.osc-st-inspector').getBoundingClientRect().height,
         overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
@@ -2502,7 +2598,7 @@ function defineChecks() {
           const r = el.getBoundingClientRect();
           return r.width > 0 && (r.width < 43.5 || r.height < 43.5);
         }).map((el) => el.dataset.osc),
-      }));
+      })), (v) => v.graph === 0 && v.insp > 0, 'mobile-tap-connect: the Inspector subview');
       await page.screenshot({ path: path.join(OUT, `${baseUrl.startsWith('http') ? 'http-' : ''}`
         + `${page.context().browser().browserType().name()}-phone-inspector.png`) });
       await page.tap('[data-osc="studio.subview"][data-value="graph"]');
@@ -2523,7 +2619,12 @@ function defineChecks() {
   def('light-theme', async ({ page }) => {
     await H.fresh(page);
     await page.evaluate(() => { if (window.OSCILLA.app.theme !== 'light') window.OSCILLA.app.toggleTheme(); });
-    await sleep(250); // the controls' 0.12 s colour transitions
+    // The controls' 0.12 s colour transitions: wait until the light theme is applied and no
+    // finite animation (a transition; a looping animation never ends) is still running.
+    await until(() => page.evaluate(() => window.OSCILLA.app.theme === 'light'
+      && document.getAnimations().every((a) => a.playState !== 'running'
+        || a.effect.getComputedTiming().endTime === Infinity)),
+    { ms: 5000, what: 'light-theme: the theme applied and its colour transitions finished' });
     const c = await page.evaluate(() => {
       const parse = (s) => (s.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
       const lum = ([r, g, b]) => {
@@ -2588,7 +2689,8 @@ function defineChecks() {
     await page.mouse.move(2, 2);
     await page.screenshot({ path: path.join(OUT, `${browserName}-desktop.png`) });
     await page.evaluate(() => window.OSCILLA.app.setWorkspace('playground'));
-    await sleep(150);
+    await H.settle(() => page.evaluate(() => document.querySelector('[data-osc="studio.compact"]')
+      .getBoundingClientRect().height > 0), (x) => x, 'screenshots: the compact Studio is drawn');
     await page.evaluate(() => document.querySelector('[data-osc="studio.compact"]')
       .scrollIntoView({ block: 'end' }));
     await page.screenshot({ path: path.join(OUT, `${browserName}-compact.png`) });
@@ -2682,6 +2784,155 @@ function defineChecks() {
     } finally {
       await ctx.close();
     }
+  });
+
+  def('view-zoom', async ({ browser, baseUrl }) => {
+    // K170 at 1536 x 1024 and 390 x 844 (touch), on a fresh page: the model's graph zoom is the
+    // zoom the editor applies (--osc-sg-z on its world element) on every frame from the Studio's
+    // first, with the keys not docked and docked (armed: the Studio shows the keys only then,
+    // M086; it opens armed, the owner's answer Q105 "armed everywhere", so the check toggles
+    // away from the state it finds and back); a template opened while the keys are docked stays
+    // fitted; while the view is fitted, Arm, Disarm and a window resize fit it again (Frame All
+    // then changes nothing), and after a Zoom in neither changes it.
+    const WHAT = 'view-zoom';
+    const results = {};
+    for (const [w, hh, touch] of [[1536, 1024, false], [390, 844, true]]) {
+      const key = `${w}x${hh}`;
+      const ctx = await browser.newContext({ viewport: { width: w, height: hh }, hasTouch: touch,
+        isMobile: false });
+      try {
+        const page = await ctx.newPage();
+        const errors = [];
+        page.on('pageerror', (e) => errors.push(e.message));
+        await page.goto(baseUrl);
+        await page.waitForSelector('html[data-ready="true"]', { timeout: 15000 });
+        // In the page: every animation frame compares the applied zoom with the model's, and
+        // an observer created after the editor's (so called after it) records the viewport's
+        // sizes as the editor saw them.
+        await page.evaluate(() => {
+          const a = window.OSCILLA.app;
+          a.alerts = [];
+          if (!a.safetyCollapsed) a.collapseSafety();
+          const rec = { frames: 0, bad: [], on: true, sizes: [] };
+          window.__k170 = rec;
+          const tick = () => {
+            const s = window.OSCILLA.studio;
+            const el = document.querySelector('[data-osc="studio.graph.viewport"] .osc-sg-world');
+            const z = el ? el.style.getPropertyValue('--osc-sg-z') : '';
+            if (rec.on && z !== '' && s && s.model) {
+              rec.frames++;
+              if (Number(z) !== s.model.view.graph.zoom && rec.bad.length < 5) {
+                rec.bad.push({ z: Number(z), model: s.model.view.graph.zoom });
+              }
+            }
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+          a.setWorkspace('studio');
+        });
+        const read = () => page.evaluate(() => {
+          const vp = document.querySelector('[data-osc="studio.graph.viewport"]');
+          const el = vp && vp.querySelector('.osc-sg-world');
+          const s = window.OSCILLA.studio;
+          const rec = window.__k170;
+          if (vp && !rec.ro) {
+            rec.ro = new ResizeObserver((es) => { for (const e of es) rec.sizes.push(e.target
+              .clientHeight); });
+            rec.ro.observe(vp);
+          }
+          return { z: el ? Number(el.style.getPropertyValue('--osc-sg-z')) : null,
+            model: s && s.model ? s.model.view.graph.zoom : null,
+            fitted: !!(s && s.editor && s.editor.fitted && s.editor.fitted()),
+            h: vp ? vp.clientHeight : 0, seen: rec.sizes[rec.sizes.length - 1],
+            dock: getComputedStyle(document.documentElement).getPropertyValue('--osc-dock-h')
+              .trim(),
+            armed: document.querySelector('[data-osc="keyboard.arm"]')
+              .getAttribute('aria-pressed') === 'true',
+            frames: rec.frames, bad: rec.bad.slice() };
+        });
+        const agree = (v) => v.z !== null && v.z === v.model;
+        // Settled: the editor has seen the viewport's current size and the two zooms agree.
+        const settled = async (label, extra = () => true) => until(async () => {
+          const v = await read();
+          return agree(v) && v.seen === v.h && extra(v) ? v : null;
+        }, { ms: 5000, what: `${WHAT} ${key}: ${label}` });
+        const frameAllKeeps = async (label) => {
+          const before = await read();
+          await page.evaluate(() => window.OSCILLA.studio.editor.frameAll());
+          const after = await settled(`${label}: after Frame All`);
+          return after.z === before.z;
+        };
+        const toggleArm = async (label) => {
+          const v0 = await read();
+          await page.click('[data-osc="keyboard.arm"]');
+          return settled(label, (v) => v.armed !== v0.armed && v.dock !== v0.dock);
+        };
+        const r = {};
+        const load = await settled('model zoom == applied zoom after load', (v) => v.z !== 1);
+        r.load = load;
+        // The state the Studio opens in decides which toggle docks the keys (Q105: armed).
+        const startDocked = load.armed;
+        // A template opened while the keys are docked: fitted, the two zooms agree throughout.
+        const dockedLoad = async () => {
+          await page.evaluate(() => window.OSCILLA.app.studioLoadTemplate('subtractive-synth'));
+          return settled('model zoom == applied zoom after a load with keys docked');
+        };
+        // Opened docked, the template loads before the first toggle (the keys are docked then);
+        // the first toggle is judged against the state right before it, on the same template.
+        if (startDocked) r.armedLoad = await dockedLoad();
+        const before = startDocked ? r.armedLoad : load;
+        const armed = await toggleArm(startDocked ? 'disarmed (keys gone), fitted'
+          : 'armed (keys docked), fitted');
+        r.armed = armed;
+        r.armedRefit = await frameAllKeeps('first toggle');
+        if (!startDocked) r.armedLoad = await dockedLoad();
+        const disarmed = await toggleArm(startDocked ? 'armed again (keys docked), fitted'
+          : 'disarmed, fitted');
+        r.disarmed = disarmed;
+        r.disarmedRefit = await frameAllKeeps('second toggle');
+        if (!touch) {
+          await page.setViewportSize({ width: 1280, height: 900 });
+          r.resized = await settled('resized, fitted', (v) => v.h !== disarmed.h);
+          r.resizedRefit = await frameAllKeeps('resized');
+          await page.setViewportSize({ width: w, height: hh });
+          await settled('resized back', (v) => v.h === disarmed.h);
+        }
+        const fit = await read();
+        r.recorder = { frames: fit.frames, bad: fit.bad };
+        await page.evaluate(() => { window.__k170.on = false; });
+        // A user's zoom: Zoom in, committed (VIEW_COMMIT_MS after the press).
+        await page.click('[data-osc="studio.graph.zoomIn"]');
+        const zoomed = await settled('Zoom in committed', (v) => v.z > fit.z && !v.fitted);
+        const armed2 = await toggleArm('armed after Zoom in');
+        const disarmed2 = await toggleArm('disarmed after Zoom in');
+        r.user = { zoomed: zoomed.z, armed: armed2.z, disarmed: disarmed2.z };
+        const vpChanged = armed.h !== before.h;
+        // Docked keys take height at 1536 x 1024, so the docked state fits the graph smaller.
+        const smaller = (docked, open) => docked.z < open.z;
+        results[key] = { ...r, startDocked, vpChanged, errors, ok: {
+          load: load.frames > 0 && load.fitted,
+          everyFrame: fit.bad.length === 0 && fit.frames > 0,
+          // The reference template's fit is limited by the viewport's height at 1536 x 1024,
+          // so docked keys fit it smaller; on the phone the graph keeps its height.
+          armedRefit: r.armedRefit && (touch || (vpChanged
+            && (startDocked ? smaller(before, armed) : smaller(armed, before)))),
+          armedLoad: r.armedLoad.fitted,
+          disarmedRefit: r.disarmedRefit && (touch
+            || (startDocked ? smaller(disarmed, armed) : smaller(armed, disarmed))),
+          resizedRefit: touch || (r.resizedRefit && r.resized.z !== disarmed.z),
+          userKept: armed2.z === zoomed.z && disarmed2.z === zoomed.z && armed2.model === zoomed.z
+            && (touch || armed2.h !== zoomed.h),
+          noErrors: errors.length === 0,
+        } };
+      } finally {
+        await ctx.close();
+      }
+    }
+    const conds = {};
+    for (const [k, v] of Object.entries(results)) {
+      for (const [c, ok] of Object.entries(v.ok)) conds[`${k} ${c}`] = ok;
+    }
+    return { ...H.verdict(conds), results };
   });
 
   def('no-console-errors', async ({ errors }) => ({ ok: errors.length === 0,

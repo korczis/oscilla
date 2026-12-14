@@ -231,7 +231,7 @@ test('M6: a normalization outside the measured grid is not applied and never thr
     assert.doesNotThrow(() => { v = buildResponseView(src, { normalization: spec }); });
     assert.equal(v.normalizationApplied, false);
     assert.ok(v.badges.includes('NORMALIZATION NOT APPLIED'));
-    assert.ok(v.notes.some((n) => /^NORMALIZATION not applied: .*outside|no measured point/
+    assert.ok(v.notes.some((n) => /^Normalizace nepoužita: .*mimo|neleží žádný změřený bod/
       .test(n)));
     assert.ok(!v.badges.includes('NORMALIZED'));
   }
@@ -242,7 +242,7 @@ test('M6: a normalization outside the measured grid is not applied and never thr
 
 test('M9: the response view states the master gain included in every magnitude', () => {
   const v = buildResponseView(transferSource());
-  assert.ok(v.notes.some((n) => /master output gain 0\.08 \(−21\.9 dB = 20·log10 gain\)/
+  assert.ok(v.notes.some((n) => /hlavní výstupní zisk 0\.08 \(−21\.9 dB = 20·log10 zisku\)/
     .test(n)));
   assert.equal(v.masterGain, 0.08);
 });
@@ -252,17 +252,17 @@ test('m3: phase readout and phase view where present; the reason where absent', 
   const src = transferSource({ phaseDeg, phaseReason: null });
   const v = buildResponseView(src);
   assert.equal(v.phase.available, true);
-  assert.ok(v.readout(5).lines.some((l) => /^Phase [−+]?\d+\.\d°$/.test(l)));
+  assert.ok(v.readout(5).lines.some((l) => /^Fáze [−+]?\d+\.\d°$/.test(l)));
   const pv = buildPhaseView(src);
   assert.equal(pv.available, true);
   assert.deepEqual(pv.axes.y.range, [-180, 180]);
   assert.equal(pv.series[0].values.length, GRID.length);
-  assert.match(pv.readout(5).lines[1], /^Phase /);
+  assert.match(pv.readout(5).lines[1], /^Fáze /);
   const none = buildPhaseView(transferSource());
   assert.equal(none.available, false);
   assert.equal(none.series.length, 0);
-  assert.equal(none.reason, `Phase NOT MEASURED: ${PHASE_REASON_TEXT.NOT_REQUESTED}.`);
-  assert.match(buildResponseView(transferSource()).phase.text, /NOT MEASURED: phase was not/);
+  assert.equal(none.reason, `Fáze NOT MEASURED: ${PHASE_REASON_TEXT.NOT_REQUESTED}.`);
+  assert.match(buildResponseView(transferSource()).phase.text, /NOT MEASURED: fáze nebyla/);
   assert.ok(!buildResponseView(transferSource()).readout(5).lines.some((l) => /^Phase/.test(l)));
 });
 
@@ -470,8 +470,8 @@ test('noise check: 5 s by default in the preset and the field, with the reason i
     const field = flow.expertFields({ disclosure: 'advanced' }).groups
       .flatMap((g) => g.fields).find((x) => x.id === 'noiseCheckS');
     assert.equal(field.default, 5);
-    assert.match(field.help, /17 Hz for 5 s, 87 Hz for 1 s/);
-    assert.match(field.help, /0 skips it/);
+    assert.match(field.help, /17 Hz pro 5 s, 87 Hz pro 1 s/);
+    assert.match(field.help, /0 ji vynechá/);
     assert.equal(flow.recipeFromFields({}).analysis.noiseCheckS, 5);
     assert.equal(flow.REASON_STEP.ANALYSIS_MEMORY, 'stimulus');
   });
@@ -482,8 +482,8 @@ test('IR v2: a missing noise floor reads "not available", never a number', () =>
   const v = buildIrView({ algorithm: ALGORITHMS.ir, sampleRate: 48000, samples, peakIndex: 100,
     peakTimeS: 100 / 48000, captureOffsetS: 0, noiseFloorDb: null, window: null },
   { scale: 'db' });
-  assert.match(v.summary, /noise tail not available, /);
-  assert.ok(v.notes.includes('Noise tail: not available.'));
+  assert.match(v.summary, /šum na konci odezvy není k dispozici, /);
+  assert.ok(v.notes.includes('Šum na konci odezvy: není k dispozici.'));
   assert.ok(v.axes.y.range.every(Number.isFinite));
 });
 
@@ -550,3 +550,71 @@ test('m6: a file over the import limit is refused before it is read', async () =
       .test(e.message));
   assert.equal(read, false);
 });
+
+// ------------------------------------------------- T038 the CSV's corrected cells are covered ones
+
+// T038 (304.yaml#R6, audit-2026-11-10-p3; project.no-fake-science): an experiment's transfer CSV
+// fills magnitude_db_corrected only for the bins its frequency profile covers, by the predicate
+// the response view draws CALIBRATED with (calibration/interpolate.js correctionInEffect), and a
+// profile covering none of them claims no correction at all. Fixture: oscilla-04's T036 shape, a
+// 319-point log grid 100 Hz-10 kHz and a profile covering 12-16 kHz only.
+// Fail-first: on the base the CSV writes the raw value into every uncovered corrected cell and
+// labels the column "frequency-profile corrected (microphone deviation removed)".
+{
+  const GRID = Float64Array.from({ length: 319 }, (_, i) => 100 * 100 ** (i / 318));
+  const HIGH = createFrequencyProfile({ name: 'Covers 12-16 kHz only',
+    points: [[12000, 1], [16000, 2]] });
+  const PARTLY = createFrequencyProfile({ name: 'Covers 1-16 kHz',
+    points: [[1000, 0], [4000, 1], [16000, 2]] });
+  const onGrid = (profile) => ({ ...EXP,
+    results: { ...EXP.results, transfer: { ...EXP.results.transfer, frequencies: GRID,
+      magnitudeDb: Float64Array.from(GRID, (f) => -3 - f / 10000), snrDb: null, phaseDeg: null,
+      validRange: [100, 10000] } },
+    calibration: { ...EXP.calibration, frequency: { id: profile.id, name: profile.name } } });
+  const rows = (e, profile) => {
+    const csv = transferCsv(e.results.transfer, csvMeta(e), transferCsvOptions(e, profile))
+      .split('\n');
+    const head = csv.findIndex((l) => l.startsWith('frequency_hz,'));
+    return { csv, cells: csv.slice(head + 1, head + 1 + GRID.length).map((l) => l.split(',')[2]) };
+  };
+
+  test('T038: a profile covering 12-16 kHz over a 100 Hz-10 kHz sweep corrects no CSV cell',
+    () => {
+      const { csv, cells } = rows(onGrid(HIGH), HIGH);
+      assert.equal(cells.length, GRID.length);
+      assert.deepEqual(cells.filter((c) => c !== ''), [], 'no corrected cell');
+      assert.equal(csv.some((l) => /frequency-profile corrected|korigováno/.test(l)), false,
+        'no line claims a correction');
+      assert.ok(csv.includes('# column magnitude_db_corrected: prázdné (frekvenční profil '
+        + '"Covers 12-16 kHz only" nepokrývá žádný z 319 měřených bodů)'), csv.join('\n'));
+    });
+
+  test('T038: a partial profile corrects exactly the cells the view draws CALIBRATED', () => {
+    const e = onGrid(PARTLY);
+    const { csv, cells } = rows(e, PARTLY);
+    const v = buildResponseView(e, { profile: PARTLY });
+    // The CALIBRATED primary, reliable and unreliable parts (the view splits it at the mask).
+    const parts = v.series.filter((d) => d.id === 'corrected' || d.id === 'corrected-unreliable');
+    assert.equal(parts.length, 2, v.series.map((d) => d.id).join());
+    const drawn = Array.from(GRID, (_, i) => parts.some((d) => Number.isFinite(d.values[i])));
+    assert.deepEqual(cells.map((c) => c !== ''), drawn, 'the CSV and the view, bin by bin');
+    const n = drawn.filter(Boolean).length;
+    assert.ok(n > 0 && n < GRID.length, `a partial cover (${n} of ${GRID.length})`);
+    const t = e.results.transfer;
+    const c = applyFrequencyCorrection(t.magnitudeDb, GRID, PARTLY);
+    cells.forEach((cell, i) => {
+      if (cell !== '') assert.equal(Number(cell), c.correctedDb[i], `bin ${i}`);
+    });
+    assert.ok(csv.includes(`# column magnitude_db_corrected: dB re unity digital transfer `
+      + `(capture/stimulus ratio), korigováno frekvenčním profilem (odchylka mikrofonu odečtena) `
+      + `v ${n} z ${GRID.length} bodů, které profil pokrývá; jinde prázdné (bez extrapolace)`),
+    csv.find((l) => l.startsWith('# column magnitude_db_corrected')));
+  });
+
+  test('T038: corrected values without their coverage are refused, never assumed covered', () => {
+    const e = onGrid(PARTLY);
+    const t = e.results.transfer;
+    const { correctedDb } = applyFrequencyCorrection(t.magnitudeDb, GRID, PARTLY);
+    assert.throws(() => transferCsv(t, csvMeta(e), { correctedDb }), /potřebuje covered/);
+  });
+}

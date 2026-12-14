@@ -1,0 +1,41 @@
+id: C061
+milestone: M090
+serves:
+  - "coherent-state#live-edits-reach-the-voice"
+title: "A second live envelope edit keeps the first: the Envelope node accumulates its changes"
+slug: a-second-live-envelope-edit-keeps-the-first
+priority: p1
+profile: implementation
+objective: "Lands as fix(studio). The Envelope node's update rebuilds its ADSR from the creation parameters plus only the latest change: adsr = adsrOf({ ...params, ...changed }) (src/js/studio/adapters/modulation.js:80-82), and params is never updated. Setting attack to 1.5 s and then decay to 0.7 s while it runs loses the attack: the next gate plays the creation attack. After: the node keeps its current parameters (each update merges into them) and every later gate uses all the edits made so far."
+why: "Found by seat 98's coherence train B check (R8, P2, pre-existing on main 2026-11-05; repro in 98's scratchpad 7b-check), filed by af at b0's request. A live edit that silently reverts an earlier one breaks coherent-state#live-edits-reach-the-voice and project.no-fake-science (the Inspector shows 1.5 s, the voice plays the old attack)."
+scope:
+  - "src/js/studio/adapters/modulation.js"
+  - "tests/unit/c061-envelope-edits-accumulate.test.mjs"
+  - "tests/README.md"
+  - "dist"
+depends_on: []
+acceptance_criteria:
+  - "Fail-first unit on the fake audio context: update({attack: 1.5}) then update({decay: 0.7}), then a gate schedules the attack ramp over 1.5 s and the decay over 0.7 s; it fails on main (the attack is the creation value)."
+  - "The same holds for sustain and release after two or more updates, and an update of one key leaves every other edited key as last set."
+  - "The pull request carries a reviewer's verdict (src/js/studio is guarded); done only after each criterion is re-checked on a main commit."
+validation:
+  - "node --test tests/unit/c061-envelope-edits-accumulate.test.mjs"
+  - "npm test"
+evidence_required:
+  - "verified"
+created_at: '2026-11-05'
+updated_at: 2026-11-08T08:58:35Z
+started_at: 2026-11-08T08:56:45Z
+started_event: sha256:6299f25bc19ccf77792c2c7bd1f5232d3dd67a89972e38643485659a1d8ba6ad
+verified_at: 2026-11-08T08:56:57Z
+verified_event: sha256:38835e1d9d865e9ce7e4070846c5f593394edf1db6e4d1bcd3febc8739e79c00
+completed_at: 2026-11-08T08:58:35Z
+completed_event: sha256:2bd8f9962808df87be62839d0650ff89864b90e71dd5177a2bb1bf55cf4bd15c
+evidence:
+  - covers: "verified"
+    type: ci
+    command: "node --test tests/unit/c061-envelope-edits-accumulate.test.mjs (re-run by oscilla-a3 on main ee9bfd25, 2026-11-08, darwin)"
+    result: "Landed in train C #486 (merge ee9bfd25, member fix/c061-envelope-live-edits, built by oscilla-a3, judged by oscilla-21 in .ai/repo/reviews/486.yaml: merge). On main ee9bfd25: 4 pass, 0 fail: attack 1.5 then decay 0.7 ramp as set (criterion 1), sustain and release hold across further updates and one key's update leaves the others (criterion 2), a third edit, and the runtime path; fail-first held on #486 (4 of 4 failed on the base, 21's check); re-checked on a main commit (criterion 3)."
+    artifact: ".ai/repo/reviews/486.yaml"
+    commit: ee9bfd25df855b0d586e0a39a6e5b073128e36fd
+    recorded_at: 2026-11-08T08:57:10Z

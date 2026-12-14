@@ -1,0 +1,38 @@
+id: U140
+milestone: M124
+serves:
+  - "one-instrument#keys-mean-one-thing"
+title: "A key never rewrites the Studio document silently"
+slug: "no-silent-document-rewrite-by-a-key"
+priority: p0
+profile: implementation
+objective: "Journey J1: on the Playground one letter key inserted the Synth panel into the Studio document, took over the Master Output input from Filter 1 and played 129 Hz instead of the 220 Hz saw, while the analysis panel said nothing plays and the status bar said ZASTAVENO. A key plays the instrument of the place in view (U134, U127); inserting into a document happens only on an explicit action, and the strip names what sounds."
+why: "User journeys of 2026-11-24 (docs/reconstruction/03b-journeys.md), owner decision Q114."
+scope:
+  - "src/js/midi/"
+  - "src/js/ui/"
+  - "tests/"
+depends_on: []
+acceptance_criteria:
+  - "A browser check: on the Generátor/Playground a letter key does not change the Studio document (studioHash unchanged) and the sounding subject the strip names equals the voice the analyser hears; three engines."
+validation:
+  - "npm run verify"
+  - "node tests/browser/midi.cjs"
+evidence_required:
+  - "verified"
+created_at: 2026-11-24
+started_at: 2026-12-13T21:58:03Z
+started_event: sha256:40d6e7277be870c2d5ca1d94059824ab573d34da2ebf6712779e55ade5286ef2
+updated_at: 2026-12-13T21:58:45Z
+verified_at: 2026-12-13T21:58:19Z
+verified_event: sha256:b9a0b7a20d1658769f3d2cb7d7e7603ac0ca2cbfda6cc0d4ebc3a6d1a5cb9ef4
+completed_at: 2026-12-13T21:58:45Z
+completed_event: sha256:8f961060fce36094f0534ce20f71aa5bcb5b3db57eeb64515d40d18f8ebecc5c
+evidence:
+  - covers: "verified"
+    type: ci
+    command: "node tests/browser/midi.cjs (CI browser legs of #661); npm run verify"
+    result: "Landed by #661, main 54a2a58c4, served by Pages (index.html commit 54a2a58c4, Public smoke chromium/firefox/webkit green, run 49158181200 after a Pages deployment error on its first attempt). midi.cjs's keys-never-edit-document check: on a fresh page A in the Generator and the docked C4 in Filtry play the page's own voice, which the status bar names and the analyser hears (C4), the Studio document unchanged (nodes, Master Output feed, undo, clean) and its Play within 1 dB of the fresh one, green in chromium, firefox and webkit in #661's CI run 49141087224 (head d6316110a) and locally (954 checks); reviewer verdict .ai/repo/reviews/661.yaml."
+    artifact: "https://github.com/korczis/oscilla/pull/661"
+    commit: 54a2a58c45a2d4a27bdc13bee1e96a4876ca7db4
+    recorded_at: 2026-12-13T21:58:36Z

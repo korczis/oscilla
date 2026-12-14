@@ -144,7 +144,7 @@ test('V322: the input list holds real inputs with the browser labels, nothing in
   ]);
   assert.deepEqual(list, [
     { id: 'a1', label: 'USB mic (2-channel)', labelExposed: true },
-    { id: 'b2', label: 'Input 2 (label not exposed by the browser)', labelExposed: false },
+    { id: 'b2', label: 'Vstup 2 (název prohlížeč nesděluje)', labelExposed: false },
   ]);
   assert.deepEqual(inputDeviceList(null), []);
 });
@@ -156,7 +156,7 @@ test('V322: the default stays the default; a vanished choice stays selected and 
   assert.deepEqual(before.options.filter((o) => !o.testContext),
     [{ value: '', label: DEFAULT_INPUT_LABEL, missing: false }]);
   assert.equal(before.selected, '');
-  assert.match(before.status, /Run the setup check to list the inputs/);
+  assert.match(before.status, /Spusťte kontrolu nastavení, aby se vstupy vypsaly/);
   const listed = inputDeviceView({ devices, enumerated: true });
   assert.deepEqual(listed.options.filter((o) => !o.testContext).map((o) => o.value), ['', 'a1']);
   assert.equal(listed.missing, false);
@@ -168,11 +168,11 @@ test('V322: the default stays the default; a vanished choice stays selected and 
     enumerated: true });
   assert.equal(gone.missing, true);
   assert.equal(gone.selected, 'a1', 'nothing switches to another input silently');
-  assert.deepEqual(gone.options.at(-2), { value: 'a1', label: 'USB mic — not available',
+  assert.deepEqual(gone.options.at(-2), { value: 'a1', label: 'USB mic — není k dispozici',
     missing: true });
-  assert.match(gone.message, /^"USB mic" is no longer available .*nothing is switched for you/);
+  assert.match(gone.message, /^„USB mic“ už není k dispozici .*nic se nepřepne samo/);
   const unnamed = inputDeviceView({ devices: [], selectedId: 'zz', enumerated: true });
-  assert.match(unnamed.message, /^The selected input is no longer available/);
+  assert.match(unnamed.message, /^Zvolený vstup už není k dispozici/);
 });
 
 test('V322: a chosen input that cannot be opened is a readable NO_INPUT', () => {
@@ -273,23 +273,23 @@ test('V355: a link is validated like every import and refused whole', () => {
     assert.ok(r.errors.some((t) => re.test(t)), `${r.errors.join(' | ')} !~ ${re}`);
     assert.equal(r.values, undefined, 'nothing partly applied');
   };
-  refuse('', /no recipe/);
-  refuse('A'.repeat(RECIPE_LINK_MAX_CHARS + 1), /longer than/);
-  refuse('not base64!', /base64url/);
-  refuse(base64UrlEncode('{"v":1,'), /not valid JSON/);
-  refuse(link([1, 2]), /must be an object/);
-  refuse(link({ f1: 20 }), /unsupported recipe version none/);
-  refuse(link({ v: 2 }), /unsupported recipe version 2/);
-  refuse(link({ v: 1, results: { transfer: [] } }), /unknown key "results".*never results/);
-  refuse(link({ v: 1, f1: -5 }), /Start frequency: must be/);
-  refuse(link({ v: 1, f1: '20' }), /must be a number/);
-  refuse(link({ v: 1, d: 9999 }), /Sweep duration: must be/);
-  refuse(link({ v: 1, n: 2.5 }), /whole number/);
-  refuse(link({ v: 1, l: 'loud' }), /Output level: must be one of low, medium, high/);
-  refuse(link({ v: 1, ph: 'yes' }), /true or false/);
-  refuse(link({ v: 1, f1: 5000, f2: 1000 }), /below the end frequency/);
+  refuse('', /nenese žádný recept/);
+  refuse('A'.repeat(RECIPE_LINK_MAX_CHARS + 1), /delší než/);
+  refuse('not base64!', /není text v base64url/);
+  refuse(base64UrlEncode('{"v":1,'), /není platný JSON/);
+  refuse(link([1, 2]), /musí být objekt/);
+  refuse(link({ f1: 20 }), /nepodporovaná verze receptu žádná/);
+  refuse(link({ v: 2 }), /nepodporovaná verze receptu 2/);
+  refuse(link({ v: 1, results: { transfer: [] } }), /neznámý klíč „results“.*nikdy výsledky/);
+  refuse(link({ v: 1, f1: -5 }), /Počáteční frekvence: musí být/);
+  refuse(link({ v: 1, f1: '20' }), /musí být číslo/);
+  refuse(link({ v: 1, d: 9999 }), /Délka sweepu: musí být/);
+  refuse(link({ v: 1, n: 2.5 }), /celé číslo/);
+  refuse(link({ v: 1, l: 'loud' }), /Výstupní úroveň: musí být jedna z hodnot low, medium, high/);
+  refuse(link({ v: 1, ph: 'yes' }), /true nebo false/);
+  refuse(link({ v: 1, f1: 5000, f2: 1000 }), /musí být pod koncovou/);
   refuse(link({ v: 1, ...Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`k${i}`,
-    i])) }), /too many keys/);
+    i])) }), /příliš mnoho klíčů/);
 });
 
 test('V355: the recipe coexists with the instrument state in one hash', () => {
@@ -326,7 +326,7 @@ test('V356: equivalent experiments get an IR overlay on their original scale', a
   assert.deepEqual(v.irOverlay.labels, ['A', 'B']);
   assert.equal(view.axes.x.unit, 'ms');
   assert.deepEqual(view.axes.x.range, [-5, 200]);
-  assert.match(view.axes.y.label, /original scale/);
+  assert.match(view.axes.y.label, /původní měřítko/);
   assert.ok(view.series.every((s) => s.values.length === view.x.length));
   // Original scale: the drawn maximum is each IR's own peak sample (no normalization).
   for (const [s, e] of [[view.series[0], a.experiment], [view.series[1], b.experiment]]) {

@@ -1,0 +1,40 @@
+id: K212
+milestone: M064
+serves:
+  - "connected-instrument#synth-panel"
+title: "Panel normals unit test: a cutoff cable in one history entry, a wrong type, an occupied jack, a refused second step"
+slug: panel-normals-unit-test-a-cutoff-cable-in-one-history-entry
+priority: p1
+profile: implementation
+objective: "Lands as test(synth). K061's criterion 1 names tests/unit/synth-panel-normals.test.mjs, which does not exist. Parts of the criterion are met elsewhere (the panel validates and compiles, tests/unit/synth-panel.test.mjs:55; a cable breaks a normal and its removal restores it by id, synth-normals.test.mjs:14; a loop is refused, :31; metadata.panel round-trips and PASTE and DUPLICATE drop it, synth-metadata-panel.test.mjs:17,33,47; a generic BATCH is one entry and one gate call, studio-batch-action.test.mjs:17,34). The file adds what is missing on the inserted panel itself. The design's N12 ('Low-pass cutoff') is numbered differently in the shipped table (src/js/synth/panels/semi-mono.js: n12 is hpf.audio into lpf.audio; the cutoff jack's normals are n21 and n22), so the cases name the jack, not the number. Rollback: revert; tests only."
+why: "Gap of K061 (criterion 1 and 2) found by the M064 audit of origin/main 37c52bee (oscilla-a3 with the plan coordinator, 2026-11-07, tests run): tests/unit/synth-panel-normals.test.mjs does not exist; the cutoff cable's undo, the wrong-type and occupied-jack cases, a panel BATCH's refused second step and PATCH_INSERT's drop of the tag are untested. No owner direction re-scopes it, so it is its own issue and K061's criterion points here (chore/plan-m064-rescope). K061 rests on the owner direction of 2026-10-29 (the connected instrument) and Q018 (knobs with a number shown, a new Synth workspace)."
+scope:
+  - "tests/unit/synth-panel-normals.test.mjs"
+  - "src/js/synth/normals.js"
+  - "tests/README.md"
+depends_on: []
+acceptance_criteria:
+  - "tests/unit/synth-panel-normals.test.mjs, on the inserted panel: a cable into the Low-pass cutoff removes the normals into that jack in the same history entry (one revision, one undo step) and its undo restores them with their ids; a cable of the wrong type is refused with canConnect's sentence and leaves the normals as they were; deleting a normal while a cable occupies its jack leaves the cable and the jack patched and never re-adds the normal; PATCH_INSERT of a patch whose nodes carry metadata.panel drops it (src/js/studio/patches.js copies only metadata.name); a panel BATCH that patches over a normal while the fake transport plays calls transport.admit exactly once, and a panel BATCH whose second step is refused leaves model, history and runtime unchanged."
+  - "Test-only while the behaviour holds: the pull request body says 'fail-first: n/a' with the reason that the cases pin existing behaviour; a case that fails on main makes it a fix(synth) whose case fails on the merge base, with a reviewer's verdict (src/js/synth and src/js/studio are guarded)."
+  - "tests/README.md has a row for the new test."
+validation:
+  - "node --test tests/unit/synth-panel-normals.test.mjs"
+  - "npm test"
+evidence_required:
+  - "verified"
+created_at: 2026-11-07
+updated_at: 2026-11-15T17:29:31Z
+started_at: 2026-11-15T17:27:57Z
+started_event: sha256:c397cd5a2ffce091091488f57bd336b8246e81d360c91a3a8a49493bc0eb56ce
+verified_at: 2026-11-15T17:28:41Z
+verified_event: sha256:ffb6b724310a1e58af107bd6cd034a99860c7e7c5ddd849c2d3521476e09ba9e
+completed_at: 2026-11-15T17:29:31Z
+completed_event: sha256:6cda4d699adaa08a39a7425d540b8cde6ec0268763da1a59e5f1932fc8cb1dbb
+evidence:
+  - covers: "verified"
+    type: ci
+    command: "node --test tests/unit/synth-panel-normals.test.mjs"
+    result: "On main 474ce9c3, tests/unit/synth-panel-normals.test.mjs passes 10/10, including the six K212 cases on the inserted panel; it landed test-only with \"fail-first: n/a\" in #503 via train T2 (#507, verdict .ai/repo/reviews/507.yaml, merge), and tests/README.md has its row. Audit of 2026-11-15 by oscilla-ff (session cae276ab-2d90-45d2-babb-a1f8023668d2) on the owner's order to finish unfinished work, criterion by criterion."
+    artifact: ".ai/repo/reviews/507.yaml"
+    commit: 474ce9c351e979bac15bcfd77f9a8c6ca638f16b
+    recorded_at: 2026-11-15T17:29:15Z

@@ -9,11 +9,18 @@
 //   step-timeout     a step that installs, downloads or runs a browser suite without its own
 //   install-wrapper  a browser or apt install outside .github/scripts/ci-install.sh, a script
 //                    of package.json included
-//   curl-flags       a curl without --retry and --connect-timeout (wget: --tries)
+//   curl-flags       a curl without --retry, --connect-timeout and --max-time (wget: --tries,
+//                    --connect-timeout and --timeout); a `timeout <s>` prefix bounds the call in
+//                    place of --max-time or --timeout (R055: a retried download with no
+//                    per-attempt bound can use its whole step before a fallback gets its turn)
+//   download-budget  a step whose curls, each at its worst (every attempt at --max-time, every
+//                    retry delay taken: --retry-delay, else curl's backoff of 1, 2, 4 ... s),
+//                    or at its `timeout` prefix, do not fit the step's timeout-minutes
 //   download-digest  a download not checked with `sha256sum -c` against a pinned digest
 //   pipe-to-shell    a download that is executed: piped into an interpreter, substituted into
 //                    a command ($(curl), <(curl), backticks) or in a step that uses eval
-//   pinned           an action not pinned to a version tag or commit, an image without a tag
+//   pinned           an action not pinned to a version tag or commit, an image without a tag,
+//                    a runs-on runner label ending in -latest
 //   gate-needs       a `gate` job whose needs is not every other job of its workflow
 //   non-fatal        continue-on-error on a job or a step; `|| true`, `|| :`, `|| exit 0`,
 //                    a trailing `|| echo` or `; true` on a line that installs, downloads,
@@ -21,7 +28,7 @@
 //   triggers         ci.yml started by anything but pull_request (a manual run has no pull
 //                    request, so fail-first and review-verdict would have nothing to check)
 //
-// Why each exists is in .ai/repo/rules/project/ci-bounded.v1.md. The unit test
+// Why each exists is in .ai/repo/rules/project/ci-bounded.v3.md. The unit test
 // tests/unit/ci-workflows.test.mjs runs this on the repository and on mutated copies.
 
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
@@ -188,8 +195,67 @@ function positive(n) {
   return typeof n === 'number' && Number.isFinite(n) && n > 0;
 }
 
+/**
+ * The runner labels a job can land on, as [label, why] pairs; `why` is set when the label
+ * cannot be judged. A literal, a list, a runner group's `labels` and `${{ matrix.<key> }}`
+ * (resolved through strategy.matrix and its include rows) are read; any other expression is
+ * refused, since what it yields is decided at run time.
+ */
+export function runnerLabels(job) {
+  const out = [];
+  const each = (v) => {
+    if (v === undefined || v === null) return;
+    if (Array.isArray(v)) return v.forEach(each);
+    if (typeof v === 'object') return each(v.labels);
+    const label = String(v);
+    const m = /^\$\{\{\s*matrix\.([\w-]+)\s*\}\}$/.exec(label.trim());
+    if (m) {
+      const matrix = job.strategy?.matrix ?? {};
+      const values = [].concat(matrix[m[1]] ?? [],
+        [].concat(matrix.include ?? []).map((row) => row?.[m[1]]).filter((x) => x !== undefined));
+      if (!values.length) out.push([label, `runs-on ${label} names a matrix key with no values`]);
+      return values.forEach(each);
+    }
+    if (label.includes('${{')) {
+      return out.push([label, `runs-on ${label} is an expression the checker cannot resolve`]);
+    }
+    out.push([label, null]);
+  };
+  each(job['runs-on']);
+  return out;
+}
+
 /** A number, or a variable that holds one (`--retry "$RETRIES"`). */
 const COUNT = '(?:\\d+|"?\\$\\{?\\w+\\}?"?)';
+/** curl's own bound of one attempt: --max-time <s> or -m <s>. */
+const CURL_MAX_TIME = new RegExp(`(?:--max-time|(?:^|\\s)-m)[= ]?\\s*${COUNT}`);
+/** `timeout [opts] <n>[smhd] [sudo] curl|wget`: the whole call, retries included, is bounded. */
+const TIMEOUT_PREFIX = new RegExp(`${WORD}timeout\\s+(?:-\\S+\\s+)*(\\d+(?:\\.\\d+)?)([smhd]?)`
+  + '\\s+(?:sudo\\s+)?(?:curl|wget)\\b');
+const UNIT_S = { '': 1, s: 1, m: 60, h: 3600, d: 86400 };
+
+/**
+ * The worst case in seconds of one curl line (R055): its `timeout` prefix, else every attempt
+ * at --max-time plus every retry delay (--retry-delay, else curl's doubling backoff from 1 s,
+ * at most 600 s each). null when a bound is a variable or missing, which curl-flags judges.
+ */
+export function curlWorstSeconds(line) {
+  const prefix = TIMEOUT_PREFIX.exec(line);
+  if (prefix) return Number(prefix[1]) * UNIT_S[prefix[2]];
+  const num = (re) => {
+    const m = re.exec(line);
+    return m && /^\d+$/.test(m[1]) ? Number(m[1]) : null;
+  };
+  const max = num(/(?:--max-time|(?:^|\s)-m)[= ]?\s*(\S+)/);
+  if (max === null) return null;
+  const retries = /--retry\s/.test(line) ? num(/--retry\s+(\S+)/) : 0;
+  if (retries === null) return null;
+  const delay = /--retry-delay\s/.test(line) ? num(/--retry-delay\s+(\S+)/) : null;
+  if (/--retry-delay\s/.test(line) && delay === null) return null;
+  let waits = 0;
+  for (let i = 0; i < retries; i++) waits += delay ?? Math.min(2 ** i, 600);
+  return (retries + 1) * max + waits;
+}
 
 /** Violations of the curl / wget / digest rules in one shell text. */
 function shellViolations(text, digestScope) {
@@ -200,11 +266,15 @@ function shellViolations(text, digestScope) {
     const isCurl = /\bcurl\b/.test(line);
     const isWget = /\bwget\b/.test(line);
     if (!isCurl && !isWget) continue;
+    const prefixed = TIMEOUT_PREFIX.test(line);
     if (isCurl) {
       const missing = [];
       if (!new RegExp(`--retry\\s+${COUNT}`).test(line)) missing.push('--retry <n>');
       if (!new RegExp(`--connect-timeout\\s+${COUNT}`).test(line)) {
         missing.push('--connect-timeout <s>');
+      }
+      if (!prefixed && !CURL_MAX_TIME.test(line)) {
+        missing.push('--max-time <s> (or a timeout <s> prefix)');
       }
       if (missing.length) {
         out.push(['curl-flags', `curl without ${missing.join(' and ')}: ${line}`]);
@@ -214,6 +284,9 @@ function shellViolations(text, digestScope) {
       const missing = [];
       if (!/(--tries[= ]\d+|(^|\s)-t\s*\d+)/.test(line)) missing.push('--tries <n>');
       if (!/--connect-timeout[= ]\d+/.test(line)) missing.push('--connect-timeout <s>');
+      if (!prefixed && !/(--timeout[= ]\d+|(^|\s)-T\s*\d+)/.test(line)) {
+        missing.push('--timeout <s> (or a timeout <s> prefix)');
+      }
       if (missing.length) {
         out.push(['curl-flags', `wget without ${missing.join(' and ')}: ${line}`]);
       }
@@ -273,6 +346,20 @@ function stepViolations(step, suites, envScope) {
   }
   const scope = `${envScope}\n${JSON.stringify(step.env || {})}\n${step.run}`;
   out.push(...shellViolations(step.run, scope));
+  // R055: the curls of a step, each at its worst, fit the step's own bound.
+  if (positive(step['timeout-minutes'])) {
+    const limit = step['timeout-minutes'] * 60;
+    const curls = runLines.map(commandText).filter((l) => l && /\bcurl\b/.test(l));
+    const worst = curls.map(curlWorstSeconds);
+    if (worst.every((w) => w !== null)) {
+      const total = worst.reduce((a, b) => a + b, 0);
+      if (total > limit) {
+        out.push(['download-budget', `the step's curls take up to ${total} s at their bounds `
+          + `(every attempt at --max-time, every retry delay), beyond its timeout-minutes `
+          + `(${limit} s): ${curls.join(' ; ')}`]);
+      }
+    }
+  }
   return out;
 }
 
@@ -325,6 +412,14 @@ export function checkWorkflow(file, text, suites, actions = new Map()) {
     if (image !== undefined && !tagged) {
       add('pinned', name, null, `container image without a version tag or digest: ${image}`);
     }
+    // A hosted runner label that moves (ubuntu-latest) changes the fonts and packages under a
+    // browser suite between two runs of one tree (#420: ubuntu-26.04 fonts, a 1.4 px overflow).
+    for (const [label, why] of runnerLabels(job)) {
+      if (why) add('pinned', name, null, why);
+      else if (/-latest$/i.test(label)) {
+        add('pinned', name, null, `runner image not pinned to a version: runs-on ${label}`);
+      }
+    }
     const jobEnv = JSON.stringify([doc.env || {}, job.env || {}]);
     (job.steps || []).forEach((step, i) => {
       const label = stepLabel(step, i);
@@ -349,19 +444,38 @@ export function checkWorkflow(file, text, suites, actions = new Map()) {
     if (String(gate.if || '').replace(/\s/g, '') !== 'always()') {
       add('gate-needs', 'gate', null, 'gate must run with `if: always()` to report a failed job');
     }
-    // The gate is the required check, and two of its jobs judge the pull request itself. A run
-    // without a pull request (a manual dispatch on the PR's branch) would give them nothing to
-    // judge and still put a green `gate` on the same commit.
+    // The gate is the required check, and two of its jobs judge the pull request itself: on a
+    // pull_request run the event's, on a merge_group run the one the queue ref names (ADR 0083).
+    // A run without a pull request (a manual dispatch or a push on the PR's branch) would give
+    // them nothing to judge and still put a green `gate` on the same commit.
     const { on } = doc;
     const triggers = typeof on === 'string' ? [on]
       : Array.isArray(on) ? on.map(String) : Object.keys(on || {});
-    if (triggers.length !== 1 || triggers[0] !== 'pull_request') {
-      add('triggers', null, null, 'a workflow with a gate job is started by pull_request only,'
-        + ` not by: ${triggers.join(', ') || '(nothing)'}`);
+    const allowed = ['pull_request', 'merge_group'];
+    if (!triggers.includes('pull_request') || triggers.some((t) => !allowed.includes(t))) {
+      add('triggers', null, null, 'a workflow with a gate job is started by pull_request and'
+        + ` merge_group only, not by: ${triggers.join(', ') || '(nothing)'}`);
+    }
+    // ADR 0083: a cancelled merge-queue run drops its group out of the queue, so wherever a
+    // workflow that the queue starts sets concurrency, cancel-in-progress is off or exactly
+    // QUEUE_SAFE_CANCEL (on for a pull request's older run, never for a queue run).
+    if (triggers.includes('merge_group')) {
+      const scopes = [[null, doc.concurrency],
+        ...Object.entries(doc.jobs || {}).map(([id, j]) => [id, j && j.concurrency])];
+      for (const [id, c] of scopes) {
+        if (!c || typeof c !== 'object' || !('cancel-in-progress' in c)) continue;
+        const v = c['cancel-in-progress'];
+        if (v === false || v === 'false' || v === QUEUE_SAFE_CANCEL) continue;
+        add('queue-cancel', id, null, `cancel-in-progress is ${JSON.stringify(v)}: a merge-queue `
+          + `run must never be cancelled (ADR 0083); use false or ${QUEUE_SAFE_CANCEL}`);
+      }
     }
   }
   return out;
 }
+
+/** The one cancel-in-progress a workflow started by merge_group may set besides false. */
+export const QUEUE_SAFE_CANCEL = "${{ github.event_name == 'pull_request' }}";
 
 /** The steps of a composite action's YAML ([] for any other kind of action). */
 function actionSteps(text) {

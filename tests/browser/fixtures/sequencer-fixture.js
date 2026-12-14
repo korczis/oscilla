@@ -21,6 +21,11 @@ async function until(cond, ms) {
   while (!cond() && performance.now() - t0 < ms) await sleep(5);
   return Math.round(performance.now() - t0);
 }
+// Named deadlines of the realtime checks: generous on purpose, since each poll returns as soon
+// as its condition holds. A starved audio thread (load 25 on the shared Mac) delivered the
+// first 900 ms of playback and the `ended` events of a stop several hundred ms late.
+const PLAY_DEADLINE_MS = 10000;
+const TEARDOWN_DEADLINE_MS = 5000;
 
 // ---------------------------------------------------------------- source instrumentation
 // Wrap OscillatorNode start/stop and count `ended`: a source is live from start() until ended.
@@ -140,18 +145,22 @@ async function renderStopped(sampleRate, stopAt, { forceFallback = false } = {})
   const voice = compileSequence(model, ctx, ctx.destination, 0, { timers: null });
   const midRender = typeof ctx.suspend === 'function';
   let actual = stopAt;
+  // The mid-render stop's chain (suspend, stop, resume) is awaited after the render, and then
+  // the voice's end: its sources fire `ended` in tasks after the render resolves.
+  let midStop = Promise.resolve();
   if (midRender) {
     const tq = (Math.floor((stopAt * sampleRate) / 128) * 128) / sampleRate;
-    ctx.suspend(tq).then(() => {
+    midStop = ctx.suspend(tq).then(() => {
       actual = ctx.currentTime;
       doStop(voice, actual);
-      ctx.resume();
+      return ctx.resume();
     });
   } else {
     doStop(voice, stopAt);
   }
   const buffer = await ctx.startRendering();
-  await sleep(0);
+  await midStop;
+  await until(() => voice.ended, PLAY_DEADLINE_MS);
   const env = voice.events.filter((e) => e.kind === 'gain');
   return {
     samples: Array.from(buffer.getChannelData(0)),
@@ -199,10 +208,13 @@ async function stopMidPlay(playMs) {
   editor.setLoop(false);
   const t0 = ctx.currentTime;
   editor.play();
-  await sleep(playMs);
+  // Condition, not wall time: under load the audio clock can lag the page clock, so wait until
+  // the context itself has played playMs (deadline PLAY_DEADLINE_MS) before reading `during`.
+  await until(() => ctx.currentTime - t0 >= playMs / 1000 && probe.live.size > 0,
+    PLAY_DEADLINE_MS);
   const during = { ...probeSnapshot(), stats: editor.stats(), ctxAdvanced: ctx.currentTime - t0 };
   editor.stop();
-  const waitedMs = await until(() => torn(editor), 400);
+  const waitedMs = await until(() => torn(editor), TEARDOWN_DEADLINE_MS);
   return { during, after: { ...probeSnapshot(), stats: editor.stats(), playing: editor.playing, waitedMs } };
 }
 
@@ -225,7 +237,10 @@ async function restartMany(n, gapMs, settleMs = 1000) {
     const earlier = new Set(probe.live);
     editor.restart();
     const mine = new Set([...probe.live].filter((s) => !earlier.has(s)));
-    await sleep(gapMs);
+    // The next restart comes gapMs later on the sequencer's own (audio) clock: the restart pace
+    // is the stimulus, and a starved runner's wall clock would squeeze it in audio time.
+    const due = rt.ctx.currentTime + gapMs / 1000;
+    await until(() => rt.ctx.currentTime >= due, PLAY_DEADLINE_MS);
     const rawLive = probe.live.size;
     const rawVoices = editor.stats().voices;
     const settledMs = await until(() => [...earlier].every((s) => !probe.live.has(s)), settleMs);
@@ -262,11 +277,13 @@ async function loopThenStop(waitMs) {
       { sampleRate: ctx.sampleRate },
     ),
   );
+  const t0 = ctx.currentTime;
   editor.play();
-  await sleep(waitMs);
+  // The loop has played waitMs of audio-clock time (it wraps every 300 ms), not of page time.
+  await until(() => ctx.currentTime - t0 >= waitMs / 1000, PLAY_DEADLINE_MS);
   const during = { ...probeSnapshot(), stats: editor.stats(), playing: editor.playing };
   editor.stop();
-  const waitedMs = await until(() => torn(editor), 400);
+  const waitedMs = await until(() => torn(editor), TEARDOWN_DEADLINE_MS);
   const after = { ...probeSnapshot(), stats: editor.stats(), playing: editor.playing, waitedMs };
   editor.load(saved);
   return { during, after };
@@ -323,8 +340,11 @@ async function realtimeStopCapture(runs, { forceFallback = false } = {}) {
   const out = [];
   for (let i = 0; i < runs; i++) {
     rt.recorder.chunks = [];
-    const voice = compileSequence(model, ctx, rec, ctx.currentTime + 0.05, {});
-    await sleep(160 + i * 13);
+    const t0 = ctx.currentTime + 0.05;
+    const voice = compileSequence(model, ctx, rec, t0, {});
+    // Stop at a run-dependent point of the voice on its own (audio) clock: 110 ms in, 13 ms
+    // later each run, wherever the wall clock of a starved runner has got to.
+    await until(() => ctx.currentTime >= t0 + 0.11 + i * 0.013, PLAY_DEADLINE_MS);
     if (forceFallback && native) AudioParam.prototype.cancelAndHoldAtTime = undefined;
     try {
       voice.stop();

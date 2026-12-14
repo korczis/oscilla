@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// suite-pace: solo (stereo analysers on the realtime output against the audio clock)
 // OSCILLA V2 final-QA regressions on the built dist/index.html (file://), in chromium, firefox
 // and webkit. One fresh page per check. The pure halves are tests/unit/qa-regressions.test.mjs.
 //
@@ -15,7 +16,10 @@
 //   seq-status-duration-follows-edits [C004]  and follows the Add menu and the Loop button
 //                                 while it plays (dup-stale-6)
 //   contrast [9]                  computed contrast of the fixed fills/texts >= 4.5:1, and
-//                                 axe-core color-contrast (wcag2a/aa/21aa) when installed
+//                                 axe-core color-contrast (wcag2a/aa/21aa), in chromium,
+//                                 firefox and webkit (E054, Q097 answer 2): axe-core is an exactly
+//                                 pinned devDependency read from node_modules; without it the
+//                                 check fails, and a 2:1 fixture must be flagged first
 //   analysis-header-no-overlap [12]  tabs vs Pause/Time/fullscreen at 1280-1536 px
 //   tablet-nav-focus [13]         768-1279 px: the nav scrolls and rings the workspace panels
 //   correlation-states [14]       mono "1.00 mono", stereo "… est." (visible), idle "—"
@@ -25,6 +29,22 @@
 //   signal-path-stages [17]       filter, ADSR, additive and stereo router in the path, each
 //                                 drawn stage projected from the Playground voice's
 //                                 StudioModel (filter node, envelope, stereo split; V421)
+//   signal-path-open-in-studio [V605]  the Signal Path's Open in Studio (shown on that tab
+//                                 only): by pointer on a clean Studio it opens the drawn
+//                                 Playground voice as one unsaved document (every drawn node),
+//                                 focus on the Studio heading, the Playground and its drawn
+//                                 voice unchanged, nothing playing, and Back returns; by
+//                                 keyboard with that copy unsaved the guard dialog names it and
+//                                 Keep (focused) changes nothing, Replace opens the voice again;
+//                                 by touch (a touch context) it opens; a siren is refused with
+//                                 its reason in a warning notice, nothing changed; the dialog's
+//                                 description includes the list of what would be lost
+//   signal-path-open-in-studio-plays [V605]  the opened held tone and AM voice are one gate
+//                                 longer than 1 s; Studio Play still sounds (engine analyser
+//                                 peak above 0.005) 1 audio second after it starts, Stop leaves
+//                                 an engine census of 0; opened while the Playground holds a
+//                                 voice, the notice says it keeps sounding until Studio Play,
+//                                 which takes the output
 //   additive-gain-field [17]      the gain field shows the played (normalised) level; the
 //                                 Nyquist hatching follows the fundamental
 //   stereo-max-from-rate [17]     #osc-stereo-fa/fb max = floor(safe maximum of the context)
@@ -36,7 +56,11 @@
 //                                 action) and library node type has a handler registered for
 //                                 it, or is listed in
 //                                 tests/unit/no-inert-surfaces-allowance.json; a fixture
-//                                 control without one is found
+//                                 control without one is found. The hook census (G001): every
+//                                 data-osc value those states show is declared in the UI
+//                                 catalogue (src/js/ui/catalog/registry.js) or listed in the
+//                                 undeclared section of tests/unit/ui-catalog-allowance.json;
+//                                 an injected fixture hook is flagged
 // Exit code 1 when any check fails.
 'use strict';
 
@@ -44,7 +68,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const suite = require('./lib/suite.cjs');
-const { until } = require('./lib/wait.cjs');
+const shell = require('./lib/shell.cjs');
+const { until, bounded } = require('./lib/wait.cjs');
 
 const argv = process.argv.slice(2);
 const arg = (name, fallback) => {
@@ -66,29 +91,75 @@ const LAUNCH = {
   webkit: {},
 };
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/**
+ * Poll `read` until `want(value)` holds, against a named wall-clock deadline, and resolve that
+ * value. On the deadline resolve the last read, marked `stalled` with the timeout's message, so
+ * the check's own verdict judges it and its row shows why (project.bounded-test-timing).
+ */
+async function readUntil(read, want, { ms = 5000, what }) {
+  let last = null;
+  try {
+    const hit = await until(async () => {
+      last = await read();
+      return want(last) ? { value: last } : null;
+    }, { ms, what });
+    return hit.value;
+  } catch (e) {
+    if (e.name !== 'WaitTimeout') throw e;
+    return { ...last, stalled: e.message.split('\n')[0] };
+  }
+}
+
+/**
+ * Whether `ws` is the shown workspace and the page's finite animations (the theme's colour
+ * transitions, a panel's fade) have finished: what a geometry or colour read judges. A layout
+ * read recomputes every element's style, and two rendering updates later every transition a
+ * just-made change queued is running and listed: a computed style of the root alone left
+ * WebKit's descendants unrestyled, so their transitions were not listed yet and the contrast
+ * check read #osc-mic-toggle mid-transition (3.51:1, train #685, run 49120400029).
+ */
+function workspaceSettled(page, ws) {
+  return page.evaluate((m) => new Promise((done) => {
+    void document.body.offsetHeight;
+    requestAnimationFrame(() => requestAnimationFrame(() => done(
+      (m == null || document.querySelector('#osc-app').dataset.mode === m)
+      && document.getAnimations().every((a) => a.playState !== 'running'
+        || a.effect.getComputedTiming().endTime === Infinity))));
+  }), ws);
+}
 const INERT_ALLOWANCE = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests', 'unit',
   'no-inert-surfaces-allowance.json'), 'utf8'));
+const CATALOG_ALLOWANCE = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests', 'unit',
+  'ui-catalog-allowance.json'), 'utf8'));
 const WORKSPACES = ['playground', 'analyzer', 'sequencer', 'filter', 'synthesis', 'compare',
   'presets', 'learn'];
 
+// E054 (Q097 answer 2): axe-core is a devDependency pinned exactly in package.json, installed by
+// npm ci and read here from node_modules, never from a CDN. Missing, the contrast check fails.
 let axeSource = null;
+let axeMissing = null;
 try {
   axeSource = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
-} catch (e) { /* optional: npm i --no-save axe-core */ }
+} catch (e) {
+  axeMissing = `axe-core is not installed (${e.code || e.message}): run npm ci`;
+}
+/**
+ * Known color-contrast violations, each with the plan issue that fixes it (E054). A violation not
+ * listed fails the check; a listed one that no longer occurs in an engine fails it too, so the
+ * entry is dropped in the change that fixes it. `where` is theme/width/workspace, `target` a
+ * fragment of axe's selector for the node.
+ */
+// U103 fixed the one entry this list started with (the Learn tool links at 3.99:1 in the dark
+// theme, PRO.link's primary-500): an entry is added only with the plan issue that fixes it.
+const AXE_KNOWN = Object.freeze([]);
+/** A 2:1 text contrast (#aaa on #fff is 2.32:1) that axe's color-contrast must flag. */
+const AXE_FIXTURE = '<!doctype html><html lang="en"><head><title>axe fixture</title></head>'
+  + '<body style="background:#fff"><p style="color:#aaa;font-size:14px">Low contrast</p>'
+  + '</body></html>';
 
 // ------------------------------------------------------------------------------ page helpers
-/** Reach a workspace through the nav; a grouped one (ANALYZE, SYNTHESIS) opens its group. */
-async function navTo(page, ws) {
-  const item = `[data-osc="nav.${ws}"]`;
-  const group = await page.evaluate((s) => {
-    const el = document.querySelector(s);
-    const g = el && el.closest('[data-osc-nav-group]');
-    return g && el.offsetParent === null ? g.dataset.oscNavGroup : null;
-  }, item);
-  if (group) await page.click(`[data-osc="nav-group.${group}"]`);
-  await page.click(item);
-}
+/** Reach a workspace through the sidebar (lib/shell.cjs: the drawer and a group as needed). */
+const navTo = (page, ws) => shell.navTo(page, ws);
 
 async function open(browser, { width = 1536, height = 1024 } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, acceptDownloads: true });
@@ -278,14 +349,39 @@ async function stopAll(page) {
     O.app.stopNow();
     if (O.labs.sequencer && O.labs.sequencer.editor.playing) O.labs.sequencer.editor.stop();
   });
-  for (let i = 0; i < 40; i++) {
-    if (await page.evaluate(() => window.OSCILLA.engine.activeNodeCount) === 0) return 0;
-    await sleep(50);
-  }
-  return page.evaluate(() => window.OSCILLA.engine.activeNodeCount);
+  const count = () => page.evaluate(() => window.OSCILLA.engine.activeNodeCount);
+  const r = await readUntil(async () => ({ n: await count() }), (v) => v.n === 0,
+    { ms: 2000, what: 'stopAll: the engine census falls to 0 after stop' });
+  return r.n;
 }
 
-function contrastOf(page, selector, pseudoBg) {
+/**
+ * Whether the colours `selector` shows have stopped moving: after a layout read restyles every
+ * element and one rendering update, no finite animation runs on it, on an ancestor or on the
+ * element its background is read from. A colour read mid-transition is neither theme's colour
+ * (#osc-mic-toggle read 3.51:1 in WebKit, train #685, run 49120400029; 5.4:1 at rest).
+ */
+function coloursAtRest(page, selector, pseudoBg) {
+  return page.evaluate(({ selector, pseudoBg }) => new Promise((done) => {
+    const el = document.querySelector(selector);
+    if (!el) { done(true); return; }
+    void document.body.offsetHeight;
+    requestAnimationFrame(() => {
+      const from = [el, pseudoBg && document.querySelector(pseudoBg)].filter(Boolean);
+      done(document.getAnimations().every((a) => a.playState !== 'running'
+        || a.effect.getComputedTiming().endTime === Infinity
+        || !from.some((n) => a.effect.target && a.effect.target.contains(n))));
+    });
+  }), { selector, pseudoBg });
+}
+
+async function contrastOf(page, selector, pseudoBg) {
+  await until(() => coloursAtRest(page, selector, pseudoBg), { ms: 5000,
+    what: `contrast: the colours of ${selector} have stopped moving` });
+  return contrastNow(page, selector, pseudoBg);
+}
+
+function contrastNow(page, selector, pseudoBg) {
   return page.evaluate(({ selector, pseudoBg }) => {
     const el = document.querySelector(selector);
     if (!el) return null;
@@ -382,7 +478,24 @@ function unhandledControls() {
   return out;
 }
 
-const INERT_INIT = `(${listenerRegistry})();\nwindow.__oscUnhandled = ${unhandledControls};\n`;
+/**
+ * In the page: every distinct data-osc value of the document, once the main region shows at
+ * least one rendered data-osc element (the workspace's controls are built); null before.
+ */
+function pageHooks() {
+  const main = document.querySelector('#osc-main');
+  const shown = !!main && [...main.querySelectorAll('[data-osc]')]
+    .some((el) => el.getClientRects().length > 0);
+  return shown ? [...new Set([...document.querySelectorAll('[data-osc]')]
+    .map((el) => el.getAttribute('data-osc')))] : null;
+}
+
+const INERT_INIT = `(${listenerRegistry})();\nwindow.__oscUnhandled = ${unhandledControls};\n`
+  + `window.__oscHooks = ${pageHooks};\n`;
+
+/** The hooks the page shows now, read once its main region has built its controls. */
+const censusHooks = (page, where) => until(() => page.evaluate(() => window.__oscHooks()),
+  { ms: 5000, what: `no-inert-controls: hook census collected (${where})` });
 
 /**
  * The page in the states that build its controls: every workspace of the navigation, every
@@ -393,10 +506,15 @@ const INERT_INIT = `(${listenerRegistry})();\nwindow.__oscUnhandled = ${unhandle
  */
 async function walkControls(page) {
   const found = new Map();
+  const hooks = new Map(); // data-osc value -> the first state that showed it
   const take = (list, where) => {
     for (const { osc, tag } of list) if (!found.has(osc)) found.set(osc, `${where} <${tag}>`);
   };
+  const census = (list, where) => {
+    for (const osc of list || []) if (!hooks.has(osc)) hooks.set(osc, where);
+  };
   take(await page.evaluate(() => window.__oscUnhandled()), 'load');
+  census(await censusHooks(page, 'load'), 'load');
   const workspaces = await page.evaluate(() => [...new Set([...document.querySelectorAll(
     '[data-osc^="nav."]')].map((el) => el.dataset.osc.slice(4)))]);
   for (const ws of workspaces) {
@@ -404,6 +522,7 @@ async function walkControls(page) {
     await until(() => page.evaluate((w) => document.querySelector('#osc-app').dataset.mode === w,
       ws), { ms: 10000, what: `no-inert-controls: workspace ${ws} is shown` });
     take(await page.evaluate(() => window.__oscUnhandled()), ws);
+    census(await censusHooks(page, ws), ws);
   }
   const templates = await page.evaluate(() => window.OSCILLA.app.studio.templates.map((t) => t.id));
   const selections = [];
@@ -430,12 +549,16 @@ async function walkControls(page) {
       const out = [];
       for (const sel of sels) {
         s.store.dispatch({ type: 'SELECTION_CHANGE', selection: sel });
-        out.push({ where: JSON.stringify(sel), list: window.__oscUnhandled() });
+        out.push({ where: JSON.stringify(sel), list: window.__oscUnhandled(),
+          hooks: window.__oscHooks() });
       }
       return { n: sels.length, out };
     });
     selections.push(`${id}:${r.n}`);
-    for (const { where, list } of r.out) take(list, `${id} ${where}`);
+    for (const { where, list, hooks: shown } of r.out) {
+      take(list, `${id} ${where}`);
+      census(shown, `${id} ${where}`);
+    }
   }
   const added = await page.evaluate(() => {
     const s = window.OSCILLA.studio;
@@ -446,12 +569,16 @@ async function walkControls(page) {
       s.store.dispatch({ type: 'NODE_ADD', nodeType, position: { x: 80, y: 80 } });
       const node = s.model.graph.nodes.at(-1);
       s.store.dispatch({ type: 'SELECTION_CHANGE', selection: { nodes: [node.id] } });
-      out.push({ where: `added ${nodeType}`, list: window.__oscUnhandled() });
+      out.push({ where: `added ${nodeType}`, list: window.__oscUnhandled(),
+        hooks: window.__oscHooks() });
     }
     return { types, out };
   });
-  for (const { where, list } of added.out) take(list, where);
-  return { found, workspaces, templates: selections, types: added.types };
+  for (const { where, list, hooks: shown } of added.out) {
+    take(list, where);
+    census(shown, where);
+  }
+  return { found, hooks, workspaces, templates: selections, types: added.types };
 }
 
 /** The found controls against the allowance: unexpected ones, and allowed ones not found. */
@@ -503,7 +630,13 @@ function defineChecks() {
       a.setDualFreq('a', '100');
       a.setDualFreq('b', '100');
     });
-    await sleep(60);
+    // As in playDual: a phase change made before the Phase & Stereo panel carries A/B and the
+    // route would push the panel's old A/B back onto the dual oscillator.
+    await until(() => page.evaluate(() => {
+      const c = window.OSCILLA.labs.phase.config;
+      return Math.abs(c.freqA - 100) < 1e-6 && Math.abs(c.freqB - 100) < 1e-6
+        && c.route === 'stereo';
+    }), { ms: 5000, what: 'phase-offset-correlation: the panel carries A = B = 100 Hz, stereo' });
     const off = await page.evaluate(async () => {
       const O = window.OSCILLA;
       O.labs.phase.set({ phaseDeg: 90 });
@@ -549,23 +682,12 @@ function defineChecks() {
         title: v.title, valuetext: m.getAttribute('aria-valuetext'),
         state: window.OSCILLA.labs.phase.correlationState };
     });
-    await sleep(150);
-    const idle = await read();
-    await startAudio(page);
     // The readout follows the output on its frame loop: poll for the read each assertion judges.
     // On a timeout the last read stands, so the assertion below fails with it.
-    const readWhen = async (want, what) => {
-      let last = null;
-      try {
-        return await until(async () => {
-          last = await read();
-          return want(last) ? last : null;
-        }, { ms: 5000, what: `correlation-states: ${what}` });
-      } catch (e) {
-        if (e.name !== 'WaitTimeout') throw e;
-        return { ...last, stalled: e.message.split('\n')[0] };
-      }
-    };
+    const readWhen = (want, what) => readUntil(read, want, { what: `correlation-states: ${what}` });
+    const idle = await readWhen((r) => r.text === '—' && /nothing playing/.test(r.valuetext),
+      'the idle readout says — and nothing playing');
+    await startAudio(page);
     await playDual(page, { fa: 440, fb: 442, stereo: false, phaseDeg: 0 });
     const mono = await readWhen((r) => r.state === 'mono' && r.text === '1.00'
       && r.basis === 'mono' && r.basisVisible && !/nothing playing/.test(r.valuetext),
@@ -589,11 +711,15 @@ function defineChecks() {
     const { page, context } = await open(browser);
     await page.click('#osc-atab-harmonics');
     const before = await page.evaluate(() => window.OSCILLA.viz.state.harm.source || 'oscillator');
-    const r = await page.evaluate(async () => {
+    await page.evaluate(() => {
       const O = window.OSCILLA;
       O.app.setFrequency(1000);
       O.labs.additive.update({ enabled: true });
-      await new Promise((res) => setTimeout(res, 50));
+    });
+    // The Harmonics tab follows the lab through the bridge: poll for the table the verdict
+    // judges; on the deadline the last read stands and fails it.
+    const r = await readUntil(() => page.evaluate(() => {
+      const O = window.OSCILLA;
       const h = O.viz.state.harm;
       const bars = O.labs.additive.coefficients().filter((b) => b.gain > 0);
       const maxDiff = Math.max(...h.list.map((x) => {
@@ -602,71 +728,86 @@ function defineChecks() {
       }));
       return { source: h.source, n: h.list.length, bars: bars.length, maxDiff,
         label: document.querySelector('#osc-chart-waveform').getAttribute('aria-label') };
-    });
-    const off = await page.evaluate(async () => {
-      window.OSCILLA.labs.additive.update({ enabled: false });
-      await new Promise((res) => setTimeout(res, 50));
-      return window.OSCILLA.viz.state.harm.source || 'oscillator';
-    });
+    }), (v) => v.source === 'additive' && v.n === v.bars && v.maxDiff < 1e-9
+      && /Spektrum aditivní syntézy/.test(v.label),
+    { what: 'harmonics-additive: the Harmonics table is the additive coefficients' });
+    await page.evaluate(() => window.OSCILLA.labs.additive.update({ enabled: false }));
+    const offRead = await readUntil(() => page.evaluate(() => ({
+      source: window.OSCILLA.viz.state.harm.source || 'oscillator' })),
+    (v) => v.source === 'oscillator',
+    { what: 'harmonics-additive: the Harmonics tab returns to the oscillator' });
+    const off = offRead.source;
     await context.close();
     const ok = before === 'oscillator' && r.source === 'additive' && r.n === r.bars
-      && r.maxDiff < 1e-9 && /Additive synthesis spectrum/.test(r.label) && off === 'oscillator';
+      && r.maxDiff < 1e-9 && /Spektrum aditivní syntézy/.test(r.label) && off === 'oscillator';
     return { ok, before, ...r, off };
   });
 
   def('scope-window-label', async ({ browser }) => {
     const { page, context } = await open(browser);
     await startAudio(page);
-    const r = await page.evaluate(async () => {
+    await page.evaluate(() => {
       const a = window.OSCILLA.app;
       a.setContinuous(true);
       a.setFrequency(440);
       a.timeWindowMs = 100;
       a.toggleLatch();
-      await new Promise((res) => setTimeout(res, 300));
-      const sr = window.OSCILLA.engine.sampleRate;
-      const label = document.querySelector('#osc-chart-waveform').getAttribute('aria-label');
-      return { sr, label, shown: a.scopeShownMs,
-        buffer: window.OSCILLA.engine.analyser.fftSize };
     });
+    // the analyser buffer (8192) holds 100 ms up to ~80 kHz; above that the label says so
+    const fitsOf = (v) => v.sr * 0.1 + Math.ceil(v.sr / 440) + 1 <= v.buffer;
+    const judged = (v) => (fitsOf(v)
+      ? Math.abs(v.shown - 100) < 1e-9 && /v okně 100 ms/.test(v.label)
+      : v.shown < 100 && /limit bufferu/.test(v.label));
+    // The scope labels its window once the latched tone draws: poll for the label it judges.
+    const r = await readUntil(() => page.evaluate(() => {
+      const a = window.OSCILLA.app;
+      const label = document.querySelector('#osc-chart-waveform').getAttribute('aria-label');
+      return { sr: window.OSCILLA.engine.sampleRate, label, shown: a.scopeShownMs,
+        buffer: window.OSCILLA.engine.analyser.fftSize, playing: a.playing };
+    }), (v) => v.playing && judged(v),
+    { what: 'scope-window-label: the latched tone\'s scope shows and labels its window' });
     await stopAll(page);
     await context.close();
-    // the analyser buffer (8192) holds 100 ms up to ~80 kHz; above that the label says so
-    const fits = r.sr * 0.1 + Math.ceil(r.sr / 440) + 1 <= r.buffer;
-    const ok = fits
-      ? Math.abs(r.shown - 100) < 1e-9 && /over a 100 ms window/.test(r.label)
-      : r.shown < 100 && /buffer limit/.test(r.label);
+    const fits = fitsOf(r);
+    const ok = judged(r);
     return { ok, ...r, fits };
   });
 
   def('status-duration-sequence', async ({ browser }) => {
     const { page, context } = await open(browser);
     await startAudio(page);
-    const r = await page.evaluate(async () => {
+    const idle = await page.evaluate(() => {
+      const O = window.OSCILLA;
+      const text = O.app.statusDurationText;
+      O.labs.sequencer.editor.play();
+      return text;
+    });
+    const secsOf = (v) => (v.ms / 1000).toFixed(2).replace(/\.?0+$/, '');
+    const judged = (v) => v.playing && v.text !== v.idle && v.text.includes(secsOf(v)) && v.dom
+      && (!v.loop || /\(smyčka\)/.test(v.text));
+    // The status bar takes the sequence's length once the app sees it playing (its seqPlaying
+    // copy follows the editor): poll for the read the verdict judges.
+    const r = await readUntil(() => page.evaluate((idleText) => {
       const O = window.OSCILLA;
       const ed = O.labs.sequencer.editor;
-      const idle = O.app.statusDurationText;
-      ed.play();
-      await new Promise((res) => setTimeout(res, 400));
       const ms = ed.model.blocks.reduce((t, b) => t + b.durationMs, 0);
-      const out = { idle, playing: O.app.seqPlaying, text: O.app.statusDurationText, ms,
+      return { idle: idleText, playing: O.app.seqPlaying, text: O.app.statusDurationText, ms,
         loop: ed.model.loop,
         dom: [...document.querySelectorAll('.osc-statusbar *')].map((e) => e.textContent)
           .some((t) => t.trim() === O.app.statusDurationText) };
-      ed.stop();
-      return out;
-    });
+    }, idle), judged,
+    { what: 'status-duration-sequence: the status bar shows the sequence length' });
+    await page.evaluate(() => window.OSCILLA.labs.sequencer.editor.stop());
     await stopAll(page);
     await context.close();
-    const secs = (r.ms / 1000).toFixed(2).replace(/\.?0+$/, '');
-    const ok = r.playing && r.text !== r.idle && r.text.includes(secs) && r.dom
-      && (!r.loop || /loop/.test(r.text));
+    const secs = secsOf(r);
+    const ok = judged(r);
     return { ok, ...r, expectSeconds: secs };
   });
 
   // C004 (finding dup-stale-6): the readout follows the sequence while it plays. Edits through
   // the Add menu and the Loop button change editor.model, which is not reactive; the drawn
-  // Duration must equal what the getter computes from the model now, with "(loop)" only while
+  // Duration must equal what the getter computes from the model now, with "(smyčka)" only while
   // the model loops, and not the length it had when playback started.
   def('seq-status-duration-follows-edits', async ({ browser }) => {
     const { page, context, errors } = await open(browser);
@@ -690,7 +831,7 @@ function defineChecks() {
       await page.evaluate(() => window.OSCILLA.app.collapseSafety()); // it covers the menu
       if (!(await read()).loop) await page.click('#osc-seq-record');
       await page.click('#osc-seq-play');
-      const s0 = await follows((s) => s.loop && /\(loop\)/.test(s.dom));
+      const s0 = await follows((s) => s.loop && /\(smyčka\)/.test(s.dom));
       await page.click('#osc-seq-add');
       // By keyboard: at 1536 x 1024 the menu opens upwards and its first row lies under the
       // sticky header, which takes a pointer click there (a layout defect outside C004).
@@ -698,7 +839,7 @@ function defineChecks() {
       await page.keyboard.press('Enter');
       const s1 = await follows((s) => s.blocks === s0.blocks + 1 && s.dom !== s0.dom);
       await page.click('#osc-seq-record'); // Loop off: the current pass still plays
-      const s2 = await follows((s) => !s.loop && !/loop/.test(s.dom));
+      const s2 = await follows((s) => !s.loop && !/smyčka/.test(s.dom));
       await stopAll(page);
       return { ok: !errors.length, s0, s1, s2, errors: errors.slice(0, 3) };
     } catch (e) {
@@ -719,7 +860,33 @@ function defineChecks() {
       a.setFrequency(1000);
       a.toggleLatch();
     });
-    await sleep(800);
+    // The observation is of the steady tone. Its start writes the transport, the status bar and
+    // the readouts once; so it begins when the voice is past its attack on the audio clock and a
+    // 250 ms window of the page holds no more writes than the verdict allows per 250 ms (40 in
+    // 2 s). A page that writes every frame never gets there: on the deadline the observation
+    // runs anyway and its counts fail the check.
+    try {
+      await until(() => page.evaluate(() => new Promise((resolve) => {
+        const e = window.OSCILLA.engine;
+        const v = e.voice;
+        if (!window.OSCILLA.app.playing || !v || v.releasing
+          || e.ctx.currentTime < v.t0 + (v.attack || 0)) {
+          resolve(false);
+          return;
+        }
+        let n = 0;
+        const mo = new MutationObserver((recs) => { n += recs.length; });
+        mo.observe(document.documentElement, { subtree: true, attributes: true,
+          childList: true, characterData: true });
+        setTimeout(() => {
+          mo.disconnect();
+          resolve(n <= 5);
+        }, 250);
+      })), { ms: 6000,
+        what: 'no-per-frame-dom-writes: the started tone settles into a quiet page' });
+    } catch (e) {
+      if (e.name !== 'WaitTimeout') throw e;
+    }
     const r = await page.evaluate(() => new Promise((resolve) => {
       const counts = {};
       let total = 0;
@@ -759,26 +926,27 @@ function defineChecks() {
     await startAudio(page);
     await page.evaluate(() => window.OSCILLA.app.setWorkspace('analyzer'));
     await page.click('#osc-mic-toggle');
-    let st = null;
-    for (let i = 0; i < 60; i++) {
-      st = await page.evaluate(() => {
-        const O = window.OSCILLA;
-        const m = O.labs.mic;
-        return { active: m.active, error: m.error, micNodes: O.engine.micNodeCount,
-          same: !!m.analyser && O.engine.micAttachment && m.analyser
-            === O.engine.micAttachment.analyser,
-          text: document.querySelector('#osc-mic-detected').textContent };
-      });
-      if (st.active || st.error) break;
-      await sleep(100);
-    }
+    // getUserMedia settles either way (a fake device, or no device in WebKit): poll for the
+    // answer, then for the census each branch judges.
+    const st = await readUntil(() => page.evaluate(() => {
+      const O = window.OSCILLA;
+      const m = O.labs.mic;
+      return { active: m.active, error: m.error, micNodes: O.engine.micNodeCount,
+        same: !!m.analyser && O.engine.micAttachment && m.analyser
+          === O.engine.micAttachment.analyser,
+        text: document.querySelector('#osc-mic-detected').textContent };
+    }), (v) => (v.active && v.micNodes === 2 && v.same) || !!v.error,
+    { ms: 6000,
+      what: 'mic-through-engine: the microphone starts through the engine or says why not' });
     let after = null;
     if (st.active) {
       await page.click('#osc-mic-toggle');
-      await sleep(100);
-      after = await page.evaluate(() => ({ active: window.OSCILLA.labs.mic.active,
+      after = await readUntil(() => page.evaluate(() => ({
+        active: window.OSCILLA.labs.mic.active,
         micNodes: window.OSCILLA.engine.micNodeCount,
-        voiceNodes: window.OSCILLA.engine.activeNodeCount }));
+        voiceNodes: window.OSCILLA.engine.activeNodeCount })),
+      (v) => !v.active && v.micNodes === 0 && v.voiceNodes === 0,
+      { what: 'mic-through-engine: stopping the microphone leaves no mic or voice node' });
     }
     await context.close();
     if (st.active) {
@@ -787,47 +955,55 @@ function defineChecks() {
       return { ok, st, after };
     }
     // No microphone in this browser (WebKit has no fake device): the message must be accurate.
-    const ok = browserName === 'webkit' && /^Microphone unavailable here \(/.test(st.error)
+    const ok = browserName === 'webkit' && /^Mikrofon tu není k dispozici \(/.test(st.error)
       && !/file:\/\/ or permission/.test(st.error) && st.micNodes === 0;
     return { ok, st };
   });
 
   def('signal-path-stages', async ({ browser }) => {
     const { page, context } = await open(browser);
-    const r = await page.evaluate(async () => {
+    // V421: every drawn stage is projected from the Playground voice's StudioModel; `model`
+    // pairs each stage title with the types of the model nodes it came from.
+    const path = () => page.evaluate(() => {
       const O = window.OSCILLA;
-      const wait = () => new Promise((res) => setTimeout(res, 40));
-      const titles = () => O.viz.state.pathNodes.map((n) => n.title);
-      // V421: every drawn stage is projected from the Playground voice's StudioModel; `typed`
-      // pairs each stage title with the types of the model nodes it came from.
-      const typed = () => {
-        const sp = O.viz.state.signalPath;
-        const types = new Map(sp.model.graph.nodes.map((n) => [n.id, n.type]));
-        return { kind: sp.model.kind, same: sp.sources.length === O.viz.state.pathNodes.length,
+      const sp = O.viz.state.signalPath;
+      const types = new Map(sp.model.graph.nodes.map((n) => [n.id, n.type]));
+      return { titles: O.viz.state.pathNodes.map((n) => n.title),
+        model: { kind: sp.model.kind, same: sp.sources.length === O.viz.state.pathNodes.length,
           stages: O.viz.state.pathNodes.map((n, i) => `${n.title}:${
-            sp.sources[i].nodes.map((id) => types.get(id)).join('+')}`) };
-      };
-      const base = titles();
-      O.labs.filter.update({ enabled: true });
-      O.labs.envelope.update({ enabled: true });
-      await wait();
-      const fe = titles();
-      const feModel = typed();
-      O.labs.additive.update({ enabled: true });
-      await wait();
-      const add = titles();
+            sp.sources[i].nodes.map((id) => types.get(id)).join('+')}`) } };
+    });
+    const has = (m, s) => m.kind === 'oscilla-studio' && m.same && m.stages.includes(s);
+    // The path redraws from the labs' change events: after each change, poll for the stages
+    // that change must draw; on the deadline the last read stands and fails the verdict.
+    const what = (s) => `signal-path-stages: ${s}`;
+    const base = (await path()).titles;
+    await page.evaluate(() => {
+      window.OSCILLA.labs.filter.update({ enabled: true });
+      window.OSCILLA.labs.envelope.update({ enabled: true });
+    });
+    const fePath = await readUntil(path, (v) => v.titles.includes('FILTER')
+      && v.titles.includes('ADSR ENVELOPE') && has(v.model, 'FILTER:filter')
+      && has(v.model, 'ADSR ENVELOPE:envelope') && has(v.model, 'MASTER GAIN:master'),
+    { what: what('filter and envelope are drawn stages of the voice model') });
+    await page.evaluate(() => window.OSCILLA.labs.additive.update({ enabled: true }));
+    const addPath = await readUntil(path, (v) => v.titles[0] === 'ADDITIVE OSC',
+      { what: what('the additive oscillator heads the path') });
+    await page.evaluate(() => {
+      const O = window.OSCILLA;
       O.labs.additive.update({ enabled: false });
       O.labs.filter.update({ enabled: false });
       O.labs.envelope.update({ enabled: false });
       O.app.source = 'dual';
       O.app.setStereo(true);
-      await wait();
-      const dual = titles();
-      const dualModel = typed();
-      return { base, fe, add, dual, feModel, dualModel };
     });
+    const dualPath = await readUntil(path, (v) => v.titles.includes('STEREO ROUTER')
+      && has(v.model, 'OSC A + OSC B:oscillator+oscillator')
+      && has(v.model, 'STEREO ROUTER:stereo-split'),
+    { what: what('the stereo dual voice draws both oscillators and the router') });
     await context.close();
-    const has = (m, s) => m.kind === 'oscilla-studio' && m.same && m.stages.includes(s);
+    const r = { base, fe: fePath.titles, add: addPath.titles, dual: dualPath.titles,
+      feModel: fePath.model, dualModel: dualPath.model };
     const ok = !r.base.includes('FILTER') && r.fe.includes('FILTER')
       && r.fe.includes('ADSR ENVELOPE') && r.add[0] === 'ADDITIVE OSC'
       && r.dual.includes('STEREO ROUTER')
@@ -838,44 +1014,249 @@ function defineChecks() {
     return { ok, ...r };
   });
 
+  def('signal-path-open-in-studio', async ({ browser, browserName }) => {
+    const BTN = '[data-osc="analysis.openInStudio"]';
+    const read = (page) => page.evaluate(() => {
+      const O = window.OSCILLA;
+      const a = O.app;
+      const st = O.studio;
+      const el = document.querySelector('[data-osc="analysis.openInStudio"]');
+      const drawn = O.viz.state.signalPath.model.graph.nodes.map((n) => n.id);
+      const c = st.counts();
+      const dlg = document.getElementById('studio-voice-guard');
+      return { ws: a.workspace, shown: !!el && el.getClientRects().length > 0,
+        title: st.model.metadata.title, dirty: st.dirty,
+        nodes: st.model.graph.nodes.map((n) => n.id), drawn,
+        drawnKey: JSON.stringify(O.viz.state.signalPath.model),
+        playground: JSON.stringify([a.source, a.pattern, a.frequency, a.waveform, a.gainLevel]),
+        focus: document.activeElement ? document.activeElement.id
+          || document.activeElement.dataset.osc || document.activeElement.tagName : '',
+        silent: !c.playing && !a.playing && c.engineSources === 0 && c.runtimeNodes === 0,
+        dialog: dlg ? { open: dlg.open, lost: [...dlg.querySelectorAll('li')]
+          .map((li) => li.textContent), describedBy: (dlg.getAttribute('aria-describedby') || '')
+          .split(/\s+/).map((id) => { const n = document.getElementById(id);
+            return n ? n.dataset.osc || n.tagName : null; }) } : null,
+        alerts: a.alerts.map((x) => `${x.level}: ${x.title}: ${x.message}`),
+        notices: [...document.querySelectorAll('[data-osc="alert"]')]
+          .filter((n) => n.getClientRects().length).map((n) => `${n.getAttribute('role')}: ${
+            n.textContent.replace(/\s+/g, ' ').trim()}`) };
+    });
+    const showTab = async (page) => {
+      await page.click('#osc-atab-signalpath');
+      await until(() => read(page).then((v) => v.shown), { ms: 5000,
+        what: 'open-in-studio: the button shows on the Signal Path tab' });
+    };
+    const inStudio = (page, what) => until(async () => {
+      const v = await read(page);
+      return v.ws === 'studio' && v.focus === 'osc-studio-title' ? v : null;
+    }, { ms: 5000, what });
+    const res = {};
+    // Pointer, on a clean Studio.
+    const { page, context } = await open(browser);
+    const first = await read(page);
+    await showTab(page);
+    await page.click('[data-osc="analysis.openInStudio"]'); // by pointer
+    const opened = await inStudio(page, 'open-in-studio: the pointer opens Studio');
+    await page.click('[data-osc="studio.back"]');
+    const back = await until(() => read(page).then((v) => (v.ws === 'playground' ? v : null)),
+      { ms: 5000, what: 'open-in-studio: Back returns to the Playground' });
+    res.pointer = { tabHidden: !first.shown, studioWasClean: !first.dirty,
+      title: opened.title, dirty: opened.dirty, silent: opened.silent,
+      allDrawn: opened.drawn.every((id) => opened.nodes.includes(id)),
+      playgroundKept: opened.playground === first.playground
+        && opened.drawnKey === first.drawnKey, back: back.ws };
+    // Keyboard, with the opened copy still unsaved: the guard asks.
+    await page.focus(BTN);
+    await page.keyboard.press('Enter');
+    const asked = await until(() => read(page).then((v) => (v.dialog && v.dialog.open
+      && v.focus === 'studio.voice.keep' ? v : null)), { ms: 5000,
+      what: 'open-in-studio: the guard dialog asks, Keep focused' });
+    await page.keyboard.press('Enter'); // Keep
+    const kept = await until(() => read(page).then((v) => (!v.dialog.open ? v : null)),
+      { ms: 5000, what: 'open-in-studio: Keep closes the dialog' });
+    await page.focus(BTN);
+    await page.keyboard.press('Enter');
+    await until(() => read(page).then((v) => v.dialog.open), { ms: 5000,
+      what: 'open-in-studio: the guard asks again' });
+    await page.focus('[data-osc="studio.voice.replace"]');
+    await page.keyboard.press('Enter');
+    const replaced = await inStudio(page, 'open-in-studio: Replace opens the voice');
+    res.keyboard = { lost: asked.dialog.lost, describedBy: asked.dialog.describedBy,
+      keptWs: kept.ws, keptDirty: kept.dirty,
+      replacedDirty: replaced.dirty, title: replaced.title };
+    // A configuration the Studio cannot sound the same: refused, shown and announced.
+    await page.click('[data-osc="studio.back"]');
+    await until(() => read(page).then((v) => v.ws === 'playground'), { ms: 5000,
+      what: 'open-in-studio: back in the Playground' });
+    await page.evaluate(() => { window.OSCILLA.app.pattern = 'siren'; });
+    await page.click(BTN);
+    const refused = await until(() => read(page).then((v) => (v.notices.some((n) =>
+      /^alert: Voice not opened in Studio/.test(n)) ? v : null)), { ms: 5000,
+    what: 'open-in-studio: the siren is refused with a notice' });
+    res.refused = { ws: refused.ws, dialog: refused.dialog.open,
+      notice: refused.notices.find((n) => /Voice not opened/.test(n)) };
+    await context.close();
+    // Touch.
+    const touch = await browser.newContext({ viewport: { width: 390, height: 844 },
+      hasTouch: true, isMobile: browserName !== 'firefox' });
+    const tp = await touch.newPage();
+    tp.setDefaultTimeout(10000);
+    await tp.goto(pathToFileURL(DIST).href, { waitUntil: 'load' });
+    await tp.waitForSelector('html[data-ready="true"]', { timeout: 15000 });
+    await tp.tap('#osc-atab-signalpath');
+    await until(() => read(tp).then((v) => v.shown), { ms: 5000,
+      what: 'open-in-studio: the button shows on a phone' });
+    await tp.tap('[data-osc="analysis.openInStudio"]'); // by touch
+    const tapped = await inStudio(tp, 'open-in-studio: a tap opens Studio');
+    res.touch = { title: tapped.title, dirty: tapped.dirty, silent: tapped.silent };
+    await touch.close();
+    const p = res.pointer;
+    const k = res.keyboard;
+    const ok = p.tabHidden && p.studioWasClean && p.title === 'Playground voice' && p.dirty
+      && p.silent && p.allDrawn && p.playgroundKept && p.back === 'playground'
+      && JSON.stringify(k.lost) === '["Unsaved changes to Playground voice"]'
+      && JSON.stringify(k.describedBy) === '["P","studio.voice.lost"]'
+      && k.keptWs === 'playground' && k.keptDirty && k.replacedDirty
+      && k.title === 'Playground voice'
+      && res.refused.ws === 'playground' && !res.refused.dialog
+      && /would not sound the same\. Nothing was changed\./.test(res.refused.notice || '')
+      && res.touch.title === 'Playground voice' && res.touch.dirty;
+    return { ok, ...res };
+  });
+
+  def('signal-path-open-in-studio-plays', async ({ browser }) => {
+    // V605 review F1 and F4: the opened copy of a held voice plays in the Studio for the
+    // Playground's safety limit (one gate, limit minus the release), not a 0 s timeline that
+    // Studio Play ends at once; Stop silences it to an engine census of 0. Opening while the
+    // Playground holds a voice says that voice keeps sounding until Studio Play takes the output.
+    const sound = (page) => page.evaluate(() => {
+      const O = window.OSCILLA;
+      const e = O.engine;
+      let pk = 0;
+      if (e.analyser) {
+        const d = new Float32Array(e.analyser.fftSize);
+        e.analyser.getFloatTimeDomainData(d);
+        for (let i = 0; i < d.length; i += 1) pk = Math.max(pk, Math.abs(d[i]));
+      }
+      const c = O.studio.counts();
+      return { peak: pk, now: e.ctx ? e.ctx.currentTime : null, ws: O.app.workspace,
+        playing: !!O.app.playing, studioPlaying: !!c.playing, nodes: e.activeNodeCount,
+        engineNodes: c.engineNodes, engineSources: c.engineSources,
+        runtimeNodes: c.runtimeNodes, clips: O.studio.model.timeline.clips
+          .map((x) => [x.start, x.duration]),
+        notice: O.app.alerts.filter((a) => a.title === 'Playground voice opened in Studio')
+          .map((a) => a.message).join(' | ') };
+    });
+    const quiet = (v) => v.nodes === 0 && !v.playing && !v.studioPlaying && v.engineNodes === 0
+      && v.engineSources === 0 && v.runtimeNodes === 0;
+    const FLOOR = 0.005; // the analyser's peak: -46 dBFS, far below the voices played here
+    const HELD_S = 1; // audio seconds after Studio Play at which the voice still sounds
+    const res = {};
+    for (const [leg, set] of [['tone', null], ['am', { pattern: 'am' }]]) {
+      const { page, context } = await open(browser);
+      if (set) await page.evaluate((x) => Object.assign(window.OSCILLA.app, x), set);
+      await page.click('#osc-atab-signalpath');
+      await page.click('[data-osc="analysis.openInStudio"]');
+      const opened = await until(() => sound(page).then((v) => (v.ws === 'studio' ? v : null)),
+        { ms: 5000, what: `open-in-studio-plays ${leg}: the voice opens in Studio` });
+      await page.click('[data-osc="studio.play"]');
+      const t0 = await until(() => sound(page).then((v) => (v.studioPlaying ? v.now : null)),
+        { ms: 5000, what: `open-in-studio-plays ${leg}: Studio Play starts` });
+      const on = await until(() => sound(page).then((v) => (v.now - t0 >= HELD_S
+        && v.studioPlaying && v.runtimeNodes > 0 && v.peak > FLOOR ? v : null)),
+      { ms: 8000, what: `open-in-studio-plays ${leg}: still sounding ${HELD_S} s after Play` })
+        .catch(() => sound(page).then((v) => ({ ...v, timedOut: true })));
+      await page.click('[data-osc="studio.stop"]');
+      const off = await until(() => sound(page).then((v) => (quiet(v) ? v : null)),
+        { ms: 5000, what: `open-in-studio-plays ${leg}: Stop leaves an engine census of 0` })
+        .catch(() => sound(page).then((v) => ({ ...v, timedOut: true })));
+      res[leg] = { clips: opened.clips, heldS: on.now - t0, peak: on.peak,
+        studioPlaying: on.studioPlaying, timedOut: !!on.timedOut, off: quiet(off),
+        census: [off.nodes, off.engineNodes, off.engineSources, off.runtimeNodes] };
+      await context.close();
+    }
+    // F4: the Playground holds a voice while it is opened.
+    {
+      const { page, context } = await open(browser);
+      await page.click('#osc-atab-signalpath');
+      await page.evaluate(() => window.OSCILLA.app.play('hold'));
+      await until(() => sound(page).then((v) => v.playing && v.peak > FLOOR), { ms: 5000,
+        what: 'open-in-studio-plays: the Playground holds a voice' });
+      await page.click('[data-osc="analysis.openInStudio"]');
+      const said = await until(() => sound(page).then((v) => (v.ws === 'studio' && v.notice
+        ? v : null)), { ms: 5000, what: 'open-in-studio-plays: the opened notice shows' });
+      await page.click('[data-osc="studio.play"]');
+      const taken = await until(() => sound(page).then((v) => (v.studioPlaying && !v.playing
+        ? v : null)), { ms: 5000, what: 'open-in-studio-plays: Studio Play takes the output' })
+        .catch(() => sound(page));
+      await page.click('[data-osc="studio.stop"]');
+      const off = await until(() => sound(page).then((v) => (quiet(v) ? v : null)),
+        { ms: 5000, what: 'open-in-studio-plays: Stop after the takeover leaves 0' })
+        .catch(() => sound(page));
+      res.held = { playingAtOpen: said.playing, notice: said.notice,
+        taken: taken.studioPlaying && !taken.playing, off: quiet(off) };
+      await context.close();
+    }
+    const ok = ['tone', 'am'].every((leg) => {
+      const r = res[leg];
+      return r.clips.length === 1 && r.clips[0][0] === 0 && r.clips[0][1] > HELD_S
+        && !r.timedOut && r.heldS >= HELD_S && r.studioPlaying && r.peak > FLOOR && r.off;
+    }) && res.held.playingAtOpen
+      && /keeps sounding until you press Play here/.test(res.held.notice)
+      && !/Nothing plays/.test(res.held.notice) && res.held.taken && res.held.off;
+    return { ok, ...res };
+  });
+
   def('additive-gain-field', async ({ browser }) => {
     const { page, context } = await open(browser);
-    // Before any context the Nyquist frequency is unknown: nothing may be hatched yet.
-    const pre = await page.evaluate(async () => {
+    const what = (s) => `additive-gain-field: ${s}`;
+    // The lab redraws its bars from the engine adapter's change notice, which an Alpine effect
+    // sends after the fundamental or the context's rate changes. A listener added here runs
+    // after the lab's (registration order), so a notice that carries the frequency asked for
+    // means the bars are drawn for it. Each read below waits for that notice.
+    await page.evaluate(() => {
       const O = window.OSCILLA;
-      O.app.setFrequency(5000);
-      await new Promise((res) => setTimeout(res, 40));
-      return O.labs.additive.chart.getBars().filter((b) => b.audible === false).length;
+      window.__qaAdd = { f: null, sr: null };
+      O.adapter.onChange(() => {
+        window.__qaAdd = { f: O.app.metricFrequency, sr: O.engine.sampleRate || null };
+      });
     });
+    const inaudibleAt = (f, sr) => until(() => page.evaluate(({ f, sr }) => {
+      const seen = window.__qaAdd;
+      if (seen.f !== f || (sr && seen.sr !== sr)) return null;
+      return { n: window.OSCILLA.labs.additive.chart.getBars()
+        .filter((b) => b.audible === false).length };
+    }, { f, sr }), { ms: 5000, what: what(`the bars are redrawn for ${f} Hz`) });
+    // Before any context the Nyquist frequency is unknown: nothing may be hatched yet.
+    await page.evaluate(() => window.OSCILLA.app.setFrequency(5000));
+    const pre = (await inaudibleAt(5000, null)).n;
     await startAudio(page); // the context's sample rate arrives: the hatching must follow
-    const r = await page.evaluate(async () => {
-      const O = window.OSCILLA;
-      const lab = O.labs.additive;
-      const wait = () => new Promise((res) => setTimeout(res, 40));
-      const ctxRedraw = lab.chart.getBars().filter((b) => b.audible === false).length;
+    const sr = await page.evaluate(() => window.OSCILLA.engine.ctx.sampleRate);
+    const ctxRedraw = (await inaudibleAt(5000, sr)).n;
+    const start = await page.evaluate(() => {
+      const lab = window.OSCILLA.labs.additive;
       lab.update({ enabled: true });
       lab.setPartials(lab.partials); // custom table
       lab.select(3);
-      const field = () => document.querySelector('#osc-add-gain-value').value;
-      const bar = () => lab.coefficients()[2].gainDb;
-      const f0 = field();
-      const b0 = bar();
+      const f0 = document.querySelector('#osc-add-gain-value').value;
+      const b0 = lab.coefficients()[2].gainDb;
       // type a played level: the bar must come out at that level
       const input = document.querySelector('#osc-add-gain-value');
       input.value = '-20';
       input.dispatchEvent(new Event('change'));
-      await wait();
-      const f1 = field();
-      const b1 = bar();
-      // Nyquist hatching follows the fundamental (no lab event involved)
-      O.app.setFrequency(200);
-      await wait();
-      const a0 = lab.chart.getBars().filter((b) => b.audible === false).length;
-      O.app.setFrequency(5000);
-      await wait();
-      const a1 = lab.chart.getBars().filter((b) => b.audible === false).length;
-      return { f0, b0, f1, b1, a0, a1, sr: O.engine.sampleRate || 48000, ctxRedraw };
+      return { f0, b0 };
     });
+    const typed = await readUntil(() => page.evaluate(() => ({
+      f1: document.querySelector('#osc-add-gain-value').value,
+      b1: window.OSCILLA.labs.additive.coefficients()[2].gainDb })),
+    (v) => Math.abs(v.b1 - -20) < 0.2 && Math.abs(parseFloat(String(v.f1)) - v.b1) < 0.06,
+    { what: what('the typed played level is the bar\'s level and the field\'s') });
+    // Nyquist hatching follows the fundamental (no lab event involved)
+    await page.evaluate(() => window.OSCILLA.app.setFrequency(200));
+    const a0 = (await inaudibleAt(200, sr)).n;
+    await page.evaluate(() => window.OSCILLA.app.setFrequency(5000));
+    const a1 = (await inaudibleAt(5000, sr)).n;
+    const r = { ...start, f1: typed.f1, b1: typed.b1, a0, a1, sr, ctxRedraw };
     await context.close();
     const num = (s) => parseFloat(String(s));
     const nyqN = Math.floor((r.sr / 2) / 5000); // highest audible harmonic at 5 kHz
@@ -900,12 +1281,16 @@ function defineChecks() {
 
   def('bio-sources-keyboard', async ({ browser }) => {
     const { page, context } = await open(browser);
+    const what = (s) => `bio-sources-keyboard: ${s}`;
     await page.evaluate(() => window.OSCILLA.app.setWorkspace('compare'));
-    await sleep(150);
+    await until(() => page.evaluate(() => {
+      const t = document.querySelector('.osc-bio-sources-toggle');
+      return document.querySelector('#osc-app').dataset.mode === 'compare'
+        && !!t && t.getClientRects().length > 0;
+    }), { ms: 8000, what: what('Compare shows the sources toggle') });
     await page.focus('.osc-bio-sources-toggle');
     await page.keyboard.press('Enter');
-    await sleep(80);
-    const r = await page.evaluate(() => {
+    const r = await readUntil(() => page.evaluate(() => {
       const d = document.querySelector('#osc-bio-sources');
       const items = [...document.querySelectorAll('#osc-bio-source-list li')];
       const list = document.querySelector('#osc-bio-source-list');
@@ -914,11 +1299,14 @@ function defineChecks() {
         links: list.querySelectorAll('a[href^="http"]').length,
         visible: box.width > 100 && box.height > 20,
         focused: document.activeElement === document.querySelector('.osc-bio-sources-toggle') };
-    });
+    }), (v) => v.open && v.visible && v.n >= 5,
+    { what: what('Enter on the toggle opens the sources list') });
     await page.click('#osc-btab-calls');
-    await sleep(80);
-    const calls = await page.evaluate(() => [...document.querySelectorAll(
-      '#osc-bio-source-list li')].map((li) => li.textContent.slice(0, 40)));
+    const callsRead = await readUntil(() => page.evaluate(() => ({ list: [...document
+      .querySelectorAll('#osc-bio-source-list li')].map((li) => li.textContent.slice(0, 40)) })),
+    (v) => v.list.length >= 3 && !v.list[0].startsWith('Human'),
+    { what: what('the Calls tab lists its own sources') });
+    const calls = callsRead.list || [];
     await context.close();
     const ok = r.open && r.focused && r.visible && r.n >= 5 && /Human: 31 Hz – 17\.6 kHz/.test(r.first)
       && /Heffner/.test(r.first) && r.links >= 1 && calls.length >= 3
@@ -933,7 +1321,9 @@ function defineChecks() {
       const { page, context } = await open(browser, { width: w, height: 1000 });
       for (const ws of ['playground', 'analyzer', 'synthesis']) {
         await page.evaluate((m) => window.OSCILLA.app.setWorkspace(m), ws);
-        await sleep(120);
+        // The header is measured once the workspace is shown and its animations are over.
+        await until(() => workspaceSettled(page, ws), { ms: 8000,
+          what: `analysis-header-no-overlap: ${w}/${ws} is shown and settled` });
         const r = await page.evaluate(() => {
           const tl = document.querySelector('#osc-analysis-tabs').getBoundingClientRect();
           const tabs = [...document.querySelectorAll('#osc-analysis-tabs .osc-tab')]
@@ -1003,11 +1393,8 @@ function defineChecks() {
     });
     // Each step waits (bounded) for the focus handoff instead of a fixed sleep: on a loaded
     // WebKit runner the handoff landed after 120 ms and the check read <body>.
-    const settle = async (want) => {
-      let v = await state();
-      for (let i = 0; i < 40 && !want(v); i++) { await sleep(50); v = await state(); }
-      return v;
-    };
+    const settle = (want) => readUntil(state, want,
+      { ms: 2000, what: 'safety-notice: the focus handoff of this step' });
     const first = await state();
     await page.focus('[data-osc="safety.dismiss"]');
     await page.keyboard.press('Enter');
@@ -1018,8 +1405,7 @@ function defineChecks() {
     await settle((v) => !v.shown);
     await page.reload({ waitUntil: 'load' });
     await page.waitForSelector('html[data-ready="true"]', { timeout: 10000 });
-    await sleep(150);
-    const reloaded = await state();
+    const reloaded = await settle((v) => !v.shown && v.stored === '1');
     await context.close();
     // phone: short, HOLD stays in the first viewport, focus never drops to <body>
     const ph = await open(browser, { width: 375, height: 667 });
@@ -1032,12 +1418,17 @@ function defineChecks() {
     });
     await ph.page.focus('[data-osc="safety.dismiss"]');
     await ph.page.keyboard.press('Enter');
-    await sleep(120);
-    phone.active = await ph.page.evaluate(() => (document.activeElement === document.body
-      ? 'BODY' : document.activeElement.dataset.osc || document.activeElement.id));
+    // The dismiss hides the notice and hands focus on: poll for the handoff the verdict judges.
+    const handoff = await readUntil(() => ph.page.evaluate(() => ({
+      shown: getComputedStyle(document.querySelector('#osc-safety')).display !== 'none',
+      active: document.activeElement === document.body
+        ? 'BODY' : document.activeElement.dataset.osc || document.activeElement.id })),
+    (v) => !v.shown && v.active !== 'BODY' && v.active !== 'safety.dismiss',
+    { ms: 2000, what: 'safety-notice: the phone dismiss hands focus on' });
+    phone.active = handoff.active;
     await ph.context.close();
-    const ok = first.shown && /harmful at excessive output levels/.test(first.text)
-      && /does not guarantee that your hardware reproduces/.test(first.text) && first.h <= 50
+    const ok = first.shown && /hlasitosti může být zvuk nepříjemný i škodlivý/.test(first.text)
+      && /nezaručuje, že váš hardware požadovanou frekvenci/.test(first.text) && first.h <= 50
       && !dismissed.shown && dismissed.active === 'safety.reopen' && dismissed.stored === '1'
       && reopened.shown && reopened.active === 'safety.dismiss'
       && !reloaded.shown && reloaded.stored === '1'
@@ -1073,12 +1464,34 @@ function defineChecks() {
     });
     const withFixture = new Map([...walk.found, ...fixture.map((osc) => [osc, 'fixture'])]);
     const judged = judgeInert(withFixture, allowed).unexpected;
+    // The hook census (G001): every value shown is declared or allowed; the catalogue is the
+    // ESM registry of src/js, the same modules the build bundles.
+    const { CATALOG } = await import(pathToFileURL(path.join(ROOT, 'src', 'js', 'ui', 'catalog',
+      'registry.js')).href);
+    const { unknownHooks } = await import(pathToFileURL(path.join(ROOT, 'scripts', 'ui-catalog',
+      'check.mjs')).href);
+    const undeclared = unknownHooks([...walk.hooks.keys()], CATALOG, CATALOG_ALLOWANCE);
+    // The mutation: a hook only the running page shows is flagged.
+    const injected = await page.evaluate(() => {
+      const el = document.createElement('span');
+      el.setAttribute('data-osc', 'qa.fixture.undeclared');
+      document.querySelector('#osc-main').append(el);
+      const shown = window.__oscHooks();
+      el.remove();
+      return shown;
+    });
+    const flagged = unknownHooks([...walk.hooks.keys(), ...(injected || [])], CATALOG,
+      CATALOG_ALLOWANCE);
     await context.close();
     const ok = unexpected.length === 0 && stale.length === 0
       && JSON.stringify(fixture) === '["fixture.inert"]'
       && JSON.stringify(judged) === '["fixture.inert"]'
-      && walk.workspaces.includes('studio') && walk.templates.length > 0 && walk.types.length > 0;
+      && walk.workspaces.includes('studio') && walk.templates.length > 0 && walk.types.length > 0
+      && undeclared.length === 0 && walk.hooks.size > 0
+      && JSON.stringify(flagged) === '["qa.fixture.undeclared"]';
     return { ok, unexpected: unexpected.map((osc) => `${osc} @${walk.found.get(osc)}`), stale,
+      undeclared: undeclared.map((osc) => `${osc} @${walk.hooks.get(osc)}`),
+      hooks: walk.hooks.size, flagged,
       allowed: Object.keys(allowed).length, fixture, judged, workspaces: walk.workspaces.length,
       templates: walk.templates, types: walk.types.length };
   });
@@ -1089,7 +1502,10 @@ function defineChecks() {
     for (const theme of ['dark', 'light']) {
       const { page, context } = await open(browser);
       await page.evaluate((t) => { if (window.OSCILLA.app.theme !== t) window.OSCILLA.app.toggleTheme(); }, theme);
-      await sleep(600); // colour transitions settle
+      // Colours are read once the theme is on and its colour transitions have ended.
+      await until(async () => await page.evaluate((t) => window.OSCILLA.app.theme === t, theme)
+        && workspaceSettled(page, null), { ms: 8000,
+        what: `contrast: the ${theme} theme's colour transitions have ended` });
       add(`${theme} export`, await contrastOf(page, '#osc-export > span'));
       add(`${theme} oscillator segment`, await contrastOf(page, '#osc-source-osc'));
       add(`${theme} log segment`, await contrastOf(page, '#osc-spec-log'));
@@ -1101,17 +1517,31 @@ function defineChecks() {
       add(`${theme} safety reopen`, await contrastOf(page, '[data-osc="safety.reopen"]'));
       add(`${theme} correlation value`, await contrastOf(page, '#osc-corr-value'));
       await page.evaluate(() => window.OSCILLA.app.setWorkspace('learn'));
-      await sleep(150);
-      add(`${theme} learn example`, await contrastOf(page, '.is-current .osc-learn-example'));
-      add(`${theme} learn demo`, await contrastOf(page, '.is-current [data-osc="learn.demo"]'));
+      await until(async () => await page.evaluate(() => !!document.querySelector(
+        '#osc-view-learn [aria-current="true"] [data-learn-example]'))
+        && workspaceSettled(page, 'learn'), { ms: 8000,
+        what: `contrast: ${theme} Learn shows its current lesson, settled` });
+      add(`${theme} learn example`, await contrastOf(page, '#osc-view-learn [aria-current="true"] [data-learn-example]'));
+      add(`${theme} learn demo`, await contrastOf(page, '#osc-view-learn [aria-current="true"] [data-osc="learn.demo"]'));
       await context.close();
     }
     const low = Object.entries(res).filter(([, v]) => v == null || v < 4.5);
-    // axe-core, when installed (npm i --no-save axe-core): color-contrast across workspaces.
-    let axe = 'skipped (axe-core not installed)';
+    // axe-core color-contrast across workspaces (E054): it runs in every engine, and it proves
+    // first that it flags a 2:1 fixture, so a pass that checks nothing cannot pass.
+    let axe = axeMissing;
     const axeBad = [];
-    if (!axeSource) RUN.skip(browserName, 'contrast-axe', 'axe-core is not installed');
+    let fixtureFlagged = false;
+    const seenKnown = new Set();
     if (axeSource) {
+      const fx = await browser.newContext();
+      const fp = await fx.newPage();
+      await fp.setContent(AXE_FIXTURE);
+      await fp.addScriptTag({ content: axeSource });
+      fixtureFlagged = await fp.evaluate(async () => {
+        const r = await window.axe.run(document, { runOnly: ['wcag2aa'] });
+        return r.violations.some((x) => x.id === 'color-contrast');
+      });
+      await fx.close();
       let runs = 0;
       for (const theme of ['dark', 'light']) {
         for (const w of [375, 768, 1280, 1536]) {
@@ -1120,7 +1550,8 @@ function defineChecks() {
           await page.addScriptTag({ content: axeSource });
           for (const ws of WORKSPACES) {
             await page.evaluate((m) => window.OSCILLA.app.setWorkspace(m), ws);
-            await sleep(200);
+            await until(() => workspaceSettled(page, ws), { ms: 8000,
+              what: `contrast: axe on ${theme}/${w}/${ws} once it is shown and settled` });
             const v = await page.evaluate(async () => {
               const r = await window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa'] });
               const cc = r.violations.find((x) => x.id === 'color-contrast');
@@ -1128,15 +1559,28 @@ function defineChecks() {
                 n.any[0] && n.any[0].data ? n.any[0].data.contrastRatio : ''}`) : [];
             });
             runs++;
-            if (v.length) axeBad.push(`${theme}/${w}/${ws}: ${v.slice(0, 3).join(' | ')}`);
+            const where = `${theme}/${w}/${ws}`;
+            for (const node of v) {
+              const k = AXE_KNOWN.find((x) => x.where === where && node.includes(x.target));
+              if (k) seenKnown.add(k);
+              else axeBad.push(`${where}: ${node}`);
+            }
           }
           await context.close();
         }
       }
-      axe = `${runs} runs, ${axeBad.length} with color-contrast`;
+      axe = `${runs} runs, ${axeBad.length} unlisted color-contrast node(s), `
+        + `${seenKnown.size}/${AXE_KNOWN.length} known; the 2:1 fixture `
+        + `${fixtureFlagged ? 'flagged' : 'NOT flagged'}`;
     }
-    return { ok: low.length === 0 && axeBad.length === 0, res, low, axe, axeBad: axeBad.slice(0, 5) };
-  }, { browsers: ['chromium'] });
+    // A known violation that no longer occurs is fixed: drop its AXE_KNOWN entry with the fix.
+    const goneKnown = axeSource ? AXE_KNOWN.filter((k) => !seenKnown.has(k))
+      .map((k) => `${k.where} ${k.target} (${k.issue}) no longer occurs: drop it from AXE_KNOWN`)
+      : [];
+    return { ok: !!axeSource && fixtureFlagged && low.length === 0 && axeBad.length === 0
+      && goneKnown.length === 0, browserName, axe, axeBad: axeBad.slice(0, 5), goneKnown, low,
+    res };
+  });
 
   return checks;
 }
@@ -1156,15 +1600,13 @@ function defineChecks() {
     const bad = [];
     for (const c of defineChecks()) {
       if (ONLY && !ONLY.has(c.name)) continue;
-      if (c.browsers && !c.browsers.includes(name)) {
-        RUN.skip(name, c.name, `defined for ${c.browsers.join(', ')} only`);
-        continue;
-      }
+      // Every check runs in every engine (E054 removed the last engine-only check, contrast);
+      // a check restricted again needs its skip back here and declared in tests/README.md.
       n++;
       let r;
       try {
-        r = await Promise.race([c.fn({ browser, browserName: name }),
-          sleep(240000).then(() => ({ ok: false, detail: 'timeout 240 s' }))]);
+        r = await bounded(c.fn({ browser, browserName: name }),
+          { ms: 240000, what: `qa-regressions ${name} ${c.name}` });
       } catch (e) {
         r = { ok: false, detail: String(e.message || e).split('\n')[0] };
       }

@@ -1,0 +1,57 @@
+id: R032
+milestone: M011
+serves:
+  - "release-provenance#one-version-authority"
+title: "The About stations live in src/data/about-stations.json; release:prepare stamps only the derived fields of a reviewed pending station"
+slug: release-prepare-generates-the-about-station
+priority: p1
+profile: implementation
+objective: "Lands as feat(release). Implements Q091 part (3). Line numbers at origin/main a19f1ff6. Every release pull request hand-edits the About timeline in src/index.html (for v3.20.0: 4c6c125d 'docs(about): the 3.20 station'; for v3.19.0 d9ee0944 and a size-cap raise, 3d1dfc04); no script writes it. A station is <li data-state data-osc-release=\"X.Y\"> holding <time data-osc-commit datetime>, an editorial <strong> title and a one-sentence summary (src/index.html:2870-2883, the 3.19 and 3.20 stations, inside the timeline <ol> at :2714-2884). The title and sentence cannot be derived from package.json, the analyze level or the commit subjects, so the prose is reviewed, never generated: it lands as a docs(about) pull request that adds a pending station {title, summary} to src/data/about-stations.json, judged by the screens seat under R031 (oscilla-af) before the release pull request. After: the stations live in src/data/about-stations.json (beside src/data/roadmap.json, never src/js/data/), the timeline markup is rendered from it at build time, and release:prepare's station step only stamps the pending station with release X.Y (from package.json; the file stores X.Y only, because scripts/release-version-check.mjs:24-27 LITERAL_ALLOW does not cover src/data/ and a full X.Y.Z there is a hard-coded version), data-osc-commit (the 7-character short id of the first parent of the release merge, i.e. origin/main at prepare, as 68b117f is for 3.20) and datetime (that commit's committer date with its offset), moves the current state to it, and writes nothing else under src/. A check mode (node scripts/release-prepare.mjs --check-station) recomputes those derived fields from the same inputs, so the base branch's copy can judge a release pull request (R031's exemption covers the derived fields only; a prose change in a release pull request needs a verdict). A release with no pending station is refused by release:prepare naming the missing docs(about) pull request."
+why: "It also serves ui-current#about-tells-the-project (M054), which a release-engineering issue cannot name from M011. Q091 part (3) (af with b0, 2026-11-05). af's critique of 96daa67b (BLOCKING 2): the generator could not reproduce the editorial title and sentence, so R031's exemption was either empty or a bypass; the commit and datetime need a named source; the data file belongs in src/data/; LITERAL_ALLOW does not cover it; the size cap must fall in the same change; the visual references do not cover About. Coordinated with af's U086 (origin/chore/plan-about-truth, 'The roadmap names the release it describes'), which edits scripts/roadmap.mjs, src/data/roadmap.json, src/js/ui/about.js and src/index.html: this issue lands after it."
+scope:
+  - "scripts/release-prepare.mjs"
+  - "scripts/release-analyze.mjs"
+  - "src/data/about-stations.json"
+  - "src/index.html"
+  - "src/js/ui/about.js"
+  - "scripts/build.mjs"
+  - "tests/unit/release-about-station.test.mjs"
+  - "tests/unit/about-current.test.mjs"
+  - "tests/unit/source-size-baseline.json"
+  - "tests/README.md"
+  - "dist"
+current_state: "Re-checked on main 8e087873 in the audit-and-stamp follow-up train (oscilla-d9, 2026-11-18). Stamped done in this train; the evidence names what was re-run and which criteria moved to which follow-up issue. Before this audit: Audit 2026-11-15 by oscilla-ff (session cae276ab-2d90-45d2-babb-a1f8023668d2) on main 474ce9c3, on the owner's order to finish unfinished work: landed but not done. Partial: criteria 1, 2, 3, 5, 7 met (61 pass, 1 skip); 4 not met (no before/after byte comparison of the timeline <ol>, only DOM equality, as current_state says); 6 unsure (the size cap was not lowered in the same change); 8 unsure (the criterion names prismatic-majordomus-98 as verdict writer; 460.yaml and 523.yaml were written by oscilla-21 and oscilla-c3). Earlier: Built by oscilla-75 in task t-20261110050759-6988 on feat/r032-about-stations-data from main a7102358, on the coordinator's assignment (oscilla-43; lane b0 absent 2026-11-10); it lands in train T6 with the verdict from oscilla-c1. Most of R032 was already on main in 7ec17bf1 (feat(release): the About stations are data, 2026-11-06): src/data/about-stations.json, scripts/about-stations.mjs --stamp and --check, run by release:prepare, and the build expansion. This change adds --check-station (about-stations.mjs and release-prepare.mjs), which judges the release commit against its own parent rather than the pull request against its base, because a release pull request is often a train whose docs(about) members write the prose (oscilla-43's design correction). It also adds the test that a station storing X.Y.Z is a version:check hit, and the U086 edge. Measured from git on 2026-11-10: the dist <ol class=\"osc-about-timeline\"> before and after 7ec17bf1 is 8454 bytes both and equal after whitespace normalisation, but not byte for byte (each station's <time> attributes were wrapped across two lines and now sit on one); criterion 4 holds as DOM equality, not byte identity. Criterion 6 needed no lowering: the src/index.html cap of 300000 is below the headroom ceiling of its size (299062 bytes, ceiling 329000)."
+depends_on:
+  - "Q091"
+  - "U086"
+acceptance_criteria:
+  - "Precondition (U086, af, origin/chore/plan-about-truth): this issue starts only after U086 is DONE on main (majordomus plan show U086), and rebases onto its roadmap.mjs, about.js and index.html changes. plan validate refuses a depends_on edge to an id not on this branch, so the edge is added in the first plan change after U086 reaches main."
+  - "Fail-first: tests/unit/release-about-station.test.mjs runs release:prepare's station step on a fixture repository with version 9.9.0, a pending station {title, summary} and a feat commit, and expects about-stations.json's pending station to carry release '9.9', the fixture's first-parent short id and committer datetime, and state current; on the merge base no such step exists."
+  - "The same file refuses: a fixture with no pending station (release:prepare exits non-zero naming the missing docs(about) pull request), and a station that stores '9.9.0' (version:check names src/data/about-stations.json)."
+  - "The rendered About timeline is byte-identical: the <ol class=\"osc-about-timeline\"> element of dist/index.html (src/index.html:2714-2884 at a19f1ff6) is extracted before and after the move and compared byte for byte for every existing station, in tests/unit/about-current.test.mjs."
+  - "--check-station exits non-zero when a derived field (release, data-osc-commit, datetime, state) differs from the generator's output and zero when equal; a hand-edited derived field fails it, and a changed title or summary is reported as prose that needs a verdict, never accepted as generated."
+  - "tests/unit/source-size-baseline.json lowers the src/index.html cap in the same change to the new size's headroom ceiling (its note's rule), so the moved markup cannot grow back."
+  - "project.about-names-current-release holds: the current station is the package.json version."
+  - "Guarded (scripts/release-*, scripts/build*, tests/unit/release-*): prismatic-majordomus-98 writes the verdict; src/index.html, src/data/ and src/js/ui/about.js are judged by the screens seat once R031 lands. Lane: oscilla-b0."
+validation:
+  - "node --test tests/unit/release-about-station.test.mjs tests/unit/about-current.test.mjs tests/unit/about.test.mjs tests/unit/source-size-budget.test.mjs"
+  - "npm run build:check"
+  - "npm test"
+evidence_required:
+  - "verified"
+created_at: 2026-11-05
+updated_at: 2026-11-18T03:20:12Z
+started_at: 2026-11-18T03:15:53Z
+started_event: sha256:756bbc9a85239485a31b9953a765e0a56eba341fe15a7e22ebce3d1a086480ba
+verified_at: 2026-11-18T03:17:58Z
+verified_event: sha256:793548dd13c328fb226a374aa378d3f17827790f13a10d25bee740a9ec3bad46
+completed_at: 2026-11-18T03:20:12Z
+completed_event: sha256:1f98775ea3cfceda5099f951fd05173b5592009744b2b48cdd718a3428dab339
+evidence:
+  - covers: "verified"
+    type: test
+    command: "node --test tests/unit/release-about-station.test.mjs"
+    result: "Audit-and-stamp follow-up train (oscilla-d9, 2026-11-18), re-run on main 8e087873: release-about-station 15/15 (HEAD's copy 0/1 on #460's base 0426993d); about-current 19 pass, 1 skip by design; about 11/11; source-size-budget 16/16; about-stations --check holds 45 stations and --check-station exits 0; a scratch --stamp with no pending station exits 1 naming the docs(about) commit; the src/index.html cap fell 309000 to 300000 in #460 (a0f103b9), within the 327000 ceiling; npm test (5912 pass, 0 fail) and build:check green in CI run 44210690542 on the same tree. Verdicts 460.yaml (oscilla-21) and 523.yaml (oscilla-c3), both built none: the seat criterion is met under Q111. Criterion 4 (the byte-for-byte <ol> comparison in about-current.test.mjs) is unmet, the timeline being equal only after whitespace normalisation, and moved verbatim to R059."
+    artifact: "tests/unit/release-about-station.test.mjs"
+    commit: 8e087873968df0438165b474684d6dee7ac7e5ff
+    recorded_at: 2026-11-18T03:19:29Z

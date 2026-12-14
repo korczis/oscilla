@@ -31,7 +31,8 @@ test('a document with nothing that plays notes: the sink steps aside', () => {
   assert.equal(sink.active(), null, 'the Playground voice keeps the keys');
   assert.deepEqual(sink.noteOn(60, 100), { ok: false, reason: 'no-target' });
   assert.deepEqual(log, [], 'nothing armed, nothing inserted');
-  assert.match(said[0], /Nothing in this Studio plays notes/);
+  assert.equal(said[0], mod.STUDIO_SINK_TEXT.none);
+  assert.match(said[0], /V tomto Studiu nic nehraje noty/);
 });
 
 test('the first note arms the transport, plays the Keys node live; off and all-off follow', () => {
@@ -75,24 +76,25 @@ test('a measurement owning the output refuses the arm, said', () => {
   const { sink, log, said } = fixture([node('keys-1', 'keys')], { armOk: false });
   assert.deepEqual(sink.noteOn(60, 100), { ok: false, reason: 'measurement' });
   assert.deepEqual(log, [['arm']]);
-  assert.match(said[0], /measurement owns the output/);
+  assert.equal(said[0], mod.STUDIO_SINK_TEXT.refused);
+  assert.match(said[0], /patří měření/);
 });
 
-// 21's R2: leaving the Studio disarms an armed-only run (the keys armed it), so the transport no
-// longer owns the output; a run the user started with PLAY is left alone.
-test('leaving the Studio disarms an armed-only run and leaves a PLAYed one', () => {
+// U141: since U133 (the owner's Q114, "Sound survives") leaving the Studio disarms nothing, so
+// the sink has no leave() any more (21's R2 had one): a key down across a place change stays in
+// the held map until its release, and allOff (Escape, a Stop) empties it.
+test('the sink has no leave(): a held key stays held until its release (U141, Q114)', () => {
   const { sink, transport, log } = fixture([node('keys-1', 'keys')]);
-  transport.armed = false;
-  const arm = transport.arm.bind(transport);
-  transport.arm = () => { const r = arm(); transport.armed = true; return r; };
-  transport.disarm = () => { log.push(['disarm']); transport.armed = false;
-    transport.playing = false; return Promise.resolve(); };
+  assert.equal('leave' in sink, false, 'no leave() without a caller');
   sink.noteOn(60, 100);
-  assert.equal(sink.leave(), true);
-  assert.deepEqual(log.slice(-2), [['live', 'keys-1', 'all-off', undefined], ['disarm']]);
-  assert.equal(transport.armed, false);
-  transport.playing = true; // PLAY: playing, not armed
-  assert.equal(sink.leave(), false, 'a PLAYed run is the user\'s');
+  assert.deepEqual(sink.heldNotes(), [{ note: 60, node: 'keys-1' }], 'the debug read of the map');
+  assert.equal(transport.playing, true, 'the first note armed it');
+  sink.noteOff(60);
+  assert.deepEqual(log.at(-1), ['live', 'keys-1', 'off', 60]);
+  assert.deepEqual(sink.heldNotes(), [], 'its release empties the held map (K175, S18)');
+  sink.noteOn(62, 100);
+  assert.equal(sink.allOff(), 1);
+  assert.deepEqual(sink.heldNotes(), [], 'allOff empties it too');
 });
 
 // 98's R6: the same note pressed again after a re-route releases it on the first node first.
@@ -105,4 +107,23 @@ test('a note pressed again on another node releases it on the first one', () => 
   assert.deepEqual(log.slice(-2), [['live', 'keys-1', 'off', 60], ['live', 'fm-1', 'on', 60]]);
   sink.noteOff(60);
   assert.deepEqual(log.at(-1), ['live', 'fm-1', 'off', 60]);
+});
+
+// 98's R2 on #413: a key still down is released on the node it went to even after a re-route.
+test('a held key is released on its own node after a re-route', () => {
+  const nodes = [node('keys-1', 'keys')];
+  const { sink, log } = fixture(nodes, { playing: true });
+  sink.noteOn(60, 100);
+  nodes.unshift(node('fm-1', 'fm-voice'));
+  sink.noteOff(60);
+  assert.deepEqual(log.at(-1), ['live', 'keys-1', 'off', 60]);
+});
+
+// 98's R3: a refused arm with no reason says a sentence, never an empty announcement.
+test('a refused arm without a reason says why the keys did not start', () => {
+  const { sink, transport, said } = fixture([node('keys-1', 'keys')]);
+  transport.arm = () => ({ ok: false, code: 'x' });
+  sink.noteOn(60, 100);
+  assert.equal(said.at(-1), mod.STUDIO_SINK_TEXT.unarmed);
+  assert.match(said.at(-1), /nespustilo/);
 });
