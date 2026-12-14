@@ -20,7 +20,7 @@ import {
 import { shownText } from './format.mjs';
 import {
   ADR_STATUS_COPY, AREA_COPY, AUDIT_CLASS_COPY, CATEGORY_COPY, CLAIM_STATUS_COPY, COMMIT_TYPE_COPY,
-  CHANGELOG_FULL_RELEASES, COMMIT_TYPES_OPEN, ENGINE_COPY, FRAME_TABS, GROUP_COPY,
+  CHANGELOG_FULL_RELEASES, CHANGELOG_LISTED_COMMITS, COMMIT_TYPES_OPEN, ENGINE_COPY, FRAME_TABS, GROUP_COPY,
   PLAN_STATUS_COPY, RATCHET_COPY, VERDICT_COPY, WORKSPACE_COPY,
 } from './copy.mjs';
 
@@ -443,6 +443,25 @@ function typeBadges(r) {
   return Object.entries(r.byType).map(([t, n]) => `<span${TYPE_BADGE[t] ? ` class="${TYPE_BADGE[t]}"` : ''}>${esc(t)} ${fmtInt(n)}</span>`).join('');
 }
 
+/**
+ * Which changelog cards list their commits: newest first, "Zatím nevydáno" (when there is one)
+ * and then the releases, while at most CHANGELOG_FULL_RELEASES releases and at most
+ * CHANGELOG_LISTED_COMMITS commits are listed; the first card past either bound and every older
+ * one list none. `releases` is newest first; returns { unreleased, releases: boolean[] }.
+ */
+export function changelogListed(unreleased, releases,
+  { budget = CHANGELOG_LISTED_COMMITS, maxReleases = CHANGELOG_FULL_RELEASES } = {}) {
+  let left = budget;
+  let open = true;
+  const take = (commits) => {
+    open = open && commits <= left;
+    if (open) left -= commits;
+    return open;
+  };
+  const head = unreleased ? take(unreleased.commits) : false;
+  return { unreleased: head, releases: releases.map((r, i) => i < maxReleases && take(r.commits)) };
+}
+
 function changesSection(m) {
   const rc = m.facts.releaseChanges;
   const card = (head, r, range, open, full) => `<details class="lab-rel rounded-lg border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800" data-release="${esc(range.to)}"${open ? ' open' : ''}>
@@ -450,21 +469,23 @@ function changesSection(m) {
 ${changeBody(m, r, range, full)}
 </details>`;
   const cards = [];
+  const items = rc.items.slice().reverse();
+  const listed = changelogListed(rc.unreleased, items);
   if (rc.unreleased) {
     cards.push(card(`<span class="text-lg font-semibold text-gray-900 dark:text-white">Zatím nevydáno</span><span class="text-sm text-gray-500 dark:text-gray-400">od ${esc(rc.unreleased.from)} po commit ${esc(m.shortSha)}</span>`,
-      rc.unreleased, { to: m.sha, text: `${rc.unreleased.from}..${m.shortSha}` }, false, true));
+      rc.unreleased, { to: m.sha, text: `${rc.unreleased.from}..${m.shortSha}` }, false,
+      listed.unreleased));
   }
-  const items = rc.items.slice().reverse();
   items.forEach((r, i) => {
     const when = r.published_at ? `<time class="lab-when" datetime="${esc(r.published_at)}">${esc(fmtDate(r.published_at))}</time>` : '<span class="lab-when">bez release záznamu</span>';
     cards.push(card(`<a class="lab-ver ${LINK}" href="${REPO_URL}/releases/tag/${esc(r.tag)}">v${esc(r.version)}</a>${when}`,
       r, { to: r.tag, text: r.from ? `${r.from}..${r.tag}` : `${r.tag} (od prvního commitu)` }, i === 0,
-      i < CHANGELOG_FULL_RELEASES));
+      listed.releases[i]));
   });
   return `<section id="zmeny" class="${SECTION_ALT}">
 <div class="${WRAP}">
 ${pageHeading(m, 'zmeny')}
-<p class="${LEAD}">Ke každé značce vydání commity od předchozí značky, každý jednou (i ty, které přišly sloučením větve), roztříděné podle typu Conventional Commits. Úkoly plánu se odvozují z předmětů commitů a odkazují na svůj soubor v ${esc(rc.issueSource)}; čísla pull requestů také. Jednotlivé commity vypisujeme u zatím nevydaných změn a u ${fmtInt(CHANGELOG_FULL_RELEASES)} nejnovějších vydání; u starších zůstávají počty podle typu, úkoly, pull requesty a odkaz na porovnání na GitHubu, kde jsou commity vypsané. Předměty commitů jsou anglicky, jak je píše historie.</p>
+<p class="${LEAD}">Ke každé značce vydání commity od předchozí značky, každý jednou (i ty, které přišly sloučením větve), roztříděné podle typu Conventional Commits. Úkoly plánu se odvozují z předmětů commitů a odkazují na svůj soubor v ${esc(rc.issueSource)}; čísla pull requestů také. Jednotlivé commity vypisujeme od nejnovějších: u zatím nevydaných změn a u nejvýše ${fmtInt(CHANGELOG_FULL_RELEASES)} nejnovějších vydání, celkem nejvýše ${fmtInt(CHANGELOG_LISTED_COMMITS)} commitů; u starších zůstávají počty podle typu, úkoly, pull requesty a odkaz na porovnání na GitHubu, kde jsou commity vypsané. Předměty commitů jsou anglicky, jak je píše historie.</p>
 <div class="space-y-3">
 ${cards.join('\n')}
 </div>
