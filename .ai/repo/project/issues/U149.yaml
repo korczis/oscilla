@@ -24,3 +24,18 @@ validation:
 evidence_required:
   - "verified"
 created_at: 2026-12-12
+started_at: 2026-12-14T03:02:59Z
+started_event: sha256:b8f45ffe5b4d9d15ba57b3258537c0bbddc9bdba06aaf0368fcefbcf8f08abca
+updated_at: 2026-12-14T03:03:35Z
+verified_at: 2026-12-14T03:03:14Z
+verified_event: sha256:2c253674f38d3e54ead26e94dbece586e0271b95b89f6efe5f9fad92843f4850
+completed_at: 2026-12-14T03:03:35Z
+completed_event: sha256:db02d5e7d17ea1e627167245eab6c6cab9fb64f449fcb9d094ff882e69c4670e
+evidence:
+  - covers: "verified"
+    type: ci
+    command: "node --test tests/unit/xy-pad.test.mjs; node tests/browser/xy-pad.cjs --only x-release-leave (CI browser legs of #672)"
+    result: "Landed by #672, main 8a86c10e3, served by Pages (index.html commit 8a86c10e3, Public smoke chromium/firefox/webkit green, run 49198913492). #672's CI gate passed in all browser legs; x-release-leave holds Enter, clicks the navigation's Studio link and keeps the note loud until the Enter keyup, in chromium, firefox and webkit; xy-pad unit tests hold focusLeaveEnds with keyed and toPlace. Reviewer verdict .ai/repo/reviews/672.yaml."
+    artifact: "https://github.com/korczis/oscilla/pull/672"
+    commit: 8a86c10e360e6b07dc5d4d97a3be861f92477600
+    recorded_at: 2026-12-14T03:03:28Z

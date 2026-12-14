@@ -57,16 +57,24 @@
 //   anchor            the skip link moves focus to the main region with no history entry and the
 //                     address unchanged
 //   space-one-meaning  (ledger W5, ADR 0050) Space with nothing focused does what the workspace
-//                     in view owns, and nothing else: the instrument's Hold to Play in the seven
-//                     workspaces that play, load or analyse its signal, the Studio transport in
-//                     Studio, nothing at all in Measure, Experiments, Learn and About (the key is
-//                     not claimed: read from the keydown, not from a window of time); a focused
-//                     link in Studio keeps Space (nothing starts)
+//                     in view owns, and nothing else: the instrument's Hold to Play in the six
+//                     workspaces that play, load or analyse its signal, the sequence in the
+//                     Sequencer (U127), the Studio transport in Studio, nothing at all in
+//                     Measure, Experiments, Learn, the Synth and About (the key is not claimed:
+//                     read from the keydown, not from a window of time); a focused link in
+//                     Studio keeps Space (nothing starts)
+//   play-target       (U127, C032) read from core/play-target.js PLAY_TARGET in every place, at
+//                     390x844: Space with nothing focused starts what the row gives Space, and a
+//                     real click on the status Play starts the row's target (the instrument, the
+//                     sequence with the tone silent, the Studio transport, the Synth's Arm,
+//                     Měření's primary action in TEST CONTEXT), then reads Stop and a second
+//                     click silences everything; where the row has no target it is hidden
 //   space-after-preset-load  (review of #159) Load in Presets stays in Presets and says "Press
 //                     TRIGGER (or Space)"; with focus off a control, Space plays the preset
 //   space-compact-studio-panel  (review of #159) in the Playground and the Sequencer the compact
 //                     Studio panel takes focus only on its buttons; after a click on its title,
-//                     Space is the instrument's, never the Studio transport's
+//                     Space is the workspace's (the instrument's, the sequence's in the
+//                     Sequencer), never the Studio transport's
 //   one-shortcut-dialog  (W5) one dialog lists shortcuts: Help, the overflow menu and Studio's
 //                     keyboard button open the same dialog, which names the Space meaning of the
 //                     workspace in view and lists that workspace's keys (Studio: its table, the
@@ -89,6 +97,11 @@
 //                     shown (K247: the one keyboard in every workspace);
 //                     every other workspace keeps the state it opens with (read from a plain
 //                     page: armed everywhere since Q105), so a link changes only its own
+//   leave-announces-once  (U144) the status bar's live region, observed through the switches:
+//                     an armed Synth carried Synth -> Analyzátor -> Studio -> Analyzátor is
+//                     named once; Escape says the stop once; the same sentence after a stop is
+//                     shown again, re-armed (emptied, then filled) when the region still held
+//                     it; at most one sentence per switch
 //   escape-menu-keeps-sound  Escape with More open closes it and gives focus back to its
 //                     button while a latched tone sounds on (the page's Escape, stopAll, never
 //                     sees the press); a second Escape, no menu open, stops the tone
@@ -536,6 +549,105 @@ function defineChecks() {
     await page.close();
     return { ...H.verdict(Object.fromEntries(Object.entries(res).map(([k, v]) => [k,
       k === 'synthPitch' ? v.ok : !v.timedOut]))), ...res };
+  });
+
+  // U144 (docs/reconstruction/05-accessibility-audit.md, problem 14): a place change announces
+  // only a change, once. A MutationObserver on the status bar's polite live region
+  // (status.announce), installed after the Synth's own Arm and before the switches, records
+  // every text the region shows. Synth -> Analyzátor -> Studio -> Analyzátor with the same armed
+  // Synth shows its leave sentence once, on the first switch; Escape stops it and the region
+  // says the stop once. Armed again, the same leave sentence after the stop's is shown again;
+  // after a silent stop (a page hide) the region still holds it, so the next leave empties the
+  // region and fills it again (re-armed, so a screen reader speaks it). No switch shows more
+  // than one sentence. Before each mark the page renders two frames, so a re-armed fill (made in
+  // the next frame) lands in its own switch; every wait is a condition poll with a named
+  // deadline (lib/wait.cjs until() and bounded()).
+  def('leave-announces-once', async (ctx) => {
+    const { LEAVE_POLICY, STOP_SENTENCE } = await import(pathToFileURL(path.join(ROOT, 'src',
+      'js', 'core', 'output-bus.js')).href);
+    const SYNTH = LEAVE_POLICY.find((r) => r.owner === 'synth').sentence;
+    const page = await H.open(ctx, ctx.baseUrl);
+    const ev = (fn, arg) => page.evaluate(fn, arg);
+    const what = (w) => `leave-announces-once: ${w}`;
+    const nav = async (ws) => {
+      await shell.navTo(page, ws);
+      await until(() => ev((w) => window.OSCILLA.app.workspace === w, ws),
+        { ms: 8000, what: what(`the navigation opens ${ws}`) });
+    };
+    const arm = async () => {
+      await page.click('[data-osc="synth.arm"]');
+      await until(() => ev(() => !!window.OSCILLA.app.synth.armed),
+        { ms: 6000, what: what('the Synth is armed') });
+    };
+    // Two rendered frames, then a mark between this step's texts and the next one's.
+    const mark = async (label) => {
+      await bounded(ev(() => new Promise((r) => requestAnimationFrame(() =>
+        requestAnimationFrame(() => r())))), { ms: 5000, what: what(`frames before ${label}`) });
+      await ev((l) => window.__u144.push({ mark: l }), label);
+    };
+    await nav('synth');
+    await arm();
+    await ev(() => {
+      window.__u144 = [];
+      const el = document.querySelector('[data-osc="status.announce"]');
+      new MutationObserver(() => window.__u144.push({ text: el.textContent }))
+        .observe(el, { childList: true, characterData: true, subtree: true });
+    });
+    await mark('start');
+    for (const [i, ws] of ['analyzer', 'studio', 'analyzer'].entries()) {
+      await nav(ws);
+      await mark(`to ${ws} ${i + 1}`);
+    }
+    // The focus leaves the nav item the click left it on (a focused menu keeps its own Escape):
+    // a gesture on no control, then the page's Escape.
+    await page.locator('[data-osc="page.header"]').click();
+    await page.keyboard.press('Escape');
+    await until(() => ev((t) => !window.OSCILLA.app.synth.armed
+      && window.__u144.some((e) => e.text === t), STOP_SENTENCE),
+    { ms: 6000, what: what('Escape disarms the Synth and the region says the stop') });
+    await mark('escape');
+    await nav('synth');
+    await mark('to synth');
+    await arm();
+    await mark('armed again');
+    await nav('analyzer');
+    await mark('to analyzer after the stop');
+    await ev(() => window.dispatchEvent(new Event('pagehide'))); // a stop that says nothing
+    await until(() => ev(() => !window.OSCILLA.app.synth.armed),
+      { ms: 6000, what: what('the page hide disarms the Synth') });
+    await mark('page hide');
+    await nav('synth');
+    await mark('to synth again');
+    await arm();
+    await mark('armed a third time');
+    await nav('analyzer');
+    await until(() => ev((t) => document.querySelector('[data-osc="status.announce"]')
+      .textContent === t, SYNTH), { ms: 6000, what: what('the region holds the sentence') });
+    await mark('to analyzer after the page hide');
+    const log = await ev(() => window.__u144);
+    await page.close();
+    // The texts each step showed, empty ones included, under the mark that ends the step:
+    // { mark: [text, ...] } ('start' collects what the region showed before the switches).
+    const steps = {};
+    let texts = [];
+    for (const e of log) {
+      if (e.mark) { steps[e.mark] = texts; texts = []; } else texts.push(e.text);
+    }
+    const shown = (k) => (steps[k] || []).filter(Boolean);
+    const leaveTotal = log.filter((e) => e.text === SYNTH).length;
+    const perSwitch = Object.keys(steps).filter((k) => k.startsWith('to '));
+    return { ...H.verdict({
+      quietBefore: shown('start').length === 0,
+      firstSwitchSays: JSON.stringify(shown('to analyzer 1')) === JSON.stringify([SYNTH]),
+      sameSynthQuiet: shown('to studio 2').length === 0 && shown('to analyzer 3').length === 0,
+      oncePerSwitch: perSwitch.every((k) => shown(k).length <= 1),
+      escapeSaysOnce: JSON.stringify(shown('escape')) === JSON.stringify([STOP_SENTENCE]),
+      afterStopSaysAgain: JSON.stringify(shown('to analyzer after the stop'))
+        === JSON.stringify([SYNTH]),
+      repeatReArmed: JSON.stringify(steps['to analyzer after the page hide'])
+        === JSON.stringify(['', SYNTH]),
+      leaveTotal: leaveTotal === 3,
+    }), steps, leaveTotal };
   });
 
   // Escape with a header menu open is the menu's: it closes More and gives focus back to its
@@ -1469,15 +1581,18 @@ function defineChecks() {
     after: { hash: after.hash, length: after.length, focus: after.focus } };
   });
 
-  // W5 / ADR 0050: what Space (nothing focused) starts in each workspace.
+  // W5 / ADR 0050: what Space (nothing focused) starts in each workspace. U127: in the Sequencer
+  // it is the sequence (core/play-target.js PLAY_TARGET), no longer the instrument's tone.
   const SPACE_EXPECTED = { playground: 'instrument', measure: 'none', experiments: 'none',
     analyzer: 'instrument', filter: 'instrument', compare: 'instrument', synthesis: 'instrument',
-    sequencer: 'instrument', presets: 'instrument', learn: 'none', studio: 'studio',
+    sequencer: 'sequencer', presets: 'instrument', learn: 'none', studio: 'studio',
     about: 'none' };
   const sounding = (page) => page.evaluate(() => ({ instrument: !!window.OSCILLA.app.playing,
+    sequencer: !!window.OSCILLA.labs.sequencer.editor.playing,
     studio: !!window.OSCILLA.app.studio.playing }));
-  const heardOf = (v) => (v.instrument && v.studio ? 'both'
-    : v.instrument ? 'instrument' : v.studio ? 'studio' : 'none');
+  // What sounds, by name ('instrument+studio' when two do), or 'none'.
+  const heardOf = (v) => ['instrument', 'sequencer', 'studio'].filter((k) => v[k]).join('+')
+    || 'none';
   /**
    * Press Space at `focus` ('body': nothing focused; null: wherever focus is; else a selector)
    * and report what started, then stop it. Both owners claim the key inside its keydown
@@ -1522,9 +1637,11 @@ function defineChecks() {
       const a = window.OSCILLA.app;
       a.stopNow();
       if (a.studio.playing) a.studioStop();
+      const seq = window.OSCILLA.labs.sequencer;
+      if (seq.editor.playing) seq.editor.stop();
     });
     await until(async () => heardOf(await sounding(page)) === 'none',
-      { ms: 8000, what: 'the instrument and Studio are silent after the Space check' });
+      { ms: 8000, what: 'the instrument, the sequence and Studio are silent after Space' });
     return { heard, claimed: key.claimed, focus: focusAt };
   };
 
@@ -1545,6 +1662,92 @@ function defineChecks() {
     const wrong = Object.keys(SPACE_EXPECTED).filter((ws) => got[ws] !== SPACE_EXPECTED[ws]);
     return { ...H.verdict({ everyWorkspace: wrong.length === 0,
       focusedLinkKeepsSpace: onLink.heard === 'none' && !onLink.claimed }), wrong, got, onLink };
+  });
+
+  // U127 (C032, docs/reconstruction/07 §4.3): one per-place play-target table. Read from the
+  // table itself (core/play-target.js), in every place: Space with nothing focused starts what
+  // its row gives Space (nothing where it gives none), and a real click on the status bar's Play
+  // (at 390x844, where it is every place's transport key) starts the row's target, the bar then
+  // reads Stop and a second click silences everything; where the row has no target the Play is
+  // hidden. In the Sequencer both start the sequence and the instrument's tone stays silent; in
+  // the Studio both play its transport. Measure's Play runs its primary action (the TEST CONTEXT
+  // setup check, no microphone). Every wait is a condition poll with a named deadline.
+  def('play-target', async (ctx) => {
+    const T = await import(pathToFileURL(path.join(ROOT, 'src', 'js', 'core',
+      'play-target.js')).href);
+    const page = await H.open(ctx, ctx.baseUrl);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const ev = (fn, arg) => page.evaluate(fn, arg);
+    const read = () => ev(() => {
+      const O = window.OSCILLA;
+      const a = O.app;
+      const b = document.getElementById('osc-sb-play');
+      return { ws: a.workspace, instrument: !!a.playing,
+        sequencer: !!O.labs.sequencer.editor.playing, studio: !!a.studio.playing,
+        synth: !!(a.synth && a.synth.armed), measure: O.measure.state,
+        name: b.getAttribute('aria-label'), shown: b.getClientRects().length > 0
+          && getComputedStyle(b).display !== 'none' };
+    });
+    const settle = async (pred, what, ms = 8000) => {
+      try {
+        return await until(async () => { const v = await read(); return pred(v) ? v : null; },
+          { ms, what: `play-target: ${what}` });
+      } catch (e) {
+        if (e.name !== 'WaitTimeout') throw e;
+        return { timedOut: true, ...(await read()) };
+      }
+    };
+    const silent = (v) => !v.instrument && !v.sequencer && !v.studio && !v.synth;
+    // What a target's start reads as: the target on, the instrument's tone off unless it is it.
+    const started = {
+      instrument: (v) => v.instrument,
+      sequencer: (v) => v.sequencer && !v.instrument,
+      studio: (v) => v.studio && !v.instrument,
+      synth: (v) => v.synth && !v.instrument,
+      measure: (v) => ['READY', 'INVALID', 'ERROR'].includes(v.measure) && !v.instrument,
+    };
+    await ev(() => window.OSCILLA.app.setContinuous(true)); // a latch, not a timed trigger
+    const res = {};
+    for (const ws of Object.keys(T.PLAY_TARGET)) {
+      const row = T.PLAY_TARGET[ws];
+      await ev((w) => window.OSCILLA.app.setWorkspace(w), ws);
+      await until(() => ev((w) => window.OSCILLA.app.workspace === w, ws),
+        { ms: 8000, what: `play-target: the ${ws} workspace opens` });
+      if (row.target === T.MEASURE_TARGET) await seam.loopback(page, { values: SHORT });
+      const space = (await pressSpace(page, 'body')).heard;
+      const spaceWant = T.spaceTarget(ws) || 'none';
+      const r = { space, spaceOk: space === spaceWant };
+      if (!row.target) {
+        // The bar hides its Play when the place's row has no target; the hide follows the
+        // switch, so wait for it (a Play still shown at the deadline fails).
+        const none = await settle((v) => v.ws === ws && silent(v) && !v.shown,
+          `${ws}: silent, its Play hidden`);
+        r.playOk = !none.timedOut;
+        res[ws] = { ...r, hidden: !none.shown };
+        continue;
+      }
+      await settle((v) => v.ws === ws && silent(v), `${ws}: silent before its Play`);
+      await page.click('#osc-sb-play');
+      const on = await settle(started[row.target], `${ws}: the status Play starts ${row.target}`,
+        row.target === T.MEASURE_TARGET ? RUN_MS : 8000);
+      let off = on;
+      if (row.target !== T.MEASURE_TARGET) {
+        const stop = await settle((v) => v.name === 'Zastavit přehrávání',
+          `${ws}: the status Play reads Stop`);
+        if (!stop.timedOut) await page.click('#osc-sb-play');
+        off = await settle(silent, `${ws}: its Stop silences everything`);
+      }
+      r.playOk = !on.timedOut && !off.timedOut;
+      res[ws] = { ...r, on, off };
+    }
+    await ev(() => window.OSCILLA.app.setContinuous(false));
+    await page.close();
+    const wrong = Object.keys(res).filter((ws) => !res[ws].spaceOk || !res[ws].playOk);
+    return { ...H.verdict({
+      everyPlace: wrong.length === 0,
+      sequencerPlaysTheSequence: res.sequencer.space === 'sequencer' && res.sequencer.playOk,
+      studioPlaysItsTransport: res.studio.space === 'studio' && res.studio.playOk,
+    }), wrong, res };
   });
 
   // Review of #159: Presets says "Press Space to play it here" after Load (A1: and links to the
@@ -1579,7 +1782,8 @@ function defineChecks() {
 
   // Review of #159: the compact Studio panel (Playground, Sequencer) has no Space of its own.
   // Every focus target in it is a button, which keeps the key; a click on its title or counts
-  // focuses nothing in it, and Space is then the workspace's (the instrument), never Studio's.
+  // focuses nothing in it, and Space is then the workspace's (the instrument in the Playground,
+  // the sequence in the Sequencer since U127), never Studio's.
   def('space-compact-studio-panel', async (ctx) => {
     const page = await H.open(ctx, ctx.baseUrl);
     await page.evaluate(() => window.OSCILLA.app.setContinuous(true));
@@ -1601,7 +1805,8 @@ function defineChecks() {
     const each = (f) => Object.values(got).every(f);
     return { ...H.verdict({
       onlyButtonsTakeFocus: each((g) => g.focusables.length === 0),
-      spaceIsTheInstruments: each((g) => g.heard === 'instrument'),
+      spaceIsTheWorkspaces: got.playground.heard === 'instrument'
+        && got.sequencer.heard === SPACE_EXPECTED.sequencer,
     }), got };
   });
 
