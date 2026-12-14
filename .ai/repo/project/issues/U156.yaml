@@ -1,0 +1,44 @@
+id: U156
+milestone: M124
+serves:
+  - "one-instrument#see-what-sounds"
+title: "Enter on the current place's link behaves as a click; only its autorepeat is ignored"
+slug: nav-enter-repeat-only
+priority: p3
+profile: implementation
+objective: "Review of #697 (U154, verdict .ai/repo/reviews/697.yaml), findings R1 and R2. R1: the guard in src/js/ui/app.js skips every keyboard activation of the navigation link of the place already shown, not only a held Enter's autorepeat, so a single Enter no longer scrolls and rings the panels (768-1535 px) or clears the nav filter while a mouse click still does; U154 asked for repeats only. Read the keydown's repeat flag so one Enter and one click do the same. R2: no test holds the condition that arms the place-change click check only for a shown pad; removing it (mutation M14) passes the unit tests, and a note held on a hidden pad (U142) would then end on the next click anywhere."
+why: "The keyboard and the mouse must do the same thing on the same link, and a guard no test can fail on is not a guard."
+scope:
+  - "src/js/ui/app.js"
+  - "src/js/ui/kinds/xy-pad.js"
+  - "tests/unit/xy-pad.test.mjs"
+  - "tests/browser/xy-pad.cjs"
+  - "tests/browser/navigation.cjs"
+  - "dist/index.html"
+depends_on:
+  - "U154"
+acceptance_criteria:
+  - "A single Enter on the navigation link of the place already shown does what a click does there (the panels scroll and ring, the nav filter clears), and an Enter with repeat:true does nothing; a browser check holds both in chromium, firefox and webkit."
+  - "A unit test fails when the place-change click check is armed for a hidden pad (mutation M14)."
+validation:
+  - "npm run verify"
+  - "node tests/browser/xy-pad.cjs"
+  - "node tests/browser/navigation.cjs"
+evidence_required:
+  - "tests_pass"
+created_at: 2026-12-14
+started_at: 2026-12-14T14:08:28Z
+started_event: sha256:1a4448e1eda68dbf47b2575571490ffed675ab499657812b4f4e8866adefba4c
+updated_at: 2026-12-14T14:09:05Z
+verified_at: 2026-12-14T14:08:42Z
+verified_event: sha256:3bdb2e74e15a0068cbfbf2b33faee0a864ae1e24f141c863d464e98db3b7619b
+completed_at: 2026-12-14T14:09:05Z
+completed_event: sha256:85fbacb6a6a1b2b746743ba3d58086b72116cd5adf38157cb11e8da13334094e
+evidence:
+  - covers: "tests_pass"
+    type: ci
+    command: "node --test tests/unit/xy-pad.test.mjs (M14, U156); node tests/browser/xy-pad.cjs (CI browser legs of #697)"
+    result: "Landed by #697, main 42349b512; served by Pages (index.html commit 42349b512, run 49299299448: deploy and Public smoke chromium/firefox/webkit green); #697's CI gate green in every browser leg, its reviewer's verdict .ai/repo/reviews/697.yaml (digest 3710052ec2cc) accepted by review-verdict. One Enter on the link of the place shown acts as its click; only the autorepeat is ignored, and the repeat flag clears on the Enter keyup, the link's blur and the start of every click."
+    artifact: "https://github.com/korczis/oscilla/pull/697"
+    commit: 42349b5124ad45bf27ea4bbd6402316d3065e595
+    recorded_at: 2026-12-14T14:08:58Z

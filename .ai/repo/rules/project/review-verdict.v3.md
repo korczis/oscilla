@@ -5,11 +5,14 @@ kind: rule
 title: Risky changes merge only with a recorded review verdict for the reviewed content
 description: A pull request that changes a guarded path merges only with a committed verdict file that says merge, names the reviewer, records the digest of the guarded content the pull request changes and lists no open P0 or P1 finding.
 statement: A pull request touching src/js/audio, src/js/analysis, src/js/experiments, src/js/studio, src/js/synth, src/js/measurement, src/js/calibration, src/js/core/storage*, src/js/core/safety*, src/js/ui/measure.js, src/js/ui/measure/, src/js/ui/experiments.js, src/js/ui/findings.js, scripts/release-*, the build, pack, stamp and deploy-verification scripts (scripts/build*, scripts/pack-single-file.mjs, scripts/stamp-build.mjs, scripts/verify-deploy.mjs, scripts/verify-dist.mjs), the release rules' tests (tests/unit/release-*, tests/unit/version-authority.test.mjs, tests/browser/live-smoke.cjs), anything under .github/, or the programs and tests that enforce the process rules (scripts/review-verdict.mjs, scripts/fail-first.mjs, scripts/ci-workflow-rules.mjs, scripts/yaml-subset.mjs, their tests under tests/unit/ and tests/unit/fixtures/git-repo.mjs), or the tests that hold the CI jobs' bounds (tests/unit/ci-knowledge-job.test.mjs, tests/unit/ci-main-browser-gate.test.mjs) merges only with .ai/repo/reviews/<pr>.yaml carrying `verdict: merge`, the reviewer session, a `content` equal to the SHA-256 of the guarded paths the pull request changes against its merge base (mode, blob and name of each, as merged with the base branch for the run), and no finding of severity P0 or P1 with status open; a train (a train/ branch or title, or a body with a member table) merges only when each member's own verdict at its head, where one exists, says merge, or the train's verdict judges that member by name under `members`; the guarded list that applies is the base branch's, the verdict is written by a reviewer who did not build the change, and a pull request is bound from the first CI run of a head that contains this rule's job.
-status: active
+status: deprecated
 class: blocking
 depends_on: []
 tags: [ci, process, review]
 ---
+
+> Deprecated on 2026-12-14: superseded by `review-verdict.v4.md`, which adds
+> `tests/unit/ci-install.test.mjs` to the guarded paths (plan issue R073).
 
 # Version 3 (2026-12-13)
 
