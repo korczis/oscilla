@@ -429,20 +429,29 @@ test('guardedOf reads a copy\'s GUARDED list from its source', () => {
   assert.deepEqual(guardedOf("export const GUARDED = [\n  // the 'old' list\n  'a/*',\n];\n"),
     ['a/*']);
   assert.equal(guardedOf('export const OTHER = [];\n'), null);
+  // #696 R10: an empty list is no list to judge with; the running copy's own list is used
+  assert.equal(guardedOf('export const GUARDED = [\n];\n'), null);
+  assert.equal(guardedOf('export const GUARDED = [\n  // none yet\n];\n'), null);
 });
+
+/** main guards src/js/audio/*; the PR changes the engine and docs/limits.md and guards both. */
+function guardingHead(t) {
+  const repo = gitRepo('oscilla-review-verdict-');
+  t.after(() => repo.dispose());
+  repo.commit('base', { [ENGINE]: 'export const gain = 1;\n', 'docs/limits.md': 'one\n',
+    ...programFiles(['src/js/audio/*']) });
+  repo.branch('pr');
+  repo.commit('guard the limits', { [ENGINE]: 'export const gain = 0.5;\n',
+    'docs/limits.md': 'two\n', ...programFiles(['src/js/audio/*', 'docs/limits.md']) });
+  return { repo, head: path.join(repo.dir, 'scripts', 'review-verdict.mjs') };
+}
+const ENGINE = 'src/js/audio/audio-engine.js';
 
 test('R074: --content prints the digest the base copy CI runs accepts when the head adds a'
   + ' guarded entry', (t) => {
-  const repo = gitRepo('oscilla-review-verdict-');
-  t.after(() => repo.dispose());
-  const engine = 'src/js/audio/audio-engine.js';
-  repo.commit('base', { [engine]: 'export const gain = 1;\n', 'docs/limits.md': 'one\n',
-    ...programFiles(['src/js/audio/*']) });
-  repo.branch('pr');
-  repo.commit('guard the limits', { [engine]: 'export const gain = 0.5;\n',
-    'docs/limits.md': 'two\n', ...programFiles(['src/js/audio/*', 'docs/limits.md']) });
+  const { repo, head } = guardingHead(t);
+  const engine = ENGINE;
   // the reviewer runs the head's copy, as .ai/repo/reviews/README.md says
-  const head = path.join(repo.dir, 'scripts', 'review-verdict.mjs');
   const printed = run(head, repo, '--content', '--list', '--base-branch', 'main');
   assert.equal(printed.status, 0, printed.out);
   const [digest, ...paths] = printed.stdout.split('\n').filter(Boolean);
@@ -472,6 +481,61 @@ test('R074: --content prints the digest the base copy CI runs accepts when the h
   assert.equal(accepted.status, 0, accepted.out);
   assert.match(accepted.out,
     new RegExp(`accepted: verdict merge by oscilla-25 for content ${digest}`));
+});
+
+test('#696 R9: the head copy\'s --pr accepts the digest --content prints, as CI does', (t) => {
+  const { repo, head } = guardingHead(t);
+  const digest = run(head, repo, '--content', '--base-branch', 'main').stdout.trim();
+  const own = run(head, repo, '--content', '--own-list', '--base-branch', 'main').stdout.trim();
+  assert.notEqual(own, digest);
+  const judge = (...extra) => run(head, repo, '--pr', String(PR), '--base-branch', 'main',
+    ...extra);
+  repo.commit('verdict, the base list\'s digest', { [VERDICT_FILE]: verdict({ content: digest }) });
+  const accepted = judge();
+  assert.equal(accepted.status, 0, accepted.out);
+  assert.match(accepted.out, /guarded list of main:scripts\/review-verdict\.mjs, the copy CI runs/);
+  assert.match(accepted.out,
+    new RegExp(`accepted: verdict merge by oscilla-25 for content ${digest} \\(1 guarded`));
+  assert.equal(judge('--own-list').status, 1, 'the own list judges more paths');
+  repo.commit('verdict, the own list\'s digest', { [VERDICT_FILE]: verdict({ content: own }) });
+  const stale = judge();
+  assert.equal(stale.status, 1, stale.out);
+  assert.match(stale.out, new RegExp(digest));
+  const escape = judge('--own-list');
+  assert.equal(escape.status, 0, escape.out);
+  assert.match(escape.out, /guarded list of this copy of the program \(--own-list\)/);
+});
+
+test('#696 R9: a head guarding only a path the base does not yet guard needs no verdict',
+  (t) => {
+    const repo = gitRepo('oscilla-review-verdict-');
+    t.after(() => repo.dispose());
+    repo.commit('base', { 'docs/limits.md': 'one\n', ...programFiles(['src/js/audio/*']) });
+    repo.branch('pr');
+    repo.commit('guard the limits', { 'docs/limits.md': 'two\n',
+      ...programFiles(['src/js/audio/*', 'docs/limits.md']) });
+    const head = path.join(repo.dir, 'scripts', 'review-verdict.mjs');
+    const r = run(head, repo, '--pr', String(PR), '--base-branch', 'main');
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /no verdict needed/);
+    assert.equal(run(head, repo, '--pr', String(PR), '--base-branch', 'main', '--own-list')
+      .status, 1, 'its own list guards docs/limits.md');
+  });
+
+test('#696 R10: --base names the copy whose list judges before --base-branch does', (t) => {
+  const { repo, head } = guardingHead(t);
+  repo.git('checkout', '-q', 'main');
+  repo.branch('wide');
+  repo.commit('a wider list', programFiles(['src/js/audio/*', 'docs/limits.md']));
+  repo.git('checkout', '-q', 'pr');
+  const r = run(head, repo, '--content', '--list', '--base', 'main', '--base-branch', 'wide');
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.stderr, /guarded list of main:scripts\/review-verdict\.mjs/);
+  assert.deepEqual(r.stdout.split('\n').filter(Boolean).slice(1), [`  ${ENGINE}`]);
+  const wide = run(head, repo, '--content', '--list', '--base-branch', 'wide');
+  assert.match(wide.stderr, /guarded list of wide:scripts\/review-verdict\.mjs/);
+  assert.deepEqual(wide.stdout.split('\n').filter(Boolean).slice(1),
+    ['  docs/limits.md', `  ${ENGINE}`]);
 });
 
 test('R074: a base with no copy of the program leaves --content on this copy\'s list', (t) => {
