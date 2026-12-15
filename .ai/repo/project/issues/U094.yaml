@@ -18,4 +18,18 @@ validation:
 evidence_required:
   - "verified"
 created_at: '2026-11-05'
-updated_at: '2026-11-05'
+updated_at: 2026-12-15T11:26:34Z
+started_at: 2026-12-15T11:24:44Z
+started_event: sha256:7f53c52e4009e58ac7ccf803e026b9cec146c3228f3e58d64c5f441e77c31799
+verified_at: 2026-12-15T11:25:40Z
+verified_event: sha256:5d7108194983912fcf23be50d89b11c665bf725f2234a49d4880aa94458ef6fd
+completed_at: 2026-12-15T11:26:34Z
+completed_event: sha256:4cefa8a811d4c5fa4a2fe2b7087ec584dc4721537e1d5b0bafb2cd7c2dc25b80
+evidence:
+  - covers: "verified"
+    type: manual
+    command: "majordomus plan validate"
+    result: "U002 amended (Pro markup split onto F009, depends_on F009 dropped, #274 evidence recorded, U002 done); F009 objective and criteria carry the Pro remainder; plan validate 0 failure(s)"
+    artifact: ".ai/repo/project/issues/U002.yaml"
+    commit: e25702104a8851ed4461e033c8dbd0aeddd37658
+    recorded_at: 2026-12-15T11:26:14Z

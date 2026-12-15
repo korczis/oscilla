@@ -6,9 +6,9 @@ title: "About tells the project as it stands and what comes next"
 slug: about-tells-the-project-as-it-stands-and-what-comes-next
 priority: p1
 profile: implementation
-objective: "Resolves docs/ui-audit.md A14, A15, A16. Built on Flowbite Pro (intent ui-flowbite-pro, owner 2026-10-28): the story is written into the Pro About markup F009 lands (Pro timeline, cards, description list), and adds no surface off Pro and no legacy primitive (the ratchet of tests/unit/ui-flowbite-pro.test.mjs refuses either). Rewrite the About story so it opens on what OSCILLA is at the current release, not on the first night: the release line to the current release (the existing stations), the workspaces and what each is for, and a 'What comes next' section listing the open milestones of the plan (title and progress) read from src/data/roadmap.json, which scripts/roadmap.mjs generates from .ai/repo/project and release:prepare refreshes, so a plan-only commit never changes dist and the page stays one file with no runtime fetch. The first-night pace stays as one dated station with its wall-clock qualifier instead of the headline. Update tests/unit/about-origin.test.mjs, whose pace check followed Q005's delegated decision, to the owner's 2026-10-28 override, and add tests/unit/about-current.test.mjs, which fails when About's headline is the first night, when a workspace of the navigation is missing from the workspace list, or when src/data/roadmap.json lists a milestone the plan has DONE or omits an open one (run by release:prepare, not by every pull request)."
+objective: "Resolves docs/ui-audit.md A14, A15, A16. Shipped in #274 on the legacy About markup, because F001 had not landed and the ratchet of tests/unit/ui-flowbite-pro.test.mjs admits no new class: it adds no class and lowers the debt (3910 to 3901). The Pro markup (timeline, cards, description list) is F009's, not U002's (split by U094). Rewrite the About story so it opens on what OSCILLA is at the current release, not on the first night: the release line to the current release (the existing stations), the workspaces and what each is for, and a 'What comes next' section listing the open milestones of the plan (title and progress) read from src/data/roadmap.json, which scripts/roadmap.mjs generates from .ai/repo/project and release:prepare refreshes, so a plan-only commit never changes dist and the page stays one file with no runtime fetch. The first-night pace stays as one dated station with its wall-clock qualifier instead of the headline. Update tests/unit/about-origin.test.mjs, whose pace check followed Q005's delegated decision, to the owner's 2026-10-28 override, and add tests/unit/about-current.test.mjs, which fails when About's headline is the first night, when a workspace of the navigation is missing from the workspace list, or when src/data/roadmap.json lists a milestone the plan has DONE or omits an open one (run by release:prepare, not by every pull request)."
 why: "Owner, 2026-10-28: About at #m=about is outdated. Q005's delegated decision kept 'Built in one night' as the headline; the owner overrides it."
-current_state: "Re-checked on main 4682eea4 in audit-and-stamp train A (oscilla-d9, 2026-11-18); left open. All criteria met; not stampable while BLOCKED on F009, and the objective's Pro markup is not delivered. Settle U094's route first: record the evidence and move the Pro remainder to F009, or amend U002."
+current_state: "U094 (2026-12-15): the deliverable shipped in #274 (merge 18d04be8, on main; reviewer verdict .ai/repo/reviews/274.yaml) on the legacy markup. Every criterion below holds on main: tests/unit/about-current.test.mjs (headline, workspace list vs navigation, roadmap vs plan, release:prepare refresh, plan-only commit leaves dist unchanged), about-origin.test.mjs naming the owner's 2026-10-28 override, and about.test.mjs. The Pro-markup remainder moved to F009, which carries it; U002 no longer depends on F009."
 scope:
   - "src/index.html"
   - "src/partials"
@@ -25,7 +25,6 @@ scope:
   - "dist"
 depends_on:
   - "U001"
-  - "F009"
 acceptance_criteria:
   - "tests/unit/about-current.test.mjs passes and fails on the merge base."
   - "about.test.mjs, about-origin.test.mjs (updated, with the override named) and no-fake-science pass; project.about-names-current-release holds."
@@ -37,4 +36,18 @@ validation:
 evidence_required:
   - "verified"
 created_at: 2026-10-28
-updated_at: 2026-11-18
+updated_at: 2026-12-15T11:24:22Z
+started_at: 2026-12-15T11:23:18Z
+started_event: sha256:64523d50decd09b4819ff850657ba6aa4c8e96d5e23c6054e46cebbec1f1dea7
+verified_at: 2026-12-15T11:23:47Z
+verified_event: sha256:be8a10b4817c6ab2c638877596df183e3c3754c1c133a60ec630866274b81572
+completed_at: 2026-12-15T11:24:22Z
+completed_event: sha256:9b183d698b7b7dd71cfadd6aaba695e2762791b652ac4e9be19bbfeafc9f53d0
+evidence:
+  - covers: "verified"
+    type: ci
+    command: "gh pr view 274 (merge 18d04be8, ancestor of main); node --test tests/unit/about-current.test.mjs tests/unit/about-origin.test.mjs tests/unit/about.test.mjs"
+    result: "#274 merged with its gate green and reviewer verdict reviews/274.yaml; on current main 32 pass, 1 skip, 1 environmental fail (U090 reads node_modules/alpinejs, absent in this scratch worktree; unrelated to U002's criteria); fail-first proven by 2 of 3 files in #274"
+    artifact: "https://github.com/korczis/oscilla/pull/274"
+    commit: e25702104a8851ed4461e033c8dbd0aeddd37658
+    recorded_at: 2026-12-15T11:24:10Z
