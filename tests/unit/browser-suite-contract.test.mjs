@@ -100,12 +100,54 @@ test('every entry suite under tests/browser runs through the harness', () => {
   assert.deepEqual(Object.keys(PENDING), [], 'the pending list only shrinks');
 });
 
-test('every entry suite is run by a package script', () => {
-  const scripts = Object.values(JSON.parse(readFileSync(path.join(ROOT, 'package.json'),
-    'utf8')).scripts).join(' ');
-  for (const file of ENTRIES) {
-    assert.ok(scripts.includes(`tests/browser/${file}`), `${file} is not run by any npm script`);
+// Entry suites that test:release does not run, with the reason. Only shrinks: a suite that
+// test:release runs now, or one that no longer exists, fails the test below.
+const NOT_IN_RELEASE = {
+  'live-smoke.cjs': 'post-deploy smoke of the public site, run by pages.yml (npm run test:live)',
+  'perf-budgets.cjs': 'diagnostic with its own budgets, run by npm run test:perf only',
+};
+
+/** The files a script runs, through `npm run` too (as docs-derived.test.mjs resolves them). */
+function filesRun(script, scripts, seen = new Set()) {
+  if (seen.has(script) || !scripts[script]) return [];
+  seen.add(script);
+  const body = scripts[script];
+  return [
+    ...[...body.matchAll(/\bnode ((?:tests|scripts)\/\S+(?: (?:tests|scripts)\/\S+)*)/g)]
+      .flatMap((m) => m[1].split(' ')),
+    ...[...body.matchAll(/\bnpm run ([\w:-]+)/g)].flatMap((m) => filesRun(m[1], scripts, seen)),
+  ];
+}
+
+/** The entry suites that test:release does not run and the allowlist does not name. */
+function unwired(scripts, entries = ENTRIES, allow = NOT_IN_RELEASE) {
+  const run = new Set(filesRun('test:release', scripts));
+  return entries.filter((f) => !run.has(`tests/browser/${f}`) && !allow[f]);
+}
+
+const PKG_SCRIPTS = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).scripts;
+
+test('every entry suite is run by test:release or named in the allowlist with a reason', () => {
+  assert.deepEqual(unwired(PKG_SCRIPTS), [], 'entry suites that test:release does not run');
+  const run = new Set(filesRun('test:release', PKG_SCRIPTS));
+  for (const [file, reason] of Object.entries(NOT_IN_RELEASE)) {
+    assert.ok(ENTRIES.includes(file), `${file} is allowlisted but does not exist`);
+    assert.ok(reason.length > 20, `${file}: the allowlist entry says why`);
+    assert.ok(!run.has(`tests/browser/${file}`), `${file} is run by test:release now; remove it`);
   }
+});
+
+test('mutation: journeys.cjs moved out of test:release into its own script is named', () => {
+  const scripts = { ...PKG_SCRIPTS };
+  let moved = false;
+  for (const [name, body] of Object.entries(scripts)) {
+    if (name === 'test:release' || !body.includes('tests/browser/journeys.cjs')) continue;
+    scripts[name] = body.replace(/ ?tests\/browser\/journeys\.cjs/, '');
+    moved = true;
+  }
+  assert.ok(moved, 'journeys.cjs is run by a script that test:release reaches');
+  scripts['test:journeys'] = 'node tests/browser/journeys.cjs';
+  assert.deepEqual(unwired(scripts), ['journeys.cjs']);
 });
 
 // A conforming suite, as text: the mutations below are made on it, not on a line of a real
