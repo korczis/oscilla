@@ -467,3 +467,69 @@ test('252 R1: the member table is read as GFM renders it, and ends where GFM end
   assert.equal(trainMembers('| member | what | when |\n|---|---|---|\n| #1 | docs: a | x |\n'),
     null);
 });
+
+// E063 (252 R4 to R7): four mutants of scripts/fail-first.mjs survived this file on main
+// b8bfd3b6. Each case below fails when its mutant alone is applied.
+
+test('252 R4: only a branch that starts with train/ makes a train', (t) => {
+  const repo = fixture();
+  t.after(() => repo.dispose());
+  repo.commit('docs', { 'README.md': 'fixture, documented\n' });
+  // A branch that merely contains train/ is not a train: a chore on it has nothing to prove,
+  // where the unanchored /train\// would judge it by a member table it does not have.
+  for (const branch of ['chore/train/x', 'docs/merge-train/notes', 'x-train/y']) {
+    const r = run(repo, 'chore: land #1', 'One member.\n', branch);
+    assert.equal(r.status, 0, `${branch}: ${r.out}`);
+    assert.match(r.out, /not a feat or fix PR; nothing to prove/, branch);
+    assert.doesNotMatch(r.out, /judged by its members/, branch);
+  }
+});
+
+test('252 R5: --head-branch names the head branch as --pr-json\'s headRefName does', (t) => {
+  const repo = fixture();
+  t.after(() => repo.dispose());
+  repo.commit('docs', { 'README.md': 'fixture, documented\n' });
+  const cli = (body, branch) => {
+    const file = path.join(repo.dir, '..', `${path.basename(repo.dir)}.body.md`);
+    writeFileSync(file, body);
+    const r = spawnSync(process.execPath, [SCRIPT, '--repo', repo.dir, '--title',
+      'chore(train): land #1', '--body-file', file, '--head-branch', branch,
+      '--base-branch', 'main'], { encoding: 'utf8', env: ENV });
+    spawnSync('rm', ['-f', file]);
+    return { status: r.status, out: `${r.stdout}${r.stderr}` };
+  };
+  const clean = cli(TRAIN_BODY(['| #1 | docs(x): say more |']), 'train/x');
+  assert.equal(clean.status, 0, clean.out);
+  assert.match(clean.out, /PR head branch: train\/x/);
+  assert.match(clean.out, /a train \(branch train\/x\), judged by its members/);
+  const feat = cli(TRAIN_BODY(['| #1 | feat(y): a new control |']), 'train/x');
+  assert.equal(feat.status, 1, feat.out);
+  assert.match(feat.out, /train member #1 is feat\(y\): a new control/);
+});
+
+test('252 R6: a member cell is a pull request number and nothing else', (t) => {
+  const repo = fixture();
+  t.after(() => repo.dispose());
+  repo.commit('docs', { 'README.md': 'fixture, documented\n' });
+  for (const member of ['see #1', '#1a', '#1 #2', 'PR #12']) {
+    const r = run(repo, 'train(x): #1', TRAIN_BODY([`| ${member} | docs(x): say more |`]));
+    assert.equal(r.status, 1, `${member}: ${r.out}`);
+    assert.match(r.out, new RegExp(`train member ${JSON.stringify(member)} is not a pull request`
+      + ' number'), member);
+  }
+});
+
+test('252 R7: a member title behind bracketed tags still reads as its conventional type', (t) => {
+  const repo = fixture();
+  t.after(() => repo.dispose());
+  repo.commit('docs', { 'README.md': 'fixture, documented\n' });
+  for (const what of ['[WIP] docs(x): say more', '[skip ci] [x] chore: tidy']) {
+    const r = run(repo, 'train(x): #1', TRAIN_BODY([`| #1 | ${what} |`]));
+    assert.equal(r.status, 0, `${what}: ${r.out}`);
+    assert.match(r.out, /train of 1 member\(s\), none feat or fix; nothing to prove/, what);
+  }
+  // behind the same tags a feat member is still refused as one
+  const feat = run(repo, 'train(x): #1', TRAIN_BODY(['| #1 | [WIP] feat(y): a control |']));
+  assert.equal(feat.status, 1, feat.out);
+  assert.match(feat.out, /train member #1 is \[WIP\] feat\(y\): a control/);
+});

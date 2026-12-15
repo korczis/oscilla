@@ -1,0 +1,56 @@
+# Review verdict for merge train #720 (train/2026-12-14e): members #711 (R077), #712 (C035),
+# #714 (plan records), #718 (E051), #719 (E063), #721 (E076).
+#
+# Judged: head ff22f651a (origin/main da858e1e0, v3.44.0, already merged into the train).
+# Reviewer: an independent reviewer subagent of claude-code (scratchpad session 982721615906),
+# working in the train's worktree, read-only except for this file. It built none of the members.
+#
+# The digest: origin/main's scripts/review-verdict.mjs (the copy CI runs) --content --list
+# --head HEAD --base-branch origin/main prints e6c7c626... over five guarded paths:
+# .github/scripts/base-rule.sh, scripts/review-verdict.mjs, tests/unit/base-rule.test.mjs,
+# tests/unit/fail-first.test.mjs, tests/unit/review-verdict.test.mjs.
+#
+# How it was judged (Node 22.20.0):
+# - node --test review-verdict, base-rule, fail-first, flake-ledger, control-drive-baseline:
+#   111/111, 0 fail.
+# - Fail-first: with origin/main's review-verdict.mjs, flake-ledger.mjs and base-rule.sh put
+#   back, the R077 test (review-verdict.test.mjs) and the E051 real-shape test
+#   (flake-ledger.test.mjs) fail; with origin/main's v3-ui.cjs put back the C035 scan test fails
+#   naming tests/browser/v3-ui.cjs:1478. The base-rule test passes on main's sources, as the
+#   F4 half is a strengthening of an existing assertion, not a behaviour change.
+# - Forgery of the judging list (R077): runsAsOf honours REVIEW_VERDICT_RUNS_AS only when the
+#   realpath of the running copy lies strictly inside the realpath of REVIEW_VERDICT_BASE_COPY
+#   (prefix plus path separator, so /x/scr is not a parent of /x/scripts; a symlinked copy
+#   resolves to its real location; BASE_COPY=/ never matches). In CI the copy that runs is the
+#   base branch's, extracted by base-rule.sh into a fresh mktemp -d; a pull request cannot make
+#   its own files sit there. The only way to set the pair is the workflow or base-rule.sh, both
+#   under .github/ and so guarded and judged by the base's list. An older base copy ignores
+#   BASE_COPY and keeps the R075 behaviour (the name alone); merge_group sets both.
+# - Browser waits (E076, C035): menuSettled and the reveal poll are until() from lib/wait.cjs
+#   with NAV_MS and a named what; slowMenuTick is installed per context and the context is
+#   closed in finally; v3-ui exp-repeat-clicked polls with until() and 5000 ms deadlines and
+#   restores MEASURE, the store and the seam values. No new fixed sleep.
+# - npm run verify: one failure, release-record.test.mjs 2094 (v3.44.0 has no record on
+#   origin/main yet); it is independent of this train and clears when the record lands.
+#
+# Findings (all P3, none blocking):
+# - R1: REVIEW_VERDICT_BASE_COPY accepts any ancestor directory of the copy; a workflow edit
+#   could set it to /tmp, but a workflow edit is itself guarded and could do worse. Not a hole
+#   the rule's list does not already cover.
+# - R2: a base copy with runsAsOf run by a checkout whose base-rule.sh predates this change (no
+#   BASE_COPY) ignores the name and falls back to the --base-branch list; harmless once this
+#   train is on main, since the checkout's base-rule.sh is then the new one.
+# - R3: the control-drive fallback scan is a regex over .click(...).catch(...OSCILLA.app, so a
+#   fallback written across a semicolon or by a helper is not seen.
+#
+# Verdict: merge.
+
+schema: review-verdict/v1
+pr: 720
+verdict: merge
+reviewer: "independent reviewer subagent of claude-code (scratchpad session 982721615906); built none of #711, #712, #714, #718, #719, #721"
+content: e6c7c626427be8433fdf590eea6b6d6e48c20c66e753d610b7f6f224822f8a2a
+findings:
+  - { id: R1, severity: P3, status: open, title: "REVIEW_VERDICT_BASE_COPY accepts any ancestor directory of the copy; settable only through the guarded workflow" }
+  - { id: R2, severity: P3, status: open, title: "a new copy run by an older base-rule.sh (no BASE_COPY) falls back to the --base-branch list; moot once this train lands" }
+  - { id: R3, severity: P3, status: open, title: "the C035 fallback scan is a single-statement regex; a fallback split by a semicolon or a helper is not seen" }
