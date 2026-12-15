@@ -11,7 +11,8 @@ import {
   PITCH_CLIP_POINTS, PITCH_SPAN_OCT, pitchCeilingOct, pitchClipCurve, ringLaw, vcoBaseHz,
 } from '../../src/js/studio/adapters/instrument.js';
 import { STUDIO_TEMPLATES, templateModel } from '../../src/js/studio/templates/index.js';
-import { studioHash } from '../../src/js/studio/schema.js';
+import { STUDIO_KIND, normalizeStudio, studioHash } from '../../src/js/studio/schema.js';
+import { createIdGenerator, createStudioStore } from '../../src/js/studio/actions.js';
 
 test('keys, vco and ring are registry types that validate, with adapters of their key', () => {
   for (const def of instrument) {
@@ -82,4 +83,42 @@ test('ring and AM laws: c.m, and c.(1 - d/2 + d/2.m)', () => {
 
 test('new types leave every pinned template hash as it was', () => {
   for (const t of STUDIO_TEMPLATES) assert.equal(studioHash(templateModel(t.id)), t.studioHash);
+});
+
+// K210 (K059 criterion 3): the VCO's pulse width is a 5-95 % parameter and is not modulatable in
+// Wave 1, so an out-of-range value and an edge into the width are refused whole.
+test('a VCO width outside 5-95 % and an edge into the width are refused, nothing changes', () => {
+  const empty = normalizeStudio({ kind: STUDIO_KIND, schemaVersion: 1,
+    graph: { nodes: [], edges: [] } });
+  const st = createStudioStore(empty, { idGenerator: createIdGenerator(empty) });
+  const add = (nodeType) => st.dispatch({ type: 'NODE_ADD', nodeType,
+    position: { x: 0, y: 0 } }).created.nodes[0];
+  const vcoId = add('vco');
+  const keysId = add('keys');
+  assert.equal(st.dispatch({ type: 'NODE_PARAM_SET', nodeId: vcoId, key: 'width', value: 5 }).ok,
+    true, 'the lower bound is accepted');
+  assert.equal(st.dispatch({ type: 'NODE_PARAM_SET', nodeId: vcoId, key: 'width', value: 95 }).ok,
+    true, 'the upper bound is accepted');
+  const snap = () => ({ model: st.getModel(), revision: st.getRevision(),
+    undo: st.debugInfo().undoDepth, redo: st.debugInfo().redoDepth, label: st.undoLabel() });
+  const before = snap();
+  const name = before.model.graph.nodes.find((n) => n.id === vcoId).metadata.name;
+  for (const value of [4, 96]) {
+    const r = st.dispatch({ type: 'NODE_PARAM_SET', nodeId: vcoId, key: 'width', value });
+    assert.equal(r.ok, false, `width ${value}`);
+    assert.equal(r.reason, `${name} Pulse width must be between 5 and 95.`, `width ${value}`);
+    const after = snap();
+    assert.equal(after.model, before.model, `width ${value}: the very same model`);
+    assert.deepEqual({ ...after, model: null }, { ...before, model: null },
+      `width ${value}: revision and history`);
+  }
+  const edge = st.dispatch({ type: 'EDGE_ADD', from: { node: keysId, port: 'pitch' },
+    to: { node: vcoId, port: 'width' } });
+  assert.equal(edge.ok, false, 'no edge into the width');
+  assert.equal(edge.reason, `${name} has no input "width".`);
+  const after = snap();
+  assert.equal(after.model, before.model, 'the edge: the very same model');
+  assert.deepEqual({ ...after, model: null }, { ...before, model: null },
+    'the edge: revision and history');
+  assert.equal(after.model.graph.edges.length, 0);
 });
