@@ -1,5 +1,5 @@
 {
-  "note": "Missing contract fields per field (scripts/patch-contract.mjs, plan K164). Only falls: lower a count in the change that fills it.",
+  "note": "Missing contract fields per field (scripts/patch-contract.mjs, plan K164). Only falls: lower a count in the change that fills it; a rise needs a raises entry {field, count, pr, reason} new in that change (R043).",
   "counts": {
     "port.id": 0,
     "port.owner": 0,
@@ -22,5 +22,6 @@
     "param.automatable": 0,
     "param.modulatable": 0,
     "param.live": 145
-  }
+  },
+  "raises": []
 }
