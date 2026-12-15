@@ -20,6 +20,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { MAX_MISMATCH_PCT } from './visual-limits.mjs';
+import { LAUNCH_ARGS } from './visual-launch.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const requireHere = createRequire(import.meta.url);
@@ -103,7 +104,7 @@ async function main() {
   const { buildFixtures } = await import(pathToFileURL(path.join(ROOT,
     'tests/browser/fixtures/v3-experiments.mjs')).href);
   const { a } = await buildFixtures();
-  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+  const browser = await chromium.launch({ args: [...LAUNCH_ARGS] });
   const version = browser.version();
   const meta = existsSync(META_FILE) ? JSON.parse(readFileSync(META_FILE, 'utf8'))
     : { schema: 1, environments: {} };
