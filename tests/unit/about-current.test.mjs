@@ -805,3 +805,50 @@ test('U086: a release candidate\'s roadmap passes its own shape check (ADR 0047,
 function ROADMAP_SCHEMA_FOR_RC() {
   return JSON.parse(readFileSync(new URL('src/data/roadmap.json', root), 'utf8')).schema;
 }
+
+// R059: the pre-move timeline (the <ol> of dist/index.html at ef959f5b, committed as a fixture,
+// never read from git history) is held equal to the first 25 rendered stations. Equality is
+// after whitespace normalisation (\s+ to one space): the old wrap points were hand-placed.
+// Exempt: the data-state and the <em> state word of the station that was current then.
+const timelineItems = (markup) => {
+  const at = markup.indexOf('<ol class="osc-about-timeline"');
+  return markup.slice(at, markup.indexOf('</ol>', at)).split('<li ').slice(1)
+    .map((li) => li.replace(/\s+/g, ' ').replace(/\s*<\/li>\s*$/, '').trim());
+};
+const FIXTURE_STATIONS = 25;
+export function timelineProblems(rendered, fixture) {
+  const old = timelineItems(fixture);
+  const now = timelineItems(rendered);
+  const problems = [];
+  if (old.length !== FIXTURE_STATIONS) problems.push(`fixture holds ${old.length} stations`);
+  old.forEach((was, i) => {
+    let is = now[i] ?? '';
+    if (was.startsWith('data-state="current"')) {
+      const loose = (s) => s.replace(/^data-state="\w+"/, 'data-state=""')
+        .replace(/<em>[^<]*<\/em>/, '<em></em>');
+      is = loose(is);
+      was = loose(was);
+    }
+    if (is !== was) problems.push(`station ${i + 1} differs:\n  was ${was}\n  is  ${is}`);
+  });
+  return problems;
+}
+
+test('R059: the first 25 stations equal the pre-move timeline fixture (whitespace-normalised)', () => {
+  const fixture = read('tests/unit/fixtures/about-timeline-ef959f5b.html');
+  assert.deepEqual(timelineProblems(html, fixture), []);
+  const swap = (s, from, to) => {
+    assert.ok(s.includes(from), `${from} is rendered`);
+    return s.replace(from, to);
+  };
+  // mutations: a changed title, a dropped attribute, a changed word and a reordered pair fail
+  assert.equal(timelineProblems(swap(html, '<strong>Plan</strong>', '<strong>Plan.</strong>'),
+    fixture).length, 1);
+  assert.equal(timelineProblems(swap(html, ' data-osc-release="1.0"', ''), fixture).length, 1);
+  assert.equal(timelineProblems(swap(html, 'tagged v1.0.0', 'tagged v1.0.1'), fixture).length, 1);
+  const ol = html.indexOf('<ol class="osc-about-timeline"');
+  const items = html.slice(ol).split('<li ');
+  const reordered = html.slice(0, ol)
+    + [items[0], items[2], items[1], ...items.slice(3)].join('<li ');
+  assert.ok(timelineProblems(reordered, fixture).length >= 1);
+});

@@ -21,3 +21,18 @@ validation:
 evidence_required:
   - "verified"
 created_at: 2026-11-24
+started_at: 2026-12-15T11:15:02Z
+started_event: sha256:28e2360d33baca567dd0b2d748eb82edee192ed919a13beaff67da5fd630a33f
+updated_at: 2026-12-15T11:16:57Z
+verified_at: 2026-12-15T11:15:44Z
+verified_event: sha256:473a54a3ddd5534872d4373c0d3c551e03ca94ed0fc172b09994a75c47709db1
+completed_at: 2026-12-15T11:16:57Z
+completed_event: sha256:2823d43d4267b59ca658286d719712a349d6e20be16884cbecfcd9b5c4a521c3
+evidence:
+  - covers: "verified"
+    type: ci
+    command: "node tests/browser/navigation.cjs (U133 leave-policy checks); node --test tests/unit/leave-policy.test.mjs (CI browser legs of #651)"
+    result: "Landed by #651 (train 2026-11-24 one-instrument), main a2db2e57d; still on main and served: Pages run 49397031868 for da858e1e0 (deploy and Public smoke chromium/firefox/webkit green), the page serves e25702104 today. tests/browser/navigation.cjs proves an armed Synth with a held note keeps sounding across a place change while the strip names and stops it, and that a running measurement stops on leaving Měření; three engines in CI."
+    artifact: "https://github.com/korczis/oscilla/pull/651"
+    commit: e25702104a8851ed4461e033c8dbd0aeddd37658
+    recorded_at: 2026-12-15T11:16:40Z

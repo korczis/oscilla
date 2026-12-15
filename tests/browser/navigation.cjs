@@ -22,7 +22,7 @@
 //                     no notification is raised, a changed instrument setting and unsaved Studio
 //                     changes survive Back / Forward, and the guard asks nothing for them; a
 //                     reload reopens the workspace the address names
-//   open-every-workspace  a fresh page at `#m=<id>` opens each of the thirteen workspaces; the
+//   open-every-workspace  a fresh page at `#m=<id>` opens each workspace of the registry; the
 //                     Experiments list loads, About sets its title
 //   hashchange-mode   a hash set after load moves the workspace AND the V1 mode together
 //                     (`m=learn` → Learn, `m=dual` → Synthesis/dual, `m=sweep` → Playground/sweep)

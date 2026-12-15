@@ -13,7 +13,7 @@ import {
 } from '../../src/js/ui/navigation.js';
 import { createMemoryStore, observeMemoryStore } from '../../src/js/experiments/store.js';
 import { WORKSPACES } from '../../src/js/ui/app.js';
-import { NAV_TREE } from '../../src/js/ui/shell.js';
+import { NAV_TREE, WORKSPACE_IDS } from '../../src/js/ui/shell.js';
 import { collectUnsaved, createUnsavedGuard } from '../../src/js/ui/unsaved.js';
 import { decodeHash, serializeHash } from '../../src/js/core/url-state.js';
 import { decodeStudioLink } from '../../src/js/core/url-state-studio.js';
@@ -207,6 +207,21 @@ test('every nav item links to its workspace address (a new tab opens it)', () =>
   const ids = NAV_TREE.flatMap((e) => (e.kind === 'group' ? e.items : [e])).map((w) => w.id);
   assert.deepEqual([...ids].sort(), [...WORKSPACES].sort());
   for (const id of ids) assert.equal(routeOfHash(`#m=${id}`).workspace, id);
+});
+
+test('the browser suites open the registry\'s workspaces, never a typed list (U077)', () => {
+  assert.deepEqual([...WORKSPACE_IDS], [...WORKSPACES], 'WORKSPACES is the registry');
+  for (const file of ['navigation.cjs', 'first-screen.cjs']) {
+    const src = readFileSync(new URL(`../browser/${file}`, import.meta.url), 'utf8');
+    assert.match(src, /WORKSPACE_IDS/, `${file} imports WORKSPACE_IDS from ui/shell.js`);
+    assert.match(src, /require\('\.\.\/\.\.\/src\/js\/ui\/shell\.js'\)/, `${file} requires the registry`);
+    // A typed copy is a quoted-id array naming eight or more workspaces at once (the old 12-id list).
+    for (const m of src.matchAll(/\[((?:\s*'[a-z]+'\s*,?){8,})\]/g)) {
+      const named = [...m[1].matchAll(/'([a-z]+)'/g)].map((x) => x[1]);
+      const hits = named.filter((n) => WORKSPACE_IDS.includes(n));
+      assert.ok(hits.length < 8, `${file} types a workspace list: ${hits}`);
+    }
+  }
 });
 
 test('the memory store says what it holds, and an observer hears every write', async () => {
