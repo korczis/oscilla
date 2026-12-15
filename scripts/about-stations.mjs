@@ -227,10 +227,13 @@ const git = (root, ...args) => execFileSync('git', args, { cwd: root, encoding: 
  *  stamp Z and a CET Mac +01:00 on the same timeline (#460 review F3). */
 export const STATION_ZONE = 'Europe/Prague';
 
-/** HEAD as a station names it: its 7-character id and its committer date with offset. */
+/** HEAD as a station names it: its 7-character id and its committer date with offset.
+ *  A zero offset is written `Z` whatever git prints: git 2.45+ writes `Z` for UTC, older
+ *  git (2.43 on Ubuntu 24.04) `+00:00`, and one timeline must not depend on the host's git. */
 export function headStamp(root = ROOT, zone = STATION_ZONE, rev = 'HEAD') {
   const datetime = execFileSync('git', ['show', '-s', '--format=%cd', '--date=iso-strict-local',
-    rev], { cwd: root, encoding: 'utf8', env: { ...process.env, TZ: zone } }).trim();
+    rev], { cwd: root, encoding: 'utf8', env: { ...process.env, TZ: zone } }).trim()
+    .replace(/[+-]00:00$/, 'Z');
   return { commit: git(root, 'rev-parse', '--short=7', rev), datetime };
 }
 

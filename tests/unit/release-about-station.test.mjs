@@ -183,9 +183,12 @@ test('the stamp writes the station zone on a UTC host too (#460 review F3)', (t)
   writeFileSync(path.join(dir, 'x'), 'x\n');
   git('add', '-A');
   git('commit', '-q', '-m', 'x');
-  assert.equal(git('show', '-s', '--format=%cI', 'HEAD'), '2026-07-01T12:00:00Z', 'a UTC host');
+  // git 2.45+ prints Z for a zero offset, git 2.43 +00:00: either is a UTC host.
+  assert.match(git('show', '-s', '--format=%cI', 'HEAD'), /^2026-07-01T12:00:00(Z|\+00:00)$/,
+    'a UTC host');
   assert.equal(headStamp(dir).datetime, '2026-07-01T14:00:00+02:00', 'summer time in Prague');
-  assert.equal(headStamp(dir, 'UTC').datetime, '2026-07-01T12:00:00Z', 'git writes Z for UTC');
+  assert.equal(headStamp(dir, 'UTC').datetime, '2026-07-01T12:00:00Z',
+    'a zero offset is written Z, whatever the git version prints');
 });
 
 // ------------------------------------------------- R032 --check-station: the release commit
