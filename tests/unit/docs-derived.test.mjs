@@ -29,7 +29,12 @@
 //   - CLAUDE.md and AGENTS.md (H006): a status they state for the ADRs as a whole ("all
 //     `proposed`") is every ADR's front-matter status; README.md's Studio "Not yet built" list
 //     and the Studio user guide's "Not built yet" sentence name no feature whose unit test
-//     exists and runs in `npm test` (minimap, timeline pinch).
+//     exists and runs in `npm test` (minimap, timeline pinch);
+//   - CLAUDE.md (E048): what `release:prepare` runs is CI_PREPARE_COMMANDS
+//     (scripts/release-prepare.mjs): its command line names that plan's check step (the last
+//     `npm run`, `verify`) and calls it no gate, and a sentence saying `release:prepare` needs
+//     a quiet machine names `--local-gate`, since only GATE_COMMANDS reach the browser suites
+//     whose load gate waits for one (package.json's `test:browser`).
 //   node --test tests/unit/docs-derived.test.mjs
 
 import test from 'node:test';
@@ -51,6 +56,7 @@ import { MAX_AGE_HOURS } from '../../scripts/release-cadence.mjs';
 import { RECORD_WINDOW_HOURS } from '../../scripts/release-record.mjs';
 import { STUCK_AFTER_MIN } from '../../scripts/release-publish.mjs';
 import { VENDOR_SCRIPTS } from '../../scripts/build-config.mjs';
+import { CI_PREPARE_COMMANDS } from '../../scripts/release-prepare.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (rel) => readFileSync(path.join(ROOT, rel), 'utf8');
@@ -559,4 +565,90 @@ test('H006 mutation: a shipped feature put back in the user guide\'s sentence is
     + '  timeline. A link opens a shipped template only.');
   assert.deepEqual(items, ['a minimap', 'node groups', 'pinch zoom on the timeline']);
   assert.equal(shippedButListed(items).length, 2);
+});
+
+// E048: CLAUDE.md's description of release:prepare is held to CI_PREPARE_COMMANDS.
+
+/** Every package.json script `name` reaches through `npm run <x>`, itself included. */
+export function npmReaches(name, scripts, seen = new Set()) {
+  if (seen.has(name)) return seen;
+  seen.add(name);
+  for (const m of String(scripts[name] || '').matchAll(/npm run ([\w:.-]+)/g)) {
+    npmReaches(m[1], scripts, seen);
+  }
+  return seen;
+}
+
+/** The `npm run` scripts of a release-prepare command plan, in order. */
+const npmRunsOf = (commands) => commands
+  .filter(([c, a]) => c === 'npm' && a[0] === 'run').map(([, a]) => a[1]);
+
+/**
+ * Where CLAUDE.md's text parts from a release:prepare plan: [] when it agrees. The command
+ * line `npm run release:prepare  # ...` must name the plan's check step (its last
+ * `npm run`) before any parenthesis, and say "gate" there only when that step is
+ * `release-gate`; a sentence that says `release:prepare` needs a quiet machine must name
+ * `--local-gate` unless the plan itself reaches the browser suites (`test:browser`).
+ */
+export function releasePrepareDocProblems(text, commands, scripts, file = 'CLAUDE.md') {
+  const problems = [];
+  const runs = npmRunsOf(commands);
+  const check = runs[runs.length - 1];
+  const reachesBrowser = runs.some((r) => npmReaches(r, scripts).has('test:browser'));
+  const lines = text.split('\n');
+  lines.forEach((line, i) => {
+    const m = line.match(/^npm run release:prepare\s+#\s*(.*)$/);
+    if (!m) return;
+    const said = m[1].split('(')[0];
+    if (!new RegExp(`\\b${check}\\b`).test(said)) {
+      problems.push(`${file}:${i + 1}: release:prepare runs \`npm run ${check}\` `
+        + `(CI_PREPARE_COMMANDS), the line does not say so: "${said.trim()}"`);
+    }
+    if (check !== 'release-gate' && /\bgate\b/.test(said)) {
+      problems.push(`${file}:${i + 1}: release:prepare runs no gate without --local-gate, `
+        + `the line says one: "${said.trim()}"`);
+    }
+  });
+  if (!reachesBrowser) {
+    for (const q of text.matchAll(/quiet\s+machine/g)) {
+      const start = text.slice(0, q.index).search(/[^.]*$/);
+      const endAt = text.slice(q.index).search(/\.\s/);
+      const sentence = flat(text.slice(start, endAt < 0 ? undefined : q.index + endAt + 1));
+      if (/release:prepare/.test(sentence) && !/--local-gate/.test(sentence)) {
+        const line = text.slice(0, q.index).split('\n').length;
+        problems.push(`${file}:${line}: release:prepare runs no browser suite without `
+          + `--local-gate (CI_PREPARE_COMMANDS), so it needs no quiet machine: "${sentence.trim()}"`);
+      }
+    }
+  }
+  return problems;
+}
+
+test('E048: CLAUDE.md says what release:prepare runs: CI_PREPARE_COMMANDS, verify, no gate', () => {
+  assert.equal(npmRunsOf(CI_PREPARE_COMMANDS).at(-1), 'verify', 'the plan\'s check step');
+  assert.deepEqual(releasePrepareDocProblems(read('CLAUDE.md'), CI_PREPARE_COMMANDS,
+    PKG.scripts), []);
+});
+
+test('E048 mutation: a gate claimed, a quiet machine without --local-gate, a changed plan', () => {
+  const stale = 'so `release-gate` and `release:prepare` need a quiet machine or a stated\n'
+    + 'limit (`OSC_LOAD_MAX`).\n'
+    + 'npm run release:prepare            # clean tree -> bump once, rebuild, gate\n';
+  const found = releasePrepareDocProblems(stale, CI_PREPARE_COMMANDS, PKG.scripts);
+  assert.equal(found.length, 3, found.join('\n'));
+  assert.match(found.join('\n'), /CLAUDE\.md:3: release:prepare runs `npm run verify`/);
+  assert.match(found.join('\n'), /CLAUDE\.md:3: release:prepare runs no gate/);
+  assert.match(found.join('\n'), /CLAUDE\.md:1: release:prepare runs no browser suite/);
+  const fixed = 'so `release-gate` and `release:prepare -- --local-gate` need a quiet machine.\n'
+    + 'npm run release:prepare            # clean tree -> bump once, rebuild, verify (--local-gate:\n';
+  assert.deepEqual(releasePrepareDocProblems(fixed, CI_PREPARE_COMMANDS, PKG.scripts), []);
+  // The plan changed without the docs: release:prepare running release-gate makes the
+  // verify line wrong, and its quiet-machine claim then true without --local-gate.
+  const gatePlan = CI_PREPARE_COMMANDS.map(([c, a]) => (c === 'npm' && a[1] === 'verify'
+    ? ['npm', ['run', 'release-gate']] : [c, a]));
+  const drift = releasePrepareDocProblems(fixed, gatePlan, PKG.scripts);
+  assert.deepEqual(drift.length, 1, drift.join('\n'));
+  assert.match(drift[0], /runs `npm run release-gate`/);
+  assert.ok(npmReaches('release-gate', PKG.scripts).has('test:browser'));
+  assert.ok(!npmReaches('verify', PKG.scripts).has('test:browser'));
 });
