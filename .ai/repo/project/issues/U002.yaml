@@ -47,7 +47,7 @@ evidence:
   - covers: "verified"
     type: ci
     command: "gh pr view 274 (merge 18d04be8, ancestor of main); node --test tests/unit/about-current.test.mjs tests/unit/about-origin.test.mjs tests/unit/about.test.mjs"
-    result: "#274 merged with its gate green and reviewer verdict reviews/274.yaml; on current main 32 pass, 1 skip, 1 environmental fail (U090 reads node_modules/alpinejs, absent in this scratch worktree; unrelated to U002's criteria); fail-first proven by 2 of 3 files in #274"
-    artifact: "https://github.com/korczis/oscilla/pull/274"
+    result: "#274 (https://github.com/korczis/oscilla/pull/274) merged with its gate green and its reviewer's verdict .ai/repo/reviews/274.yaml; on main e25702104 with dependencies installed the three files give 33 pass, 0 fail, 1 skip; fail-first proven by 2 of 3 files in #274"
+    artifact: ".ai/repo/reviews/274.yaml"
     commit: e25702104a8851ed4461e033c8dbd0aeddd37658
     recorded_at: 2026-12-15T11:24:10Z
