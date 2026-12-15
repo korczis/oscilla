@@ -16,6 +16,11 @@
 //   s-sound    no cable: QWERTY A plays C4, VCO 1 at 16' and VCO 2 at 8' (peaks at 130.8 and
 //              261.6 Hz within one bin, RMS above -40 dB rel); key up: below -70 dB rel
 //   s-filter   LPF cutoff to its minimum by keyboard (Home): the energy above 2 kHz falls 12 dB+
+//   s-typed    K204 the knob's typed entry: Enter opens it; typed text and Escape change neither
+//              the knob (aria-valuenow, aria-valuetext, the visible value) nor the undo depth,
+//              return focus to the knob and never reach the page's Escape (a window listener
+//              counts none); '40k' on the 10-20000 Hz cutoff and Enter is refused with the
+//              registry's reason in the status, the value and the undo depth unchanged
 //   s-feel     the knob and choice feel (p2's W1b review): during a drag the ARIA position is the
 //              0..1000 travel; Shift mid-drag moves nothing; a double-click restores the initial
 //              value; the wheel turns the knob under the pointer, a burst one undo entry;
@@ -1012,6 +1017,69 @@ function defineChecks() {
       && cancel.after === cancel.before && !cancel.pending && cancel.touch === 'none'
       && pinch === p0 && notch !== 0 && pinchPrevented.length === 1 && pinchPrevented[0] === false;
     return { ok, start, mid, fine, disabled, wa, wb, cancel, pinch, p0, notch, pinchPrevented };
+  });
+
+  // K204: the typed entry's Escape cancels only the typing; an out-of-range value is refused.
+  def('s-typed', async ({ page }) => {
+    await face(page, 'panel');
+    const cid = 'lpf.frequency';
+    const k = knob(page, cid);
+    await k.scrollIntoViewIfNeeded();
+    const depth = () => page.evaluate(() => window.OSCILLA.studio.store.debugInfo().undoDepth);
+    const read = () => page.evaluate((id) => {
+      const el = document.querySelector(`[data-knob="${id}"]`);
+      const out = document.querySelector(`[data-value="${id}"]`);
+      return { now: el.getAttribute('aria-valuenow'), text: el.getAttribute('aria-valuetext'),
+        shown: out ? out.textContent.trim() : null,
+        focused: document.activeElement === el };
+    }, cid);
+    const status = () => page.locator('[data-osc="synth.status"]').textContent();
+    const input = page.locator('[data-osc="synth.panel"] input[type="text"]');
+    // The page's own Escape: a window listener (bubble) sees every Escape that is not stopped.
+    await page.evaluate(() => {
+      window.__escSeen = 0;
+      window.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.__escSeen += 1; });
+    });
+    const escSeen = () => page.evaluate(() => window.__escSeen);
+    const start = await read();
+    const d0 = await depth();
+    // Escape: type a different value, cancel.
+    await k.focus();
+    await page.keyboard.press('Enter');
+    await until(async () => (await input.count()) === 1 && await input.isVisible(),
+      { ms: 5000, what: 's-typed: Enter on the knob opens the typed entry' });
+    await input.fill('1234');
+    await input.press('Escape');
+    await until(async () => (await input.count()) === 0 && (await read()).focused,
+      { ms: 5000, what: 's-typed: Escape closes the entry and returns focus to the knob' });
+    const afterEsc = await read();
+    const dEsc = await depth();
+    // A sentinel Escape on the knob itself must reach the page, so a zero count above is proof
+    // of the stop, not of a dead listener.
+    await page.keyboard.press('Escape');
+    await until(async () => (await escSeen()) >= 1, { ms: 5000,
+      what: 's-typed: the page listener sees an Escape pressed outside the entry (control)' });
+    const seen = await escSeen();
+    // Out of range: refused with the parse reason, nothing changes.
+    await k.focus();
+    await page.keyboard.press('Enter');
+    await until(async () => (await input.count()) === 1, { ms: 5000,
+      what: 's-typed: Enter opens the typed entry again' });
+    const REASON = /Cutoff must be between 10 and 20000/;
+    const before = await status();
+    await input.fill('40k');
+    await input.press('Enter');
+    await until(async () => (await input.count()) === 0 && (await read()).focused
+      && REASON.test(await status()), { ms: 5000,
+      what: 's-typed: 40k is refused with the registry reason in the status' });
+    const afterBad = await read();
+    const dBad = await depth();
+    const reason = (await status()).trim();
+    const ok = !REASON.test(before) && start.now !== null && afterEsc.now === start.now && afterEsc.text === start.text
+      && afterEsc.shown === start.shown && dEsc === d0 && seen === 1
+      && afterBad.now === start.now && afterBad.text === start.text
+      && afterBad.shown === start.shown && dBad === d0;
+    return { ok, start, afterEsc, afterBad, d0, dEsc, dBad, seen, reason };
   });
 
   // K220: the two performance pads under the face (synth.pads.l.pad, synth.pads.r.scale)
