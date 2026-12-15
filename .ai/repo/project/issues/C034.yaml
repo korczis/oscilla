@@ -22,4 +22,11 @@ validation:
 evidence_required:
   - "verified"
 created_at: '2026-11-05'
-updated_at: '2026-11-05'
+updated_at: 2026-12-15T11:21:29Z
+evidence:
+  - covers: "verified"
+    type: test
+    command: "node --test tests/unit/status-play.test.mjs tests/unit/sequencer-editor.test.mjs tests/unit/output-owner.test.mjs tests/unit/output-owner-one-table.test.mjs tests/unit/c012-studio-master-level.test.mjs tests/unit/master-level-writer.test.mjs tests/unit/scope-follows-owner.test.mjs tests/unit/preflight-own-output.test.mjs tests/unit/v3-engine.test.mjs tests/unit/keys-registry.test.mjs tests/unit/shortcut-help-from-registry.test.mjs; gh run view 49397031816 (Main checks, browser gate chromium/firefox/webkit)"
+    result: "On main e2570210 (browser gate verified on its parent da858e1e): C001, C002, C012, C013, C016, K153 every acceptance criterion PASS; all 11 unit files exit 0 (5, 30, 18, 13, 12, 6, 5, 9, 28, 9, 5 passing, 0 failing); named browser checks exist in tests/browser/app.cjs, v31-studio-transport.cjs, v3-measure.cjs and the Main checks run 49397031816 is green in chromium, firefox and webkit; the five C034 findings are gone (one table in core/output-bus.js, sequencerPlaying() reads the editor, one master writer, setOutputOwner from cmp.outputOwner, outputBusy to the preflight); build:check passes. No criterion fails, so no fixing slice is named. C034 is not done: depends_on C032 is open (plan start refuses: BLOCKED, waiting on C032)."
+    commit: e25702104a8851ed4461e033c8dbd0aeddd37658
+    recorded_at: 2026-12-15T11:21:29Z
