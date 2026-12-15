@@ -139,6 +139,23 @@ export function grown(listed, history) {
   return out;
 }
 
+/**
+ * C035: every click in a browser file whose `.catch` falls back to an internal call of the app
+ * (`window.OSCILLA.app.*`), as `file:line` of the click. A dead, hidden or disabled control then
+ * passes through the fallback, so the click proves nothing. `files` is [{ f, lines }].
+ */
+export function appFallbacksOf(files) {
+  const FALLBACK = /\.click\([^;]*?\)\s*\.catch\(\s*(?:async\s*)?\([^)]*\)\s*=>[^;]*?OSCILLA\.app\b/g;
+  const out = [];
+  for (const { f, lines } of files) {
+    const text = lines.join('\n');
+    for (const m of text.matchAll(FALLBACK)) {
+      out.push(`${f}:${text.slice(0, m.index).split('\n').length}`);
+    }
+  }
+  return out;
+}
+
 function walk(dir, out = []) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
@@ -283,4 +300,24 @@ test('mutation: cutting the drive of an owner-named control is caught on the tre
     assert.ok(undrivenOf(HTML, cut).includes(key));
     assert.deepEqual(compare(undrivenOf(HTML, cut), readBaseline().undriven).unlisted, [key]);
   }
+});
+
+// ------------------------------------------------------------------------------ C035
+test('no browser click falls back to an internal call of the app when it throws (C035)', () => {
+  assert.deepEqual(appFallbacksOf(browserFiles()), [],
+    'a click whose catch calls window.OSCILLA.app passes when the control is dead, hidden or '
+    + 'disabled: click it with no fallback and assert its effect');
+});
+
+test('mutation: the fallback scan finds a click-then-app-call and spares a plain catch', () => {
+  const found = appFallbacksOf([{ f: 'x.cjs', lines: [
+    'await a();',
+    "await page.click('[data-osc=\"exp.repeat\"]', { timeout: 5000 })",
+    '  .catch(() => page.evaluate((id) => window.OSCILLA.app.experimentsRepeat(id), id));',
+  ] }]);
+  assert.deepEqual(found, ['x.cjs:2']);
+  assert.deepEqual(appFallbacksOf([{ f: 'y.cjs', lines: [
+    "await page.click('#b').catch(() => null);",
+    'await page.evaluate(() => window.OSCILLA.app.reset());',
+  ] }]), [], 'a catch that calls nothing, then an app call in its own statement');
 });

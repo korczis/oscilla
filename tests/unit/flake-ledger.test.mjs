@@ -18,7 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml } from '../../scripts/yaml-subset.mjs';
 import {
-  CAUSES, UNCLASSIFIED, browserOf, formatLedger, ledger, readAttempts, runLedger,
+  CAUSES, UNCLASSIFIED, browserOf, carriedOver, formatLedger, ledger, readAttempts, runLedger,
 } from '../../scripts/flake-ledger.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -26,30 +26,43 @@ const SCRIPT = path.join(ROOT, 'scripts', 'flake-ledger.mjs');
 
 const step = (name, conclusion) => ({ name, status: 'completed', conclusion });
 
-/** A job as GET .../attempts/{n}/jobs lists it. */
+/** A job attempt `attempt` ran, as GET .../attempts/{n}/jobs lists it: its own start. */
 function job(name, attempt, conclusion, steps = [], status = 'completed') {
   return {
-    name, run_attempt: attempt, status, conclusion,
+    id: attempt * 1000 + name.length, name, run_attempt: attempt, status, conclusion,
+    started_at: `2026-12-14T1${attempt}:${String(name.length % 60).padStart(2, '0')}:00Z`,
     html_url: `https://github.com/o/r/actions/runs/7/job/${attempt}${name.length}`, steps,
   };
 }
 
+/**
+ * The copy of `earlier` a re-run lists under attempt `attempt` without running it, as GitHub
+ * really reports it (E051, run 49357030099): a new id and that attempt's run_attempt, the
+ * earlier copy's conclusion, steps and started_at.
+ */
+function carry(earlier, attempt) {
+  return { ...earlier, id: earlier.id + attempt * 100000, run_attempt: attempt,
+    html_url: `${earlier.html_url}-carried-${attempt}` };
+}
+
 const ENGINE = 'V1 engine checks against the V2 engine';
+const FIRST = [
+  job('unit, build, artifact rules', 1, 'success'),
+  job('V1 engine (firefox)', 1, 'failure',
+    [step('Install the browser', 'success'), step(ENGINE, 'failure')]),
+  job('V1 engine (chromium)', 1, 'success'),
+  job('V1 engine (webkit)', 1, 'success'),
+  job('gate', 1, 'failure', [step('Every release-gate job passed', 'failure')]),
+];
 const FAILED_FIRST = {
-  1: [
-    job('unit, build, artifact rules', 1, 'success'),
-    job('V1 engine (firefox)', 1, 'failure',
-      [step('Install the browser', 'success'), step(ENGINE, 'failure')]),
-    job('V1 engine (chromium)', 1, 'success'),
-    job('V1 engine (webkit)', 1, 'success'),
-    job('gate', 1, 'failure', [step('Every release-gate job passed', 'failure')]),
-  ],
+  1: FIRST,
   2: [
-    // A re-run of the failed jobs lists the jobs it carried over with their earlier attempt.
-    job('unit, build, artifact rules', 1, 'success'),
+    // A re-run of the failed jobs lists the jobs it carried over under attempt 2, new ids,
+    // their attempt-1 started_at (E051).
+    carry(FIRST[0], 2),
     job('V1 engine (firefox)', 2, 'success',
       [step('Install the browser', 'success'), step(ENGINE, 'success')]),
-    job('V1 engine (chromium)', 1, 'success'),
+    carry(FIRST[2], 2),
     // A re-run of all jobs runs this one again: it passed on both attempts, so it is no flake.
     job('V1 engine (webkit)', 2, 'success'),
     job('gate', 2, null, [], 'in_progress'),
@@ -89,10 +102,12 @@ test('a job is judged against its own last earlier run, so a pass is recorded on
   };
   assert.equal(ledger({ attempts: failPassPass, current: 2 }).length, 1);
   assert.deepEqual(ledger({ attempts: failPassPass, current: 3 }), []);
-  // Carried over by attempt 2 (listed with run_attempt 1), its last earlier run is attempt 1.
+  // Carried over by attempt 2 (listed under attempt 2 with its attempt-1 start), its last
+  // earlier run is attempt 1.
+  const failedOnce = job('suites (webkit)', 1, 'failure', [step('DSP suite', 'failure')]);
   const carried = {
-    1: [job('suites (webkit)', 1, 'failure', [step('DSP suite', 'failure')])],
-    2: [job('suites (webkit)', 1, 'failure', [step('DSP suite', 'failure')])],
+    1: [failedOnce],
+    2: [carry(failedOnce, 2)],
     3: [job('suites (webkit)', 3, 'success')],
   };
   const [c] = ledger({ attempts: carried, current: 3 });
@@ -113,15 +128,17 @@ test('a first attempt has no ledger', () => {
 });
 
 test('a carried-over job, one still failing and the running gate are no entry', () => {
+  const passed = job('carried', 1, 'success');
   const attempts = {
     1: [
-      job('carried', 1, 'failure'),
+      passed,
       job('still failing (webkit)', 1, 'failure', [step('suite', 'failure')]),
       job('gate', 1, 'failure'),
     ],
     2: [
-      // Listed as a success of attempt 1: it did not run again, so it did not pass on retry.
-      { ...job('carried', 1, 'success') },
+      // Carried over as GitHub lists it: a success under attempt 2 with its attempt-1 start.
+      // It did not run again, so it did not pass on retry.
+      carry(passed, 2),
       job('still failing (webkit)', 2, 'failure', [step('suite', 'failure')]),
       job('gate', 2, null, [], 'in_progress'),
     ],
@@ -153,6 +170,73 @@ test('a skipped job is no failure: a path-gated skip before or after a run is no
     3: [job('suites (webkit)', 3, 'success')],
   };
   assert.deepEqual(ledger({ attempts: between, current: 3 }), []);
+});
+
+// GitHub's real shape of a re-run (E051), trimmed from GET .../runs/49357030099/attempts/{1,2,3}
+// /jobs (#656, 2026-12-14): every job is listed under each attempt with that attempt's
+// run_attempt and a new id; a carried-over job keeps its attempt-1 started_at and conclusion,
+// a re-run job has a new started_at. Attempt 3's webkit leg was still running when read
+// (conclusion null); here it passes.
+const real = (id, attempt, name, conclusion, startedAt) => ({
+  id, name, run_attempt: attempt, status: 'completed', conclusion, started_at: startedAt,
+  html_url: `https://github.com/korczis/oscilla/actions/runs/49357030099/job/${id}`, steps: [],
+});
+const UNIT = 'unit, build, artifact rules';
+const CHROMIUM = 'Browser leg 2 (chromium)';
+const WEBKIT = 'Browser leg 2 (webkit)';
+const RUN_49357030099 = {
+  1: [
+    real(151893543630, 1, UNIT, 'success', '2026-12-14T18:39:28Z'),
+    real(151893747927, 1, CHROMIUM, 'success', '2026-12-14T19:06:08Z'),
+    real(151893747926, 1, WEBKIT, 'failure', '2026-12-14T18:59:20Z'),
+    real(151989354732, 1, 'gate', 'failure', '2026-12-14T20:22:00Z'),
+  ],
+  2: [
+    real(151991063304, 2, UNIT, 'success', '2026-12-14T18:39:28Z'),
+    real(151990948500, 2, CHROMIUM, 'success', '2026-12-14T19:06:08Z'),
+    real(151990945923, 2, WEBKIT, 'failure', '2026-12-14T20:39:18Z'),
+    real(152044967160, 2, 'gate', 'failure', '2026-12-14T21:39:28Z'),
+  ],
+  3: [
+    real(152046689161, 3, UNIT, 'success', '2026-12-14T18:39:28Z'),
+    real(152046582336, 3, CHROMIUM, 'success', '2026-12-14T19:06:08Z'),
+    real(152046578322, 3, WEBKIT, 'success', '2026-12-14T21:41:37Z'),
+  ],
+};
+
+test('GitHub\'s real re-run shape: a carried copy is told by its start, not its run_attempt', () => {
+  const a = RUN_49357030099;
+  // Every listed job carries its own attempt's run_attempt, carried or not.
+  for (const n of [1, 2, 3]) assert.ok(a[n].every((j) => j.run_attempt === n));
+  assert.deepEqual(a[2].map((j) => carriedOver(a, 2, j)), [true, true, false, false]);
+  assert.deepEqual(a[3].map((j) => carriedOver(a, 3, j)), [true, true, false]);
+  assert.equal(carriedOver(a, 1, a[1][0]), false);
+  // The webkit leg failed on attempts 1 and 2 (both runs of their own) and passed on 3.
+  assert.deepEqual(ledger({ attempts: a, current: 2 }), []);
+  const [e] = ledger({ attempts: a, current: 3 });
+  assert.equal(e.job, WEBKIT);
+  assert.deepEqual(e.failedAttempts, [1, 2]);
+  assert.deepEqual([e.earlier.attempt, e.earlier.url],
+    [2, 'https://github.com/korczis/oscilla/actions/runs/49357030099/job/151990945923']);
+});
+
+test('a failure carried over by a re-run of another job is counted once (E051)', () => {
+  // "Re-run this job" on B: attempt 2 runs B again and carries A's failure over under
+  // attempt 2 (a new id, its attempt-1 start); attempt 3 runs A again and it passes.
+  const a1 = real(1, 1, 'A (webkit)', 'failure', '2026-12-14T18:00:00Z');
+  const b1 = real(2, 1, 'B (firefox)', 'failure', '2026-12-14T18:00:05Z');
+  const b2 = real(4, 2, 'B (firefox)', 'success', '2026-12-14T19:00:00Z');
+  const attempts = {
+    1: [a1, b1],
+    2: [{ ...a1, id: 3, run_attempt: 2, html_url: `${a1.html_url}-2` }, b2],
+    3: [real(5, 3, 'A (webkit)', 'success', '2026-12-14T20:00:00Z'),
+      { ...b2, id: 6, run_attempt: 3, html_url: `${b2.html_url}-3` }],
+  };
+  const second = ledger({ attempts, current: 2 });
+  assert.deepEqual(second.map((e) => [e.job, e.failedAttempts]), [['B (firefox)', [1]]]);
+  const third = ledger({ attempts, current: 3 });
+  assert.deepEqual(third.map((e) => [e.job, e.failedAttempts]), [['A (webkit)', [1]]]);
+  assert.deepEqual([third[0].earlier.attempt, third[0].earlier.url], [1, a1.html_url]);
 });
 
 test('a timed-out job is a failure; two failed attempts before the pass are both named', () => {
