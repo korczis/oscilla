@@ -27,8 +27,9 @@
 //                           (new experiment, repeatOf), 0 engine and io nodes, sources, captures
 //                           and ports afterwards
 //   abort-stages            abort in PREFLIGHT, NOISE_CHECK, ARMED, MEASURING and ANALYZING via
-//                           Escape, STOP, page hide and leaving the workspace: ABORTED, the
-//                           stopped announcement, 0 nodes/sources/captures/ports after
+//                           Escape, STOP, page hide, a hidden page (visibilitychange) and leaving
+//                           the workspace: ABORTED, the stopped announcement, 0 nodes/sources/
+//                           captures/ports after
 //   output-exclusive        the instrument cannot play while a measurement owns the output
 //   fake-mic                (chromium, firefox) permission + setup check on the real capture io,
 //                           applied constraints read back, every track stopped after reset
@@ -39,7 +40,8 @@
 //                           at 10*log10(0.1^2/2) = -23.01 dB +/- 1 dB (the spectrum.js
 //                           mean-square scale), the FFT peak bin sits at 1 kHz; averaging,
 //                           peak hold, freeze, the rtaResult snapshot IDs; STOP, Escape,
-//                           leaving the tab, leaving the workspace and page hide each stop it
+//                           leaving the tab, leaving the workspace, page hide and a hidden page
+//                           (visibilitychange) each stop it
 //                           with 0 nodes and tracks; a setup check takes the input from it
 //                           (exclusive); no "SPL" without a level calibration.
 //                           (webkit: no fake device) the start is refused with the browser's
@@ -579,11 +581,21 @@ function defineChecks(fixtures) {
       escape: () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })),
       stop: () => document.getElementById('osc-measure-stop').click(),
       hide: () => window.dispatchEvent(new Event('pagehide')),
+      // T035: the page turns hidden (document.hidden shadowed as app.cjs does), then the event.
+      visibility: () => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      },
       workspace: () => window.OSCILLA.app.setWorkspace('experiments'),
     };
+    const unshadow = () => page.evaluate(() => {
+      delete document.hidden;
+      delete document.visibilityState;
+    });
     const cases = [['PREFLIGHT', 'stop'], ['NOISE_CHECK', 'escape'], ['ARMED', 'stop'],
-      ['MEASURING', 'escape'], ['MEASURING', 'hide'], ['ANALYZING', 'escape'],
-      ['MEASURING', 'workspace']];
+      ['MEASURING', 'escape'], ['MEASURING', 'hide'], ['MEASURING', 'visibility'],
+      ['ANALYZING', 'escape'], ['MEASURING', 'workspace']];
     const out = [];
     const terminal = ['IDLE', 'COMPLETE', 'INVALID', 'ABORTED', 'ERROR'];
     for (const [stage, via] of cases) {
@@ -618,6 +630,7 @@ function defineChecks(fixtures) {
         const e = window.OSCILLA.measure.engine;
         if (e && ['ABORTED', 'COMPLETE', 'INVALID', 'ERROR'].includes(e.state)) e.reset();
       });
+      await unshadow();
     }
     const ok = out.every((r) => r.hit === true && r.end === 'ABORTED' && r.zero && r.stopped);
     return { ok, cases: out };
@@ -811,8 +824,15 @@ function defineChecks(fixtures) {
       tab: () => page.click('[data-osc="measure.tab"][data-value="response"]'),
       workspace: () => H.workspace(page, 'experiments'),
       pagehide: () => page.evaluate(() => window.dispatchEvent(new Event('pagehide'))),
+      // T035: a hidden page (document.hidden shadowed, as app.cjs does) stops it too.
+      visibility: () => page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }),
     };
     for (const [k, fn] of Object.entries(how)) {
+      await page.evaluate(() => { delete document.hidden; delete document.visibilityState; });
       await H.workspace(page, 'measure');
       await page.click('[data-osc="measure.tab"][data-value="rta"]');
       if ((await ui()).running) await page.click('[data-osc="measure.rtaLive"]'); // stop first
@@ -824,6 +844,7 @@ function defineChecks(fixtures) {
       const u = await ui();
       res.stops[k] = { on: !!on, zero: idle(c), running: u.running, counts: c };
     }
+    await page.evaluate(() => { delete document.hidden; delete document.visibilityState; });
     // Exclusive: a setup check takes the input from the live RTA (one input, one owner).
     await H.workspace(page, 'measure');
     await page.click('[data-osc="measure.tab"][data-value="rta"]');
