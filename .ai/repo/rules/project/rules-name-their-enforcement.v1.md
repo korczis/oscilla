@@ -81,6 +81,13 @@ has to resolve to something that runs.
   a blocking rule resting on `reviewed_because`; an index with a row removed, a stale class
   or an extra row; a bootstrap naming a rule that does not exist; and the Pages workflow
   without its smoke step, or with the step left in a trailing comment.
+- "every blocking rule names a mutation or fixture test, or sits in the shrinking allowance"
+  reads `tests/unit/rule-mutation-allowance.json`: each active blocking rule has a `proofs`
+  entry (a unit test file CI runs and a test title in it, of kind mutation or fixture) or an
+  `allowance` entry with the proof it owes; "the allowance only shrinks against the history
+  of its file" refuses an entry an earlier commit of the file did not hold. Mutation tests
+  beside them: a rule with no proof, a live-tree proof, a missing title or file, an entry
+  without a reason or beside a proof, and a grown allowance.
 - The same file's V272 D8 check, which is not this rule's, reads
   `.ai/repo/knowledge/adr-exemptions.yaml`: the ADRs that add no capability of the page, each
   with its reason (E055). It is named here, where the knowledge test's inputs are, so that a
