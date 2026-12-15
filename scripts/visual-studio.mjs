@@ -32,6 +32,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { LAUNCH_ARGS } from './visual-launch.mjs';
 import { MAX_MISMATCH_PCT } from './visual-limits.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -198,7 +199,7 @@ async function main() {
       + VIEWS.map((v) => v.id).join(', '));
   }
   mkdirSync(OUT, { recursive: true });
-  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+  const browser = await chromium.launch({ args: [...LAUNCH_ARGS] });
   const version = browser.version();
   const meta = existsSync(META_FILE) ? JSON.parse(readFileSync(META_FILE, 'utf8'))
     : { schema: 1, environments: {} };

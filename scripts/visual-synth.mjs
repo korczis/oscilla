@@ -70,6 +70,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, 
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { LAUNCH_ARGS } from './visual-launch.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const requireHere = createRequire(import.meta.url);
@@ -936,7 +937,7 @@ async function main(argv) {
   if (opts.refused.length) throw new Error(opts.refused.join('; '));
   const { chromium } = requireHere('playwright');
   mkdirSync(opts.out, { recursive: true });
-  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+  const browser = await chromium.launch({ args: [...LAUNCH_ARGS] });
   const version = browser.version();
   let result;
   try {
