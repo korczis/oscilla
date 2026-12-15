@@ -324,12 +324,46 @@ const H = {
    * is deterministic, so a run that is not COMPLETE is a defect and fails the check with its
    * reasons (Firefox once replayed the limiter's look-ahead line at the next onset, which made
    * the run after an abort INVALID: audio-engine.js feedLimiter).
+   *
+   * A run that does not end within RUN_MS answers { state: 'TIMEOUT', ... } instead of throwing
+   * (E077): the states it went through with the audio clock at each, where it stood, the
+   * AudioContext's state and clock, the alerts (a refused start says so there) and the capture
+   * diagnostics, the most telling first (the printed detail is cut at 900 characters).
    */
   run: async (page, start) => {
+    await page.evaluate(() => {
+      if (window.__oscRunWatch) clearInterval(window.__oscRunWatch);
+      const log = [];
+      window.__oscRunLog = log;
+      const t0 = performance.now();
+      let last = null;
+      window.__oscRunWatch = setInterval(() => {
+        const s = window.OSCILLA.measure.state;
+        if (s === last) return;
+        last = s;
+        let t = null;
+        try { t = window.OSCILLA.engine.snapshot().time; } catch { /* no engine yet */ }
+        const a = t === null ? '-' : t.toFixed(2);
+        log.push(`${s}@${Math.round(performance.now() - t0)}ms/a${a}`);
+      }, 20);
+    });
     await start();
-    await H.waitState(page, ['COMPLETE', 'INVALID', 'ERROR', 'ABORTED']);
-    return page.evaluate(() => {
+    const ended = await H.waitState(page, ['COMPLETE', 'INVALID', 'ERROR', 'ABORTED'])
+      .then(() => true, () => false);
+    return page.evaluate((done) => {
+      clearInterval(window.__oscRunWatch);
       const m = window.OSCILLA.measure;
+      if (!done) {
+        const ctx = window.OSCILLA.engine && window.OSCILLA.engine.ctx;
+        let t = null;
+        try { t = window.OSCILLA.engine.snapshot().time; } catch { /* no engine */ }
+        return { state: 'TIMEOUT', at: m.state, states: (window.__oscRunLog || []).slice(-12),
+          ctx: ctx ? `${ctx.state}@${ctx.currentTime.toFixed(2)}` : null, audio: t,
+          hidden: document.hidden, workspace: window.OSCILLA.app.workspace,
+          alerts: (window.OSCILLA.app.alerts || []).map((a) => `${a.title}: ${a.message || ''}`)
+            .slice(0, 3),
+          diag: m.io && m.io.diagnostics ? m.io.diagnostics() : null };
+      }
       const res = m.result;
       const out = { state: m.state,
         reasons: res ? (res.reasons || []).filter((x) => x.severity !== 'ok')
@@ -340,7 +374,7 @@ const H = {
         out.diag = m.io && m.io.diagnostics ? m.io.diagnostics() : null;
       }
       return out;
-    });
+    }, ended);
   },
   /**
    * Wait for MEASURE's save to finish; on a timeout, say what the page was in: whether it
@@ -1833,7 +1867,8 @@ function defineChecks(fixtures) {
     res.run1 = await runDef();
     res.run2 = await runDef();
     if (typeof res.run1 !== 'string' || typeof res.run2 !== 'string') {
-      return { ok: false, failed: ['runs'], ...res };
+      // The runs first: the printed detail is cut at 900 characters (E077).
+      return { ok: false, failed: ['runs'], run1: res.run1, run2: res.run2, ...res };
     }
     res.ref1 = await ref(res.run1);
     res.ref2 = await ref(res.run2);
@@ -1848,7 +1883,9 @@ function defineChecks(fixtures) {
     res.edited = await H.until(defs, (d) => d.some((x) => x.id === def.id && x.versions === 2),
       5000);
     res.run3 = await runDef();
-    if (typeof res.run3 !== 'string') return { ok: false, failed: ['run3'], ...res };
+    if (typeof res.run3 !== 'string') {
+      return { ok: false, failed: ['run3'], run3: res.run3, ...res };
+    }
     res.ref3 = await ref(res.run3);
     await H.workspace(page, 'experiments');
     res.meta = await app((sel) => document.querySelector(`${sel} .osc-x-meta`).textContent, row);
