@@ -8,6 +8,11 @@
 # at its defaults, and `deny_unknown` — a key not listed below is observed and trusted for
 # nothing. The worktrees of one machine share that machine's key. `trust.allow` holds
 # Ed25519 public keys, never a secret: `majordomus mesh identity` prints a machine's.
+#
+# This repository is public, so it names no address and no host: rendezvous endpoints, where a
+# machine needs them, are that machine's own business and are never committed here. Machines
+# find each other by multicast on the local segment and by the Tailscale provider, which asks
+# every online tailnet peer at :8791 with no address written here.
 schema: mesh/v1
 kind: mesh-declaration
 id: oscilla
@@ -21,27 +26,17 @@ multicast:
 broadcast:
   mode: disabled
 rendezvous:
-  endpoints:
-    - http://192.168.100.30:8791
-    - http://100.92.246.32:8791
-    - http://192.168.100.10:8791
-    - http://100.65.22.118:8791
-    - http://100.120.245.51:8791
-    - http://100.108.237.68:8791
-    - http://100.122.140.61:8791
-    # proton (320fa1cb): tailnet (its LAN address is a DHCP lease)
-    - http://100.111.146.102:8791
+  endpoints: []
   interval_seconds: 30
 tailscale:
   enabled: true
 trust:
   policy: deny_unknown
   allow:
-    - 946e8aa593fe16c58d5eb43493338810896cd10bc6bdd44ffa8e9bfebd37ca1f  # 641bdb94 MacBook Pro
-    - 3f7b357805aa15ecdb3c1ace7e7ac02de263e3d0def8aafda9ad280d3af7c813  # 5d81b5c9 second MacBook Pro
-    - aaadec268d02d8d43bfa3c3a7a5aacf8f3d80308fcbc513913f5d74d079621f7  # aaba18ea iMac (imac-4)
-    - f945cae627707f2df99d292285414e40635e2baa5ae3b1a5243ab854334fe6e9  # 9d652b2c jetson (hub)
-    - 7cf4caea612d67ac8b75ea090acd8a9d1c0051d53aac3fcfd18ee59ca8aedf4c  # 25c9758f lundra (hub)
-    - d4b457524f3a53df3ed708730f67bcab621b58d13e3ea9364c31e0a6abecadb2  # 9bf817d5 rpi4 (hub)
-    # 320fa1cb proton, the owner's server (Linux x86_64, hub)
-    - 0e60f3468013c4da59e46c63d917f17982dd05daf59cb1b2a5e03f7fb6303999
+    - 946e8aa593fe16c58d5eb43493338810896cd10bc6bdd44ffa8e9bfebd37ca1f  # node 641bdb94
+    - 3f7b357805aa15ecdb3c1ace7e7ac02de263e3d0def8aafda9ad280d3af7c813  # node 5d81b5c9
+    - aaadec268d02d8d43bfa3c3a7a5aacf8f3d80308fcbc513913f5d74d079621f7  # node aaba18ea
+    - f945cae627707f2df99d292285414e40635e2baa5ae3b1a5243ab854334fe6e9  # node 9d652b2c
+    - 7cf4caea612d67ac8b75ea090acd8a9d1c0051d53aac3fcfd18ee59ca8aedf4c  # node 25c9758f
+    - d4b457524f3a53df3ed708730f67bcab621b58d13e3ea9364c31e0a6abecadb2  # node 9bf817d5
+    - 0e60f3468013c4da59e46c63d917f17982dd05daf59cb1b2a5e03f7fb6303999  # node 320fa1cb
