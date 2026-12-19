@@ -22,3 +22,18 @@ validation:
 evidence_required:
   - "verified"
 created_at: 2026-11-24
+started_at: 2026-12-14T20:28:36Z
+started_event: sha256:520b6db4e6bb2a8349be1cda550424e77d0646624b5de56c35443d4470d9c473
+updated_at: 2026-12-14T20:29:48Z
+verified_at: 2026-12-14T20:29:06Z
+verified_event: sha256:236dd4d8f1a662b79556ff93ed0d16a7993cc6865e364fa76e936350ccf64f83
+completed_at: 2026-12-14T20:29:48Z
+completed_event: sha256:aa8f5e96a131ab6f2d02691ab47a9fe88124015dfdbf023afaa966b6223489da
+evidence:
+  - covers: "verified"
+    type: ci
+    command: "node --test tests/unit/menu-escape.test.mjs; node tests/browser/navigation.cjs --only escape-menu-keeps-sound (CI browser legs of #654)"
+    result: "Landed on main with #654 (2efcf2bff), whose branch carried the train commit 9db92580f (U123 U125 U126 U128 U133); served by Pages (index.html commit 2efcf2bff, run 49325587780: deploy and Public smoke chromium/firefox/webkit green). Escape with the More menu open closes it and gives focus back to its button while a latched tone sounds on; a second Escape stops it (escape-menu-keeps-sound, all three engines in #654's CI); menu-escape.test.mjs holds the decision."
+    artifact: "https://github.com/korczis/oscilla/pull/654"
+    commit: 6ee956965d4579abf1adfe710db50f09a3ecd012
+    recorded_at: 2026-12-14T20:29:34Z

@@ -20,9 +20,13 @@
 // in the product, in the test, or recorded as infrastructure, against the recorded debt of
 // tests/browser/timing-baseline.json.
 //
-// A job this attempt did not run (a re-run of the failed jobs only carries the others over,
-// listed with their earlier run_attempt) is not a pass on retry, and one still running (the
-// gate job itself) has no outcome yet; neither is an entry.
+// A job this attempt did not run is not a pass on retry, and one still running (the gate job
+// itself) has no outcome yet; neither is an entry. GitHub lists a job a re-run carried over
+// under the new attempt with a new id, that attempt's run_attempt and the earlier copy's
+// conclusion, but with the started_at of the copy it carries (run 49357030099: attempts 2 and
+// 3 list every carried job with run_attempt 2 and 3 and its attempt-1 started_at; E051). So a
+// job is a carried copy, not a run of its attempt, when an earlier attempt lists the same job
+// name with the same started_at; a carried failure is never counted as a failure again.
 //
 // The jobs of each attempt are read from the GitHub REST API
 // (GET /repos/{repo}/actions/runs/{run}/attempts/{n}/jobs, which needs `actions: read`); every
@@ -68,12 +72,26 @@ function failedSteps(job) {
 }
 
 /**
+ * Whether `job`, listed for attempt `n`, is a copy a re-run carried over from an earlier
+ * attempt: an earlier attempt lists the same job name with the same started_at (see above).
+ */
+export function carriedOver(attempts, n, job) {
+  if (!job.started_at) return false;
+  for (let m = n - 1; m >= 1; m -= 1) {
+    if ((attempts[m] ?? []).some((j) => j.name === job.name && j.started_at === job.started_at)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * The ledger entries of attempt `current`, from the jobs of every attempt:
  * `attempts` maps an attempt number to the jobs the API lists for it.
  */
 export function ledger({ attempts, current }) {
   if (!(current > 1)) return [];
-  const ranIn = (n) => (attempts[n] ?? []).filter((j) => (j.run_attempt ?? n) === n);
+  const ranIn = (n) => (attempts[n] ?? []).filter((j) => !carriedOver(attempts, n, j));
   const entries = [];
   for (const job of ranIn(current)) {
     if (job.status !== 'completed' || job.conclusion !== 'success') continue;

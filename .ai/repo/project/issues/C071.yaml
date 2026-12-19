@@ -8,7 +8,7 @@ priority: p2
 profile: implementation
 objective: "Lands as test(studio) or chore(plan). HEAD's cross-links.cjs --only expand-focus runs against the 2195a7a3 dist in chromium, firefox and webkit over file:// and http (on CI, or locally under OSC_LOAD_MAX); each leg's result is recorded with its run id or log. Where a leg passes on the base, that is recorded and criterion 1 is restated to the failing legs by a recorded decision (tests/README.md:128 says the pre-fix bug showed in chromium and webkit)."
 why: "Split from C060 (criteria 1, copied verbatim) by the audit-and-stamp follow-up train of 2026-11-18 (oscilla-d9, under the triage the owner approved on 2026-11-18, relayed by oscilla-e5, Q112). Re-run on main 8e087873: expand-focus passes in all six legs of CI run 44135531351 and the unit fail-first holds (studio-expand-focus 0/2 on 2195a7a3, 2/2 on main), but the browser failure on the base was never recorded and the local run on 2195a7a3's dist was refused by the load gate (load 89, OSC_LOAD_MAX 36)."
-current_state: "Filed 2026-11-18 by oscilla-d9 in the audit-and-stamp follow-up train; not started."
+current_state: "Run 2026-12-15 on main e25702104 (load 4.0, OSC_LOAD_MAX 32, OSC_STRICT_SKIPS=1, through suite.cjs): HEAD's cross-links.cjs --only expand-focus against the 2195a7a3 dist (--dist) FAILS in all six legs (chromium, firefox, webkit x file, http), each with focusOsc studio.graph.viewport; no leg passes on the base, so criterion 1 stands unrestated. The same suite on main's dist passes in all six legs (12 checks)."
 scope:
 - tests/browser/cross-links.cjs
 - .ai/repo/project/issues/C060.yaml
@@ -22,4 +22,17 @@ validation:
 evidence_required:
 - verified
 created_at: '2026-11-18'
-updated_at: '2026-11-18'
+updated_at: 2026-12-15T12:08:31Z
+started_at: 2026-12-15T12:07:27Z
+started_event: sha256:a4c28711756576ec4371ee790d43e53b27f8a70f3ece410d1e8fcd13b5fee73c
+verified_at: 2026-12-15T12:07:44Z
+verified_event: sha256:fc5101b47c53bd4d3cd692278353ae048995526657ff09073b702aea69723163
+completed_at: 2026-12-15T12:08:31Z
+completed_event: sha256:cd5df594a6e12cd982c703d8ae58a524455fc050f390dce9e0179b80b849bf77
+evidence:
+  - covers: "verified"
+    type: test
+    command: "git show 2195a7a3:dist/index.html > old.html; OSC_STRICT_SKIPS=1 OSC_LOAD_MAX=32 node tests/browser/cross-links.cjs --dist old.html --only expand-focus; OSC_STRICT_SKIPS=1 OSC_LOAD_MAX=32 node tests/browser/cross-links.cjs --only expand-focus"
+    result: "base 2195a7a3 dist: chromium/file FAIL, chromium/http FAIL, firefox/file FAIL, firefox/http FAIL, webkit/file FAIL, webkit/http FAIL (focusOsc studio.graph.viewport; 6 failures, 6 other checks passed); main e25702104 dist: all six legs PASS (12 checks). No leg passes on the base."
+    commit: e25702104a8851ed4461e033c8dbd0aeddd37658
+    recorded_at: 2026-12-15T12:08:13Z

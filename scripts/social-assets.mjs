@@ -18,6 +18,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deflateSync } from 'node:zlib';
+import { LAUNCH_ARGS } from './visual-launch.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -272,7 +273,7 @@ function writeBlock(block) {
 
 async function render({ iconOnly = false } = {}) {
   const { chromium } = await import('playwright');
-  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+  const browser = await chromium.launch({ args: [...LAUNCH_ARGS] });
   try {
     const iconPage = await browser.newPage({ viewport: { width: 180, height: 180 } });
     await iconPage.setContent(`<style>html,body{margin:0;background:#020b15}svg{display:block;

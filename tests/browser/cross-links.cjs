@@ -203,7 +203,10 @@ const H = {
   },
   /**
    * A link inside its lab's closed "Otevřít v…" menu (G013): open the menu by the same input
-   * first, until the link is shown. False when it is in no closed menu.
+   * first, until the link is shown and the menu has moved focus into itself. False when it is
+   * in no closed menu. Opening a menu focuses its first item from Alpine's $nextTick, a task
+   * after the items show (ui/app.js menuButton); a link focused inside that window loses
+   * focus to the first item, and Enter activates the first item instead (E076, #656's P4).
    */
   async reveal(page, selector, input = 'pointer') {
     const el = page.locator(selector).first(); // Playwright selectors (:text-is) included
@@ -215,6 +218,9 @@ const H = {
     if (!opener) return false;
     await H.press(page, `#${opener}`, input);
     await until(() => el.isVisible(), { ms: NAV_MS, what: `the menu holding ${selector} opens` });
+    await until(() => el.evaluate((x) => x.closest('[role="menu"]')
+      .contains(document.activeElement)), { ms: NAV_MS,
+      what: `the menu holding ${selector} moved focus into itself` });
     return true;
   },
   /** Activate a control by pointer, keyboard (focus, then Enter) or touch (a tap). */

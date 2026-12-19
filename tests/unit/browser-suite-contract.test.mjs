@@ -100,12 +100,54 @@ test('every entry suite under tests/browser runs through the harness', () => {
   assert.deepEqual(Object.keys(PENDING), [], 'the pending list only shrinks');
 });
 
-test('every entry suite is run by a package script', () => {
-  const scripts = Object.values(JSON.parse(readFileSync(path.join(ROOT, 'package.json'),
-    'utf8')).scripts).join(' ');
-  for (const file of ENTRIES) {
-    assert.ok(scripts.includes(`tests/browser/${file}`), `${file} is not run by any npm script`);
+// Entry suites that test:release does not run, with the reason. Only shrinks: a suite that
+// test:release runs now, or one that no longer exists, fails the test below.
+const NOT_IN_RELEASE = {
+  'live-smoke.cjs': 'post-deploy smoke of the public site, run by pages.yml (npm run test:live)',
+  'perf-budgets.cjs': 'diagnostic with its own budgets, run by npm run test:perf only',
+};
+
+/** The files a script runs, through `npm run` too (as docs-derived.test.mjs resolves them). */
+function filesRun(script, scripts, seen = new Set()) {
+  if (seen.has(script) || !scripts[script]) return [];
+  seen.add(script);
+  const body = scripts[script];
+  return [
+    ...[...body.matchAll(/\bnode ((?:tests|scripts)\/\S+(?: (?:tests|scripts)\/\S+)*)/g)]
+      .flatMap((m) => m[1].split(' ')),
+    ...[...body.matchAll(/\bnpm run ([\w:-]+)/g)].flatMap((m) => filesRun(m[1], scripts, seen)),
+  ];
+}
+
+/** The entry suites that test:release does not run and the allowlist does not name. */
+function unwired(scripts, entries = ENTRIES, allow = NOT_IN_RELEASE) {
+  const run = new Set(filesRun('test:release', scripts));
+  return entries.filter((f) => !run.has(`tests/browser/${f}`) && !allow[f]);
+}
+
+const PKG_SCRIPTS = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).scripts;
+
+test('every entry suite is run by test:release or named in the allowlist with a reason', () => {
+  assert.deepEqual(unwired(PKG_SCRIPTS), [], 'entry suites that test:release does not run');
+  const run = new Set(filesRun('test:release', PKG_SCRIPTS));
+  for (const [file, reason] of Object.entries(NOT_IN_RELEASE)) {
+    assert.ok(ENTRIES.includes(file), `${file} is allowlisted but does not exist`);
+    assert.ok(reason.length > 20, `${file}: the allowlist entry says why`);
+    assert.ok(!run.has(`tests/browser/${file}`), `${file} is run by test:release now; remove it`);
   }
+});
+
+test('mutation: journeys.cjs moved out of test:release into its own script is named', () => {
+  const scripts = { ...PKG_SCRIPTS };
+  let moved = false;
+  for (const [name, body] of Object.entries(scripts)) {
+    if (name === 'test:release' || !body.includes('tests/browser/journeys.cjs')) continue;
+    scripts[name] = body.replace(/ ?tests\/browser\/journeys\.cjs/, '');
+    moved = true;
+  }
+  assert.ok(moved, 'journeys.cjs is run by a script that test:release reaches');
+  scripts['test:journeys'] = 'node tests/browser/journeys.cjs';
+  assert.deepEqual(unwired(scripts), ['journeys.cjs']);
 });
 
 // A conforming suite, as text: the mutations below are made on it, not on a line of a real
@@ -214,7 +256,8 @@ function withoutSelection(merged, given) {
   if (!('OSC_STRICT_SKIPS' in given)) delete out.OSC_STRICT_SKIPS; // set by release:prepare
   return out;
 }
-const child = (script, env = {}) => spawnSync(process.execPath, ['-e', script], {
+const child = (script, env = {}, args = []) => spawnSync(process.execPath,
+  ['-e', script, ...(args.length ? ['--', ...args] : [])], {
   cwd: ROOT,
   encoding: 'utf8',
   timeout: 60000,
@@ -449,6 +492,53 @@ test('under CI a skip that the README does not list fails; a listed one is recor
       assert.equal(run.verdict(0).code, 1, 'an undeclared skip fails the run even if caught');
     }
   });
+});
+
+test('E081: a run narrowed by --only passes a browser that skipped every named check', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'osc-suite-'));
+  const readme = path.join(dir, 'README.md');
+  writeFileSync(readme, SKIPS_README);
+  try {
+    const browsers = ['chromium', 'firefox'];
+    for (const env of [{}, { GITHUB_ACTIONS: 'true' }]) {
+      const run = await started({ browsers, env, readme, narrowed: true });
+      run.tally('chromium/file/phone');
+      run.skip('firefox/file/phone', 'listed', 'the browser has no such device');
+      assert.deepEqual(run.verdict(0), { code: 0, problems: [] }, JSON.stringify(env));
+      assert.equal(run.verdict(1).code, 1, 'a failing exit code is kept');
+    }
+    // Narrowed, a browser that ran nothing and skipped nothing still fails.
+    const empty = await started({ browsers, env: {}, readme, narrowed: true });
+    empty.tally('chromium');
+    assert.equal(empty.verdict(0).code, 1);
+    assert.match(empty.verdict(0).problems[0], /firefox ran 0 checks/);
+    // Another browser's skip does not excuse it.
+    empty.skip('chromium/file', 'listed', 'the browser has no such device');
+    assert.match(empty.verdict(0).problems[0], /firefox ran 0 checks/);
+    // A full run (not narrowed) whose browser only skipped still fails, as before.
+    const full = await started({ browsers, env: {}, readme });
+    full.tally('chromium');
+    full.skip('firefox/file/phone', 'listed', 'the browser has no such device');
+    assert.match(full.verdict(0).problems[0], /firefox ran 0 checks/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('E081: open() narrows the run when the suite was asked for --only', () => {
+  const narrowed = child(PROBE("await run.playwright.chromium.launch(); run.tally('chromium'); "
+    + "run.skip('firefox/file/phone', 'x-touch', 'no held touch'); process.exit(0);"),
+  { OSC_BROWSERS: 'chromium,firefox' }, ['--only', 'x-touch']);
+  assert.equal(narrowed.status, 0, narrowed.stderr);
+  assert.match(narrowed.stdout, /SKIP \[firefox\/file\/phone\] probe:x-touch: no held touch/);
+  const nothing = child(PROBE("await run.playwright.chromium.launch(); run.tally('chromium');"),
+    { OSC_BROWSERS: 'chromium,firefox' }, ['--only', 'x-touch']);
+  assert.equal(nothing.status, 1);
+  assert.match(nothing.stderr, /FAIL project\.suite-harness: \[probe\] firefox ran 0 checks/);
+  const whole = child(PROBE("await run.playwright.chromium.launch(); run.tally('chromium'); "
+    + "run.skip('firefox/file/phone', 'x-touch', 'no held touch'); process.exit(0);"),
+  { OSC_BROWSERS: 'chromium,firefox' });
+  assert.equal(whole.status, 1, 'without --only a browser that only skipped still fails');
 });
 
 test('outside CI a skip is printed and allowed, and it never counts as a check', () => {

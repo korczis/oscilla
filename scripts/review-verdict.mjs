@@ -40,7 +40,9 @@
 // refuses as stale (#685, #696; R074). `--own-list` uses the list of the copy that runs, in
 // either mode, and so does a base with no readable list. Run by base-rule.sh, the copy is told
 // whose it is (REVIEW_VERDICT_RUNS_AS) and judges with its own list: in the merge queue the
-// --base-branch is HEAD^1, whose list may be longer than the copy's (R075).
+// --base-branch is HEAD^1, whose list may be longer than the copy's (R075). The name counts
+// only for a copy inside the directory base-rule.sh extracted (REVIEW_VERDICT_BASE_COPY);
+// exported in a shell it is ignored, with a line saying so (R077).
 // Whether the reviewer is independent of the builder is not something this program can know.
 //
 // A train (.ai/repo/skills/merge-train/SKILL.md, ADR 0055) is also judged by its members' own
@@ -178,6 +180,27 @@ export function judgingList(repo, { base, baseBranch = 'origin/main', ownList = 
   return { guarded: baseList, ref, note: `review-verdict: guarded list of ${ref}:scripts/`
     + `review-verdict.mjs, the copy CI runs${differs
       ? ' (it differs from this copy\'s; --own-list uses this copy\'s)' : ''}` };
+}
+
+/**
+ * The ref whose copy this is, as judgingList's `runsAs`, read from the environment (R077,
+ * review of #705 F5). .github/scripts/base-rule.sh sets REVIEW_VERDICT_RUNS_AS together with
+ * REVIEW_VERDICT_BASE_COPY, the directory it extracted the base's scripts/ into, and the name
+ * is honoured only when this copy (`self`, its real path) lies inside that directory. Exported
+ * in a plain shell, the name alone would make `--content` judge with this copy's list and print
+ * a digest CI refuses; it is then ignored and `note` says so, for stderr.
+ *   runsAsOf(env, self) -> { runsAs: string, note: string | null }
+ */
+export function runsAsOf(env, self) {
+  const name = env.REVIEW_VERDICT_RUNS_AS || '';
+  if (!name) return { runsAs: '', note: null };
+  const real = (p) => { try { return realpathSync(p); } catch { return null; } };
+  const copy = env.REVIEW_VERDICT_BASE_COPY ? real(env.REVIEW_VERDICT_BASE_COPY) : null;
+  const me = real(self);
+  if (copy && me && me.startsWith(`${copy}${path.sep}`)) return { runsAs: name, note: null };
+  return { runsAs: '', note: `review-verdict: REVIEW_VERDICT_RUNS_AS (${name}) ignored: this`
+    + ` copy (${me || self}) is not one .github/scripts/base-rule.sh extracted`
+    + ' (REVIEW_VERDICT_BASE_COPY)' };
 }
 
 function git(repo, args) {
@@ -561,8 +584,12 @@ if (isMain) {
     // counts, in both modes (R074; #696 R9); stderr says which list was used.
     // base-rule.sh names the ref whose copy runs (R075), so the list judging a merge-queue
     // run is that copy's and not the one at --base-branch (HEAD^1 there).
+    // ... and only when base-rule.sh extracted this copy (R077): the name alone, exported in
+    // a shell, is ignored with a line saying so.
+    const as = runsAsOf(process.env, fileURLToPath(import.meta.url));
+    if (as.note) console.error(as.note);
     const judging = judgingList(opts.repo, { base: opts.base, baseBranch: opts.baseBranch,
-      ownList, runsAs: process.env.REVIEW_VERDICT_RUNS_AS || '' });
+      ownList, runsAs: as.runsAs });
     console.error(judging.note);
     if (contentOnly) {
       const head = git(opts.repo, ['rev-parse', '--verify', `${opts.head || 'HEAD'}^{commit}`]);

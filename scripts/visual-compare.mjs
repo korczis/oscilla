@@ -27,6 +27,7 @@ import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { LAUNCH_ARGS } from './visual-launch.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const REGIONS_FILE = path.join(ROOT, 'tests/visual/regions.json');
@@ -180,7 +181,7 @@ export async function compare(options = {}) {
 
   const PLAY = flag('--play');
   const browser = await chromium.launch(PLAY
-    ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {});
+    ? { args: [...LAUNCH_ARGS] } : {});
   const context = await browser.newContext({
     viewport: { width: W, height: H },
     deviceScaleFactor: 1,
