@@ -117,7 +117,7 @@ const lastEnd = (s, re) => {
 };
 
 /** Whether the phrase at text[index, index + length) is negated (rules 1-3 above). */
-function negated(text, index, length) {
+export function negated(text, index, length) {
   const before = text.slice(0, index);
   const hard = lastEnd(before, HARD_END);
   const clauseStart = Math.max(hard, lastEnd(before, SOFT_END));

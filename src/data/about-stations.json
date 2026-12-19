@@ -329,6 +329,13 @@
       "summary": "Sonda je list nad každou pracovní plochou, který ukazuje, co právě zní na výstupu: na tabletu a výš stojí v navigaci, na telefonu čeká v nabídce Akce stavového řádku a Escape ji zavře jako první; nové načtení vrátí nástroj, laboratoře, patch Synthu i sekvenci; zvuk hraje dál při přechodu mezi plochami, jen běžící měření se zastaví, a klávesy i MIDI hrají přes běžící sekvenci",
       "commit": "c388541",
       "datetime": "2026-12-13T21:15:38+01:00"
+    },
+    {
+      "release": "3.44",
+      "title": "Jedna tabulka cílů přehrávání a držený Enter, který přežije změnu místa",
+      "summary": "Mezerník i Přehrát ve stavovém řádku se řídí jednou tabulkou cílů přehrávání pro každé místo: v Sekvenceru spouští a zastavuje sekvenci, ve Studiu transport, v Synthu ho připraví a v Měření spustí hlavní akci, kde nic nehraje, tlačítko zmizí, a Zastavit utiší vše, co zní; Sonda má od tabletu výš ikonu v navigační liště, takže údaj stavového řádku si drží šířku; držený Enter na XY padu přežije jen klik, který opravdu změní místo, jedno stisknutí Enter na odkazu aktuálního místa funguje jako jeho klik a jen jeho automatické opakování se nepočítá; změna místa se čtečce obrazovky ohlásí jednou a jen tehdy, když se něco změnilo",
+      "commit": "536e8b1",
+      "datetime": "2026-12-14T21:00:49+01:00"
     }
   ]
 }

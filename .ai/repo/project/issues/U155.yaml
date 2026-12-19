@@ -19,3 +19,18 @@ validation:
 evidence_required:
   - "tests_pass"
 created_at: 2026-12-13
+started_at: 2026-12-14T20:21:55Z
+started_event: sha256:b3e6f29b5f219b2b5640b1fedf4ce58e1292eae294f9ca862f247691b7d15926
+updated_at: 2026-12-14T20:26:28Z
+verified_at: 2026-12-14T20:22:40Z
+verified_event: sha256:534e4c5f437e9a3d4e34838781f38e59b8f0b388fc5fb59bc036f7f89970e77e
+completed_at: 2026-12-14T20:26:28Z
+completed_event: sha256:f012805ff5aed51390e1b443f0b7ea744591391437a114fe26c8154fcabc0844
+evidence:
+  - covers: "tests_pass"
+    type: ci
+    command: "node --test tests/unit/xy-pad.test.mjs"
+    result: "Landed by train #705, main 6ee956965 (member #702); the focus stand-ins answer closest() from their own data-osc and throw on a selector they cannot read, so an exemption widened past nav.* fails (reviewer's mutation, .ai/repo/reviews/705.yaml); served by Pages (index.html commit 6ee956965, run 49356045378: deploy with the per-attempt artifact name and Public smoke chromium/firefox/webkit green)."
+    artifact: "https://github.com/korczis/oscilla/pull/702"
+    commit: 6ee956965d4579abf1adfe710db50f09a3ecd012
+    recorded_at: 2026-12-14T20:23:46Z

@@ -20,7 +20,7 @@ const real = (rel) => readFileSync(path.join(ROOT, rel), 'utf8');
 
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
 for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'NODE_TEST_CONTEXT',
-  'REVIEW_VERDICT_RUNS_AS']) delete ENV[k];
+  'REVIEW_VERDICT_RUNS_AS', 'REVIEW_VERDICT_BASE_COPY']) delete ENV[k];
 
 const sh = (repo, ...args) => {
   const r = spawnSync('bash', [WRAPPER, ...args], { cwd: repo.dir, encoding: 'utf8', env: ENV });
@@ -159,6 +159,12 @@ test('R075: in the merge queue the base copy judges with its own list, not HEAD^
   const pr = sh(repo, 'main', 'scripts/review-verdict.mjs', ...VERDICT);
   assert.equal(pr.status, 0, pr.out);
   assert.match(pr.out, /no verdict needed/);
+  // the line that names the judging copy, on this event too (R077, #705 F4): main's copy,
+  // the one base-rule.sh extracted and runs, and no line that it ignored the name
+  const named = new RegExp('guarded list of main \\([0-9a-f]{12}\\)\'s '
+    + 'scripts/review-verdict\\.mjs, the copy that runs');
+  assert.match(pr.out, named);
+  assert.doesNotMatch(pr.out, /the copy CI runs|REVIEW_VERDICT_RUNS_AS .* ignored/);
   // the merge_group run: HEAD is the queue's merge of the pull request onto HEAD^1
   repo.git('checkout', '-q', 'queue');
   repo.git('merge', '-q', '--no-ff', '-m', 'queue merge', prHead);
@@ -166,7 +172,6 @@ test('R075: in the merge queue the base copy judges with its own list, not HEAD^
     '--base-branch', queueBase);
   assert.equal(queued.status, 0, queued.out);
   assert.match(queued.out, /no verdict needed/);
-  assert.match(queued.out,
-    /guarded list of main \([0-9a-f]{12}\)'s scripts\/review-verdict\.mjs, the copy that runs/);
-  assert.doesNotMatch(queued.out, /the copy CI runs/);
+  assert.match(queued.out, named);
+  assert.doesNotMatch(queued.out, /the copy CI runs|REVIEW_VERDICT_RUNS_AS .* ignored/);
 });
