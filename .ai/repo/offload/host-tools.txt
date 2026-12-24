@@ -1,0 +1,9 @@
+host           Linux x86_64
+cores          8
+disk           58 GiB free
+asdf           asdf version v0.19.0 (revision b0ae66d)
+node           v22.20.0
+npm            10.9.3
+git            git version 2.43.0
+majordomus     majordomus 1.5.0
+checkout       missing: /home/korczis/dev/oscilla
