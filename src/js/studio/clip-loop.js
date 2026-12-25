@@ -7,6 +7,7 @@
 //   beatsPerBar(model) -> beats
 //   barsOf(model, clip) -> bars    the clip's length (a fraction when it is not whole)
 //   loopIsClip(model, clip) -> bool   the loop is on and spans exactly the clip
+//   loopToClip(clip) -> LOOP_SET    the loop back on the clip
 //   newLoopSteps(model, beats) -> [LOOP_SET] | []   the loop over a new clip at the start, when
 //                                  no loop is on (the Synth's strip and drum clip)
 //   loopLength(model, clip, bars) -> { action } | { refused }   action null: already so long;
@@ -40,6 +41,9 @@ export function loopIsClip(model, clip) {
   const { enabled, start, end } = model.timeline.loop;
   return enabled && near(start, clip.start) && near(end, clip.start + clip.duration);
 }
+
+export const loopToClip = (clip) => ({ type: 'LOOP_SET', enabled: true, start: clip.start,
+  end: clip.start + clip.duration });
 
 export function newLoopSteps(model, beats) {
   return model.timeline.loop.enabled ? [] : [{ type: 'LOOP_SET', enabled: true, start: 0,

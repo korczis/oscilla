@@ -31,6 +31,10 @@
 //                                                'stop-audio' stops fast (8 ms)
 //   transport.playhead() -> { position, pass, playing }   from AudioContext.currentTime (§94)
 //   transport.playheadInto(out) -> out   the same into the caller's object, for a frame (W020)
+//                                with `turn`, the loop passes since PLAY
+//   transport.audition(hears | null)   W022: only the notes hears(clipId, note, turn) is true for
+//                                sound, from the next safe instant and in every later PLAY; the
+//                                document, its hash and an offline render are not touched
 //   transport.arm() -> result                  K104: play the Synth panel live (live-notes.js
 //                                                liveModel: no timeline, no end); edits are
 //                                                admitted as while playing; PLAY promotes it
@@ -278,6 +282,7 @@ export function createStudioTransport({
   const unplayed = new Map(); // clip or lane id → { code, reason }
   const decisions = [];
   const warnings = []; // Diagnostics, owner 'transport'
+  let hears = null; // audition()
   let scheduler = null;
   let model = null;
   let playing = false;
@@ -1620,7 +1625,7 @@ export function createStudioTransport({
     warnings.length = 0;
     playing = true;
     scheduler = createTimelineScheduler(m, { sampleRate: hooks.ctx.sampleRate, baseTime,
-      startPosition: pos, registry, lookAheadS, freeRun });
+      startPosition: pos, registry, lookAheadS, freeRun, hears });
     afterApply(fresh);
     emit('state', { playing: true });
     tick();
@@ -1773,10 +1778,15 @@ export function createStudioTransport({
     clearTimer();
     applyStop(scheduler.stop(ctxNow()));
     scheduler = createTimelineScheduler(model, { sampleRate: hooks.ctx.sampleRate,
-      baseTime: hooks.soon(), startPosition: pos, registry, lookAheadS });
+      baseTime: hooks.soon(), startPosition: pos, registry, lookAheadS, hears });
     record({ key: null, decision: 'locate', position: pos });
     tick();
     return playhead();
+  }
+
+  function audition(next) {
+    hears = next || null;
+    if (playing && scheduler) applyEdit(scheduler.audition(hears, ctxNow()));
   }
 
   function setLoop(patch = {}) {
@@ -1806,6 +1816,7 @@ export function createStudioTransport({
       out.ended = true;
     } else out.position = startPosition;
     out.pass = 0;
+    out.turn = 0;
     out.playing = false;
     return out;
   }
@@ -1932,6 +1943,7 @@ export function createStudioTransport({
     escape,
     playhead,
     playheadInto,
+    audition,
     clockAnchor,
     debugInfo,
     debugRefuseNextPlay() {

@@ -24,8 +24,10 @@
 // view/face.js knobHtml through ui.js), driven by the panel's one knob gesture path, so a drag is
 // one history entry. It is drawn again on every store update; a drag redraws only its knob.
 //
-//   createDrumsTab({ nodes, model, dispatch, say, transport, playhead, sink, openStudio, tab,
-//     exportMidi(clipId), knob(cid) -> html }) -> { html(), mount(), update() -> updated in place, destroy() }
+//   createDrumsTab({ nodes, model, dispatch, say, transport, liveTransport, playhead, sink,
+//                    openStudio, exportMidi(clipId), tab,
+//     knob(cid) -> html }) -> { html(), mount(), update() -> updated in place, destroy(),
+//     leave() when the workspace is left }
 
 import { claimWhileShown } from '../../midi/dock-yield.js';
 import { DRUM_ROWS, DRUM_VOICES, STARTER, drumClipOf, lanesOf, namesOf, newDrumClip, rowsOf,
@@ -33,6 +35,9 @@ import { DRUM_ROWS, DRUM_VOICES, STARTER, drumClipOf, lanesOf, namesOf, newDrumC
 import { PERC_VOICE_PARAMS, percParamKey } from '../perc-recipes.js';
 import { mountStepEditor } from '../../ui/kinds/step-editor.js';
 import { bindRecordSwitch, recordSwitchHtml } from '../../ui/kinds/record-switch.js';
+import { renameLane } from '../../studio/build-up.js';
+import { laneTone } from '../../ui/kinds/step-lanes.js';
+import { bindBuildUp, buildUpHtml } from './build-up.js';
 import { bindClipHeader, clipHeaderHtml } from './clip-header.js';
 import {
   PLAY_BUTTON, RECORD_BUTTON, bindTimelinePlay, timelinePlayHtml,
@@ -54,21 +59,22 @@ const SELECT = 'h-11 w-full rounded-lg border border-solid border-gray-300 bg-gr
   + 'dark:border-gray-600 dark:bg-gray-700 dark:text-white';
 // The loop's controls and its ring: over each other, side by side on a desktop's width.
 const BAR = 'flex flex-wrap items-center gap-2 md:items-end 2xl:flex-col 2xl:items-start 2xl:gap-3';
-const LOOP = 'mb-2 flex flex-col gap-2 px-2 sm:px-0 2xl:flex-row 2xl:flex-wrap 2xl:items-center '
+const LOOP = 'flex flex-col gap-2 px-2 sm:px-0 2xl:flex-row 2xl:flex-wrap 2xl:items-center '
   + '2xl:justify-center 2xl:gap-x-6';
 const NARROW = '(max-width: 767.98px)';
 const TEXT = Object.freeze({
   title: 'BICÍ', grid: 'Bicí kroky', ring: 'Bicí kroky v kruhu', open: 'Otevřít ve Studiu',
   midi: 'Exportovat MIDI',
   pads: 'Pady', voice: (name) => `Zvuk řady ${name}`, sound: 'ZVUK ŘADY',
-  soundPick: 'Upravit zvuk řady', noKit: 'Tento dokument Studia nemá '
+  soundPick: 'Upravit zvuk řady', voiceSet: 'Změnit zvuk řady',
+  noKit: 'Tento dokument Studia nemá '
     + 'perkusní engine panelu.', empty: 'Bicí ještě nemají klip: vytvořte smyčku kroků na '
     + 'stopě perkusního enginu.', make: 'Vytvořit bicí klip', starter: 'Začít s ukázkou',
 });
 const PAD_VELOCITY = 100;
 
-export function createDrumsTab({ nodes, model, dispatch, say, transport, playhead, sink,
-  openStudio, exportMidi, tab, knob = () => '' }) {
+export function createDrumsTab({ nodes, model, dispatch, say, transport, liveTransport, playhead,
+  sink, openStudio, exportMidi, tab, knob = () => '' }) {
   let m = null; // { root, editor, clipId, view } while the editor is mounted
   let rows = null; // the row order of this page (view state)
   let sound = null; // the row voice the sound editor shows: the focused lane's
@@ -90,7 +96,8 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
       + 'sm:mx-0 sm:p-3" data-drums="" aria-labelledby="synth-drums-title"><div class="flex '
       + 'items-center justify-between px-2 sm:px-0"><h3 id="synth-drums-title" class="text-sm '
       + `font-bold tracking-widest text-gray-900 dark:text-white">${TEXT.title}</h3>`
-      + '<div data-drums-head="" class="flex flex-wrap justify-end gap-2"></div></div><div data-drums-body="" class="mt-2"></div></section>';
+      + '<div data-drums-head="" class="flex flex-wrap justify-end gap-2"></div>'
+      + '</div><div data-drums-body="" class="mt-2"></div></section>';
   }
 
   const isPlaying = () => {
@@ -180,6 +187,7 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
     body.innerHTML = `<div class="pt-2" data-drums-loop=""><div class="${LOOP}">`
       + `<div class="${BAR}" data-drums-bar="">${toolbar()}${clipHeaderHtml()}</div>`
       + '<div class="2xl:basis-[40rem]" data-drums-ring=""></div></div>'
+      + `<div class="px-2 sm:px-0" data-drums-build="">${buildUpHtml()}</div>`
       + '<div data-drums-grid=""></div></div><div class="px-2 sm:px-0" data-drums-tools=""></div>'
       + `<div class="px-2 sm:px-0" data-drums-pads="">${padsHtml()}</div>`
       + `<div class="px-2 sm:px-0" data-drums-sound-box="">${soundHtml()}</div>`;
@@ -205,16 +213,32 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
         if (!m) return null;
         const ph = playhead();
         if (!!(ph && ph.playing) !== m.playing) syncBar();
+        m.build.tick(ph);
         return playingStep(model(), m.view, ph);
       },
       playPosition: () => (m ? playingPosition(model(), m.view, playhead()) : null),
     });
     m = { root: body, editor, clipId: clip.id, view, playing: isPlaying() };
+    // W022: the loop played part by part, its lanes joining one after another.
+    m.build = bindBuildUp(body.querySelector('[data-drums-build]'), { model, clip: clipNow,
+      lanes: () => lanesOf(rows).map((note, i) => ({ note, name: namesOf(rows)[i],
+        tone: laneTone(i).cell })),
+      dispatch, say, transport, liveTransport, playhead, openStudio,
+      onQuiet: (notes) => {
+        const quiet = notes.map((n) => lanesOf(rows).indexOf(n));
+        if (String(quiet) === String(editor.model.state().quiet)) return;
+        editor.set({ quiet });
+      } });
     // K223: Record beside Play, the transport's one recorder armed for this clip.
     m.record = bindRecordSwitch(body.querySelector('[data-notes-record]'), { transport,
       store: { getModel: model, dispatch }, clipId: () => (m ? m.clipId : null), say });
     // Play and Stop: the one timeline Play beside a Record switch (timeline-play.js, K231).
-    m.play = bindTimelinePlay(body.querySelector('[data-drums-play]'), { transport, say,
+    m.play = bindTimelinePlay(body.querySelector('[data-drums-play]'), { say,
+      transport: () => {
+        const t = transport();
+        m.build.arm(t || undefined);
+        return t;
+      },
       playhead, onChange: () => { if (m) m.playing = isPlaying(); } });
     m.header = bindClipHeader(body.querySelector('[data-clip-header]'), { model, clip: clipNow,
       dispatch, say });
@@ -268,8 +292,15 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
         sel.value = rows[Number(sel.dataset.drumVoice)];
         return;
       }
+      const i = Number(sel.dataset.drumVoice);
+      const from = lanesOf(rows)[i];
       rows = r.rows;
-      if (r.action) dispatch(r.action);
+      const ups = (model().metadata.buildUps || {})[clip.id];
+      if (r.action) {
+        const to = lanesOf(rows)[i];
+        dispatch(!ups ? r.action : { type: 'BATCH', label: TEXT.voiceSet, steps: [r.action,
+          { type: 'METADATA_SET', buildUps: { [clip.id]: renameLane(ups, from, to) } }] });
+      }
       update();
       const pads = body.querySelector('[data-drums-pads]');
       if (pads) redrawKeepingFocus(pads, padsHtml());
@@ -340,6 +371,7 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
     m.editor.set({ payload: clip.payload, lanes: m.view.lanes, laneNames: m.view.laneNames,
       steps: m.view.steps, stepBeats: m.view.stepBeats, beatsPerBar: m.view.beatsPerBar,
       selection: owner.selection, page: owner.page });
+    m.build.sync();
     m.header.sync();
     syncBar();
     syncSound(); // undo, redo and the Studio's edits of the row's parameters
@@ -354,6 +386,7 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
     if (m) {
       m.offLane();
       m.claim.destroy();
+      m.build.destroy();
       m.header.destroy();
       m.editor.destroy();
       m.record.destroy();
@@ -362,5 +395,5 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
     m = null;
   }
 
-  return { html, mount, update, destroy };
+  return { html, mount, update, destroy, leave: () => { if (m) m.build.leave(); } };
 }

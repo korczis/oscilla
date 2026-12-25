@@ -39,7 +39,8 @@
 //     commit(action) -> true | { refused: sentence }   the owner dispatches
 //     onView({ selection } | { page } | { menu })      the owner keeps selection and page
 //     say(sentence)                                    the polite live region
-//   grid.set({ payload | values, selection, page, steps, pageSteps, laneNames, disabled })
+//   grid.set({ payload | values, selection, page, steps, pageSteps, laneNames, disabled, quiet })
+//     quiet: the lanes that do not sound now (a build-up, W022), which every view draws faint
 //   grid.subscribe(fn) -> off, grid.refresh()   every view of this controller draws again
 //   grid.key(chord) -> handled (Space is never handled: it is the transport's)
 //   grid.down(lane, step, { shift }), grid.over(lane, step), grid.up() -> a moved hit or a
@@ -246,6 +247,7 @@ export function createStepGrid(opts) {
   let selection = [];
   let page = 0;
   let disabled = false;
+  let quiet = [];
   let clipboard = null;
   let drag = null;
   // A page turned by the user (pager, [ and ], arrows across a page, a tap or a drag) holds the
@@ -506,6 +508,7 @@ export function createStepGrid(opts) {
       if (next.pageSteps) pageSteps = next.pageSteps;
       if (next.selection) selection = [...next.selection];
       if (next.page != null) page = clamp(next.page, 0, pages() - 1);
+      if (next.quiet) quiet = [...next.quiet];
       if (next.disabled != null) disabled = !!next.disabled;
       grid = project();
       focus.lane = clamp(focus.lane, 0, lanes.length - 1);
@@ -643,7 +646,7 @@ export function createStepGrid(opts) {
     state() {
       return { cells: grid && grid.cells, offGrid: grid ? grid.offGrid : [], values,
         focus: { ...focus }, selection: [...selection], page, pages: pages(), steps, pageSteps,
-        lanes: [...lanes], stepBeats, beatsPerBar, disabled, proposal,
+        lanes: [...lanes], stepBeats, beatsPerBar, disabled, proposal, quiet,
         grid: list ? null : { swing: 0, ...payload.grid, stepBeats } };
     },
   };
