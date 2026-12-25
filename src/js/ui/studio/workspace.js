@@ -381,9 +381,9 @@ export function createStudioUi(svc = {}) {
       openLibrary: () => cmp.patchLibraryOpen(),
       playhead: () => (ctx.transport ? ctx.transport.playheadInto(ph) : null),
       onExportMidi: (o) => cmp.studioExportMidi(o),
-      liveTransport: () => ctx.transport || null, // K223 Record
-      // K226: a step-voltage sequencer's manual step; the press is a gesture, so stopped it
-      // sets audio up and transport.step arms the live model first.
+      liveTransport: () => ctx.transport || null, // K223
+      // K226: a sequencer's manual step; a gesture, so stopped it sets
+      // audio up and transport.step arms the live model first.
       stepNode: (id) => {
         setupAudio();
         return ctx.transport ? ctx.transport.step(id)
