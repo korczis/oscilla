@@ -11,7 +11,9 @@
 // --measure-noise), above a floor. The record at this acceptance (the W1b chain: the adoption
 // with the synth-theme core's S9/S10 and the knob's W1c, chromium 153.0.8010.12), the largest
 // count over every view, at threshold 0.05 / 0:
-//   STABILITY darwin-arm64 2 / 75 (10 runs), linux-x64 3 / 71 (10 runs)
+//   STABILITY darwin-arm64 2 / 75 (10 runs), linux-x64 3 / 50 (10 runs)
+// (E079 re-accepted desktop-panel-light and desktop-bay-light on linux-x64: each picture is now of a
+// page drawn from nothing, and both views gave one picture in 20 runs, 0 / 0)
 // (K247 re-accepted the six desktop panel, engines and bay views on linux-x64, where the keys
 // readout no longer names a page; 20 noise runs each, desktop-bay-light's 21 / 400 the largest)
 // (train T5 re-accepted the eight XY and bay views over K220, K229 and K232 together: pad R's
@@ -473,6 +475,69 @@ test('a view that throws is a failure of that view, and the gate goes on to the 
   assert.deepEqual(r.after, r.before, 'the gate writes nothing');
 });
 
+test('the final page is drawn from nothing before the picture (E079)', async () => {
+  // Tiles drawn on the way to the final page kept a dither phase and curve edges that depended on
+  // frame timing. The page is hidden for two frames, so its layers go, and shown for two.
+  const { redrawFromNothing } = await load();
+  const log = [];
+  const style = { setProperty: (k, v) => log.push(`${k}: ${v}`),
+    removeProperty: (k) => log.push(`no ${k}`) };
+  const queue = [];
+  const old = [globalThis.document, globalThis.requestAnimationFrame];
+  globalThis.document = { documentElement: { style } };
+  globalThis.requestAnimationFrame = (fn) => queue.push(fn);
+  const frame = () => { log.push('frame'); queue.splice(0).forEach((fn) => fn()); };
+  try {
+    const done = redrawFromNothing().then(() => log.push('done'));
+    for (let i = 0; i < 4; i += 1) frame();
+    await done;
+  } finally {
+    [globalThis.document, globalThis.requestAnimationFrame] = old;
+  }
+  assert.deepEqual(log, ['display: none', 'frame', 'frame', 'no display', 'frame', 'frame',
+    'done']);
+  // It comes after the last thing that changes the page (the bay's resize), and the scrollers,
+  // the redraw's checks and the transitions are settled again before the picture.
+  const src = read('scripts/visual-synth.mjs');
+  const at = ['page.setViewportSize', "redrawFromNothing);\n  await place();\n  await redrawn();",
+    "await wait('no CSS transition running'", "ev('inspect the view'", 'page.screenshot({ path']
+    .map((x) => src.indexOf(x));
+  assert.ok(at.every((x, i) => x > (i ? at[i - 1] : 0)), `in this order: ${at.join(', ')}`);
+});
+
+test('a failing view names the knobs that differ and what was in flight (E079)', async () => {
+  const { VIEWS } = await load();
+  const three = VIEWS.slice(0, 3);
+  const noise = Object.fromEntries(three.map((v) => [v.id, { runs: 10, px: 0, faint: 0 }]));
+  // 48 changed pixels, over the 24 px floor: 8 in one knob's box, 40 in another's.
+  const state = { flight: ['stroke on vcf.cutoff', 'font Inter'],
+    knobs: [{ id: 'vco2.tune', x: 0, y: 0, w: 4, h: 4 }, { id: 'noise.level', x: 4.5, y: 0, w: 5,
+      h: 10 }, { id: 'lfo.rate', x: 0, y: 8, w: 4, h: 2 }] };
+  const changed = (x, y) => ((x < 4 && y < 2) || (x >= 5 && y < 8) ? 200 : undefined);
+  const shot = async () => ({ png: await png(10, 10, 10, changed), state });
+  const same = async () => ({ png: await png(10, 10, 10), state });
+  const r = await tmpRun({}, { [three[0].id]: shot, [three[1].id]: same,
+    [three[2].id]: async () => ({ png: await png(9, 10, 10), state }) }, { meta: META(three,
+    { noise }) });
+  assert.equal(r.error, undefined);
+  assert.equal(r.result.failures.length, 2, r.result.failures.join('\n'));
+  assert.match(r.result.failures[0], new RegExp(`^${three[0].id}: 48 px differ .*; differing `
+    + 'pixels by knob: noise\\.level 40, vco2\\.tune 8; outside the knobs: 0; in flight at the '
+    + 'capture: stroke on vcf\\.cutoff, font Inter$'));
+  // Pictures of two sizes have no pixels to place, and the size is the whole reason.
+  assert.match(r.result.failures[1], /the size differs \(size 9x10 vs 10x10\)$/);
+  const { whyDiffers } = r.m;
+  const a = await png(10, 10, 10);
+  assert.equal(whyDiffers(a, a, null), null);
+  assert.equal(whyDiffers(await png(10, 10, 11, (x) => (x ? 10 : undefined)), a,
+    { knobs: [], flight: [] }), 'differing pixels by knob: none; outside the knobs: 10; in flight '
+    + 'at the capture: nothing');
+  // The capture reads the state its failure prints.
+  const src = read('scripts/visual-synth.mjs');
+  assert.match(src, /const state = await ev\('[^']+', captureState\);\n\s+const shot = /);
+  assert.match(src, /return \{ file, errors, problems, probe, fit: s\.fit, height, state \};/);
+});
+
 test('--measure-noise records the largest count per view over its runs, or nothing', async () => {
   const { VIEWS } = await load();
   const three = VIEWS.slice(0, 3);
@@ -487,6 +552,9 @@ test('--measure-noise records the largest count per view over its runs, or nothi
   const noise = JSON.parse(readFileSync(r.metaFile, 'utf8')).environments['test-env'].noise;
   assert.deepEqual(noise, { [three[0].id]: { runs: 10, px: 0, faint: 0 },
     [three[1].id]: { runs: 10, px: 0, faint: 100 }, [three[2].id]: { runs: 10, px: 0, faint: 0 } });
+  // The runs are told apart by their counts: a view with two stable pictures shows both (E079).
+  assert.ok(r.result.lines.includes('    counts seen: 0 / 0 (7x), 0 / 100 (3x)'),
+    r.result.lines.join('\n'));
   // A run that fails writes no noise at all; nor does a build other than the references'.
   const bad = await tmpRun({ noise: 10 }, { [three[0].id]: same, [three[1].id]: same,
     [three[2].id]: { problems: ['the parked pointer hovers BUTTON'] } }, { meta: META(three) });
