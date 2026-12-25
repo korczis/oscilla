@@ -1,0 +1,38 @@
+# Review verdict for #748 (feat/build-up, W022): the drum loop played part by part.
+#
+# Judged: head 0bce62638 (local, not pushed when judged) against main after #745 (16a60af05);
+# third round, after 4a13e8052 and c77a7cd3b (both changes-requested). It merges without conflict.
+# Digest: node scripts/review-verdict.mjs --content --list
+#   --head 0bce62638 --base-branch origin/main
+# over 12 guarded paths (9 in src/js/studio, 3 in src/js/synth); the same against 3aada86b1.
+# Void once any of them changes.
+#
+# Run here (Node 22.20.0, load 72 to 122): build:check up to date; 90 targeted units pass.
+# Own reproductions in chromium: a clip removed and a new loop, then two undos; another project and
+# the same project imported while playing; undo after an import (refused); a Studio link over
+# unsaved work (it waits); a second clip with its own build-up; the Studio deleting a lane and
+# changing the tempo with the card closed. The switch said what sounded each time.
+# step-ring: bu-play and bu-truth pass in chromium, firefox and webkit at both sizes; bu-redraw and
+# bu-leave in chromium.
+# Mutations: the source of c77a7cd3b fails both new checks. Without the sync() line only the unit
+# test fails; without the line in openDocument only bu-truth fails (B11).
+# Size: dist gzip 1 138 702 B, +117 B on c77a7cd3b.
+# Not checked: CI (the commit is not pushed), the merged tree's own build, other suites, a real
+# phone, a real screen reader, recording during a build-up.
+schema: review-verdict/v1
+pr: 748
+verdict: merge
+reviewer: "independent reviewer agent, session 0787745d-5af3-4da9-9735-6a60b6d2249d, built none of it"
+content: 97cf0d2dd953f1fe68ec760c3de3161701b0ea767aa095a35c98cfabbe117ba6
+findings:
+  - { id: B1, severity: P1, status: closed, title: "A knob or the theme no longer turns the build-up off (buildUpState kept over a redraw)" }
+  - { id: B2, severity: P2, status: closed, title: "A long marker name is cut to what fits, so the song is made (build-up.js markerOf)" }
+  - { id: B3, severity: P2, status: closed, title: "The card's MIDI button exports the song once there is one, and its label says which" }
+  - { id: B4, severity: P2, status: closed, title: "Each clip of the song has its own seed, so a hit with a probability is drawn anew in every bar" }
+  - { id: B5, severity: P2, status: closed, title: "buildUps is read by own property; a clip named constructor or prototype refuses an edit with its reason" }
+  - { id: B6, severity: P3, status: closed, title: "A seek goes on in the part that plays (transport.js locate passes turn)" }
+  - { id: B7, severity: P3, status: closed, title: "A jump lands on a pass that can still be changed (turnDue)" }
+  - { id: B8, severity: P3, status: closed, title: "Czech word order corrected" }
+  - { id: B9, severity: P1, status: closed, title: "The transport owns the audition with its clip's id and ends it with the clip or the document; the card only reads it (transport.js audition, auditioned, sync; document.js openDocument)" }
+  - { id: B10, severity: P3, status: closed, title: "bu-play records the marks inside the page (MutationObserver), so a slow runner misses none" }
+  - { id: B11, severity: P3, status: open, title: "The removed-clip half of bu-truth passes with the ownership removed, and the unit test's open() repeats openDocument's line itself, so each route is held by one check, not two" }
