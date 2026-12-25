@@ -47,10 +47,17 @@
 //                    are s-tap of tests/browser/synth.cjs
 //   records-drums-take  K223: on the Drums tab, after one tap on the page, Record and Play
 //                    tapped, two pads tapped and Stop tapped: the clip holds the two hits
+//   chips-keep-frame@<w>  K262, at 320, 375 and 390 px wide: the Synth opens with the
+//                    safe-listening notice shown, then every chip of its section nav is tapped,
+//                    the first right after the load. After each tap the page, the app's frame and
+//                    every other box around the section still stand at 0 (only <main> scrolls), the
+//                    header is whole at the top and the docked keys end above the transport bar
+//   frame-still-<ws>@<w>  no workspace's frame has anything to scroll, and it stands at 0 after a
+//                    script and a focus on its last control tried to move it
 //
 // Every wait is a condition poll with a named wall-clock deadline (tests/browser/lib/wait.cjs).
 //
-//   node tests/browser/iphone.cjs [--browsers chromium,firefox,webkit] [--dist <file>] [--record]
+//   node tests/browser/iphone.cjs [--browsers chromium,firefox,webkit] [--dist <file>] [--record] [--frame]
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -65,6 +72,8 @@ const arg = (name, def) => {
   return i >= 0 ? args[i + 1] : def;
 };
 const RECORD = args.includes('--record');
+// --frame runs only K262's checks (one engine on a loaded machine); the gate runs the whole suite.
+const FRAME_ONLY = args.includes('--frame');
 const RUN = suite.open({ name: 'iphone', browsers: arg('browsers') });
 const playwright = RUN.playwright;
 const BROWSERS = RUN.browsers;
@@ -520,6 +529,83 @@ async function sameActionJourney(browser, engine, device, phone, check) {
   }
 }
 
+/** The phone widths K262 is held at (iPhone SE 1, iPhone SE 2 and the shape it was found on). */
+const FRAME_SIZES = [[320, 568], [375, 667], [390, 844]];
+
+/** In the page: what moved that must stand still (empty when all is in place), around `sel`. */
+function frameMoved(sel) {
+  const app = document.getElementById('osc-app');
+  const main = document.querySelector('.osc-main');
+  const name = (el) => (el.id ? `#${el.id}` : el.tagName.toLowerCase());
+  const out = [];
+  for (let e = document.querySelector(sel); e; e = e.parentElement) {
+    if (e !== main && (e.scrollTop || e.scrollLeft)) {
+      out.push(`${name(e)} scrolled to ${e.scrollLeft},${e.scrollTop}`);
+    }
+  }
+  if (window.scrollX || window.scrollY) out.push(`the page at ${window.scrollX},${window.scrollY}`);
+  const spare = app.scrollHeight - app.clientHeight;
+  if (spare > 1) out.push(`the frame holds ${spare} px it can scroll`);
+  const header = app.querySelector('header').getBoundingClientRect();
+  if (Math.abs(header.top) > 0.5 || header.height < 40) {
+    out.push(`the header stands at ${header.top}, ${header.height} px tall`);
+  }
+  const dock = document.getElementById('osc-keyboard');
+  const keys = dock.getBoundingClientRect();
+  const bar = document.querySelector('.osc-statusbar').getBoundingClientRect();
+  if (Math.abs(bar.bottom - window.innerHeight) > 1) out.push(`the transport ends at ${bar.bottom}`);
+  // Docked, the keys end 2 px inside the bar's top edge on every page (its border and rounding).
+  if (keys.height && getComputedStyle(dock).position === 'fixed' && keys.bottom > bar.top + 4) {
+    out.push(`the keys end at ${keys.bottom}, under the transport at ${bar.top}`);
+  }
+  return out;
+}
+
+/** K262: a tap on a section chip moves <main>, never the frame it stands in. */
+async function frameJourney(browser, width, height, check) {
+  const context = await browser.newContext({ viewport: { width, height }, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${URL}#m=synth`);
+    const nav = 'nav[aria-label="Sekce Synthu"]';
+    await page.waitForSelector(`${nav} [data-goto]`, { timeout: 15000 });
+    const notice = await page.locator('[data-osc="safety.dismiss"]').isVisible();
+    const chips = await page.$$eval(`${nav} [data-face], ${nav} [data-goto]`, (els) => els
+      .map((e) => (e.dataset.goto ? `[data-goto="${e.dataset.goto}"]`
+        : `[data-face="${e.dataset.face}"]`)));
+    // The section chips first (the first tap after the load is one), then the two faces.
+    chips.sort((a, b) => a.startsWith('[data-face') - b.startsWith('[data-face'));
+    const bad = [];
+    let jumped = 0;
+    for (const chip of chips) {
+      await page.tap(`${nav} ${chip}`);
+      const moved = await page.evaluate(frameMoved, '#osc-view-synth [data-module]');
+      jumped = Math.max(jumped, await page.evaluate(() =>
+        document.querySelector('.osc-main').scrollTop));
+      if (moved.length) bad.push(`${chip}: ${moved.join(', ')}`);
+    }
+    check(`chips-keep-frame@${width}`, notice && chips.length >= 15 && jumped > height
+      && bad.length === 0, `notice ${notice}, ${chips.length} chips, main reached ${jumped}, `
+      + `${bad.length} moved the frame: ${bad.slice(0, 2).join(' | ')}`);
+    for (const ws of WORKSPACES) {
+      await page.evaluate((id) => window.OSCILLA.app.setWorkspace(id), ws.id);
+      const shown = await pollFor(() => page.evaluate(() => {
+        const app = document.getElementById('osc-app');
+        app.scrollTop = 99;
+        const last = [...document.querySelectorAll('.osc-main :is(button, a[href], input, select)')]
+          .filter((e) => e.getClientRects().length && !e.disabled).pop();
+        if (last) last.focus();
+        return app.dataset.mode;
+      }), (m) => m === ws.id, `iphone: ${ws.id} shown at ${width}`);
+      const moved = await page.evaluate(frameMoved, '.osc-main');
+      check(`frame-still-${ws.id}@${width}`, shown.ok && moved.length === 0,
+        `mode ${shown.last}; ${moved.join(', ')}`);
+    }
+  } finally {
+    await context.close();
+  }
+}
+
 async function runOne(engine, baseline, recorded) {
   const browser = await playwright[engine].launch();
   const failures = [];
@@ -530,7 +616,7 @@ async function runOne(engine, baseline, recorded) {
     if (!ok) failures.push(`${id}: ${detail}`);
   };
   try {
-    for (const device of PHONES[engine]) {
+    for (const device of FRAME_ONLY ? [] : PHONES[engine]) {
       const phone = device || '390x844';
       for (const ws of WORKSPACES) {
         const { context, page, errors } = await openAt(browser, engine, device, ws.deepLink);
@@ -642,6 +728,7 @@ async function runOne(engine, baseline, recorded) {
       await sameTaskTapJourney(browser, engine, device, phone, check);
       await recordJourney(browser, engine, device, phone, check);
     }
+    for (const [width, height] of FRAME_SIZES) await frameJourney(browser, width, height, check);
   } finally {
     await browser.close();
   }

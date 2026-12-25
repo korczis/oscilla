@@ -85,3 +85,15 @@ test('a workspace scrolled into view keeps the frame\'s top padding as its gap',
     "workspace === 'synth' && '!block !pt-0 !scroll-pb-0 scroll-pt-[var(--osc-synth-nav-h,0px)]'"),
   'the Synth binds scroll-pt to its nav height');
 });
+
+test('the app\'s frame has nothing to scroll and never scrolls by script (K262)', () => {
+  // On a phone a tap on a Synth section chip scrolled the whole app: hidden text placed absolutely
+  // low on the page was laid out against .osc-app, whose overflow: hidden still scrolls by script.
+  const html = read('src/index.html');
+  const classes = (id) => html.match(new RegExp(`<\\w+ class="([^"]*)" id="${id}"`))[1].split(' ');
+  assert.ok(classes('osc-main').includes('relative'),
+    'the scroller is the containing block of what stands in it');
+  assert.ok(classes('osc-app').includes('overflow-clip'), 'the frame never scrolls by script');
+  assert.match(read('src/styles/integration.css'), /\.osc-app \{[^}]*overflow:\s*hidden;/,
+    'hidden below Safari 16, which does not know clip');
+});
