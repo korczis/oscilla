@@ -48,7 +48,7 @@ export const KBD_BTN = [
   'focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300',
   'aria-pressed:border-primary-600 aria-pressed:bg-primary-600 aria-pressed:text-white',
   'dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:hover:bg-gray-700',
-  'dark:aria-pressed:bg-primary-500 [@media(pointer:coarse)]:min-h-11',
+  'dark:aria-pressed:bg-primary-600 [@media(pointer:coarse)]:min-h-11',
   '[@media(pointer:coarse)]:min-w-11',
 ].join(' ');
 
