@@ -800,7 +800,7 @@ export function createSynthUi({ get, setupAudio = () => {}, announce = () => {},
           strip.sync();
           ensurePanel();
           requestAnimationFrame(renderAll);
-        } else drums.leave();
+        } else drums.wholeLoop();
       });
       this.$watch('theme', () => { if (this.workspace === 'synth') renderAll(); });
       window.addEventListener('resize', () => {

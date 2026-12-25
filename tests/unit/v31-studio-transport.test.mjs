@@ -962,7 +962,7 @@ test('Basic Synth: STOP releases everything, holds automation, leaves the model;
     // The model is untouched; the playhead returns to where playback started (§184).
     assert.equal(s.store.getRevision(), revision);
     assert.equal(s.store.getModel(), model);
-    assert.deepEqual(s.transport.playhead(), { position: 0, pass: 0, playing: false });
+    assert.deepEqual(s.transport.playhead(), { position: 0, pass: 0, playing: false, turn: 0 });
     // PLAY → STOP → PLAY repeats without growth.
     for (let i = 0; i < 3; i++) {
       ok(s.transport.start());

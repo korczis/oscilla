@@ -13,8 +13,9 @@
 //   bindBuildUp(root, { model(), clip(), lanes() -> [{ note, name, tone }] every row,
 //     dispatch(action), say(text, assertive), transport() (may set audio up: on a press only),
 //     liveTransport() (never), playhead(), onQuiet(notes), openStudio(clipId) })
-//     -> { sync(), tick(playhead), arm(transport), leave(), destroy() }
-//     leave(): the page went elsewhere, so the whole loop sounds, as the rest of the app shows it
+//     -> { sync(), tick(playhead), arm(transport), wholeLoop(), destroy() }
+//     wholeLoop(): the page went elsewhere: nothing stops, and the whole loop sounds, as the app
+//     shows it everywhere else
 //     sync() after a store change; arm() before a Play, so a new transport has the filter
 
 import { chordOf } from '../../ui/kinds/step-grid-model.js';
@@ -379,7 +380,7 @@ export function bindBuildUp(root, svc) {
     sync,
     tick,
     arm,
-    leave() {
+    wholeLoop() {
       if (!on) return;
       ACTS.on();
       render();

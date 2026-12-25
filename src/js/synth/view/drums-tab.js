@@ -27,7 +27,7 @@
 //   createDrumsTab({ nodes, model, dispatch, say, transport, liveTransport, playhead, sink,
 //                    openStudio, exportMidi(clipId), tab,
 //     knob(cid) -> html }) -> { html(), mount(), update() -> updated in place, destroy(),
-//     leave() when the workspace is left }
+//     wholeLoop() when the workspace is left: nothing stops, every lane sounds }
 
 import { claimWhileShown } from '../../midi/dock-yield.js';
 import { DRUM_ROWS, DRUM_VOICES, STARTER, drumClipOf, lanesOf, namesOf, newDrumClip, rowsOf,
@@ -395,5 +395,5 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, liveTra
     m = null;
   }
 
-  return { html, mount, update, destroy, leave: () => { if (m) m.build.leave(); } };
+  return { html, mount, update, destroy, wholeLoop: () => { if (m) m.build.wholeLoop(); } };
 }
