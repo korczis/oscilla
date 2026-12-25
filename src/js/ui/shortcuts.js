@@ -156,11 +156,13 @@ const MEASURE_DECLARATIONS = [
 // The step grid (W008, the step-grid kind of src/js/ui/catalog/kinds/step-grid.js), in the
 // Studio, whose Inspector mounts it for a selected notes clip, and in the Synth, whose Drums
 // tab mounts it (K222) with a pad per row; Czech (Q104). It never takes Space or a bare letter.
-const STEP_GRID_WHERE = 've zaměřené krokové mřížce';
+const STEP_GRID_WHERE = 've zaměřené krokové mřížce nebo kruhu';
 const grid = (id, shown, label) => help(id, shown, label, STEP_GRID_WHERE,
   { shownIn: STEP_GRID_VIEWS, group: 'Kroková mřížka' });
 const STEP_GRID_DECLARATIONS = [
   grid('step-grid-move', 'Šipky', 'Posun po krocích a řadách'),
+  grid('step-grid-hit', 'Alt + ← →', 'Posun úderu o krok dřív nebo později'),
+  grid('step-grid-rotate', 'Alt + Shift + ← →', 'Otočení celé řady o krok'),
   grid('step-grid-select', 'Shift + šipky', 'Rozšíření výběru kroků v řadě'),
   grid('step-grid-toggle', 'Enter', 'Zapnutí nebo vypnutí kroku či výběru'),
   grid('step-grid-clipboard', 'Ctrl/⌘ C, X, V', 'Kopírování, vyjmutí a vložení kroků'),

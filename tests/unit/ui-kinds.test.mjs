@@ -1,7 +1,7 @@
 // The instrument kind contract (plan issue W001, ADR 0081 decisions 2-3, ADR 0086): defineKind()
 // and its prop descriptors (src/js/ui/catalog/kind.js), the declarations of
-// src/js/ui/catalog/kinds/ (one so far, step-grid, whose view and first consumer are W008 and
-// K222), the checks of scripts/ui-catalog/kinds-check.mjs, the digest pin
+// src/js/ui/catalog/kinds/ ('step-grid', W008 and K222, and 'step-ring', W021, a second view of
+// the same clip; the gestures and keys they share are kinds/steps.js), the checks of scripts/ui-catalog/kinds-check.mjs, the digest pin
 // tests/unit/ui-kinds-digest.json and the trace scripts/ui-catalog/trace/kinds.mjs.
 //
 // What it proves:
@@ -50,7 +50,10 @@ const raw = (d) => ({ ...JSON.parse(JSON.stringify({ ...d, props: undefined })),
 /** The step-grid declaration with `edit` applied, as a raw object. */
 const variant = (edit) => { const d = raw(stepGrid); edit(d); return d; };
 /** The repository check of `decls` with `more` facts overriding the real ones. */
-const check = (decls, more = {}) => checkKinds({ kinds: decls, facts: { ...FACTS, ...more } });
+const check = (decls, more = {}) => checkKinds({ kinds: decls, facts: { ...FACTS,
+  // The trace entries of the kinds judged only: another kind's entry is not theirs.
+  traces: Object.fromEntries(decls.map((d) => [`kind:${d.kind}`, FACTS.traces[`kind:${d.kind}`]])
+    .filter(([, e]) => e)), ...more } });
 /** Asserts some problem matches `re`. */
 function refused(problems, re) {
   const texts = problems.map((p) => (typeof p === 'string' ? p : p.message));
@@ -73,14 +76,15 @@ test('one kind mechanism: every declared kind is a name of kinds.js KINDS, decla
   assert.equal(new Set(names).size, names.length);
   // One file per kind in kinds/, named by the kind, and the index lists them all.
   const files = readdirSync(path.join(ROOT, 'src/js/ui/catalog/kinds')).sort();
-  assert.deepEqual(files, ['index.js', ...names.map((n) => `${n}.js`)].sort());
+  assert.deepEqual(files, ['index.js', 'steps.js', ...names.map((n) => `${n}.js`)].sort());
   assert.ok(Object.isFrozen(stepGrid) && Object.isFrozen(stepGrid.events[0]));
   assert.equal(KIND_DECLARATIONS[0], stepGrid);
 });
 
 test('step-grid: a projection of the notes clip, one action per gesture, no steps clip', () => {
   // Version 2 (W008): the grid change, NOTES_GRID_SET, joined with the Studio's action.
-  assert.equal(stepGrid.version, 2);
+  // Version 3 (W021): a hit moves and a lane rotates, by a drag and by keys.
+  assert.equal(stepGrid.version, 3);
   assert.deepEqual(stepGrid.events.find((e) => e.name === 'grid').emits, ['NOTES_GRID_SET']);
   assert.deepEqual([...stepGrid.state], ['studio.clip', 'notes']);
   for (const s of stepGrid.state) assert.ok(FACTS.sources.has(s), s);
@@ -109,8 +113,25 @@ test('step-grid: a projection of the notes clip, one action per gesture, no step
   assert.deepEqual(Object.keys(stepGrid.truth), ['none']);
   assert.equal(stepGrid.impl.issue, 'W008');
   const scope = FACTS.issueScope('W008');
-  for (const m of stepGrid.impl.modules) assert.ok(scope.includes(m), m);
+  // W021 split the edits and the pointer gesture out of the model, for the ring to share.
+  const shared = ['step-edits', 'step-gesture', 'step-lanes', 'step-tools', 'step-editor']
+    .map((n) => `src/js/ui/kinds/${n}.js`);
+  for (const m of stepGrid.impl.modules) assert.ok(scope.includes(m) || shared.includes(m), m);
 });
+
+test('step-ring: the same clip, gestures and keys as the grid, unpaged, its small targets said',
+  () => {
+    const ring = KIND_DECLARATIONS.find((d) => d.kind === 'step-ring');
+    assert.deepEqual(ring.keys, stepGrid.keys);
+    assert.deepEqual([...ring.state], [...stepGrid.state]);
+    for (const e of ring.events) {
+      const same = stepGrid.events.find((g) => g.name === e.name);
+      assert.ok(same, e.name);
+      assert.ok(e.emits.every((t) => same.emits.includes(t)), e.name);
+    }
+    assert.ok(!ring.props.some((p) => ['page', 'pageSteps', 'mode'].includes(p.key)));
+    assert.ok(ring.target.min < MIN_TARGET_PX && /44 px/.test(ring.target.exemption));
+  });
 
 test('step-grid: every pointer and touch event is reached by a key, Space is never one', () => {
   const chords = stepGrid.keys.map((k) => k.chord);
@@ -128,7 +149,9 @@ test('step-grid: every pointer and touch event is reached by a key, Space is nev
     'Shift+ArrowDown': 'select', Enter: 'toggle', 'Mod+C': 'copy', 'Mod+X': 'cut',
     'Mod+V': 'paste', Delete: 'clear', PageUp: 'transpose', PageDown: 'transpose',
     'Shift+PageUp': 'transpose', 'Shift+PageDown': 'transpose', '[': 'page', ']': 'page',
-    'Shift+F10': 'menu', ContextMenu: 'menu',
+    'Shift+F10': 'menu', ContextMenu: 'menu', 'Alt+ArrowLeft': 'move-hit',
+    'Alt+ArrowRight': 'move-hit', 'Alt+Shift+ArrowLeft': 'rotate',
+    'Alt+Shift+ArrowRight': 'rotate',
   });
 });
 
@@ -142,7 +165,7 @@ test('the key rows are judged against the shortcuts table once the view exists',
   const absent = (rel) => !rel.startsWith('src/js/ui/kinds/step-grid');
   assert.deepEqual(check([stepGrid], { exists: absent }).pending
     .map((p) => `${p.row} ${p.issue}`).slice(0, 2),
-  ['step-grid-move W008', 'step-grid-select W008']);
+  ['step-grid-move W008', 'step-grid-hit W008']);
   // With the view on disk, a row the dialog lacks is refused; listed, it passes.
   const exists = () => true;
   refused(check([stepGrid], { exists, shortcutRows: () => new Set() }).problems,

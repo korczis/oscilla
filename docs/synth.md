@@ -130,6 +130,27 @@ voice is therefore 18 dB below full scale; raise the Master Output for more. A s
 fades for 5 ms before the new note starts, so the pool never sounds 9. A note-on for a note
 already held re-attacks its voice from the level it holds (its oscillators run on).
 
+## Drums
+
+The **Drums** tab (`#m=synth&yt=drums`, "Bicí") edits one notes clip on the percussion engine, the
+same clip Studio's timeline holds. Two views show it over one controller
+(`src/js/ui/kinds/step-grid-model.js`), so an edit in one is the edit in the other:
+
+- **The ring** (`src/js/ui/kinds/step-ring.js`): the whole loop once round, clockwise from 1.1 at
+  the top; a swung step sits where it sounds. Each lane has one colour and its hits are joined
+  into a shape; hits on one step are concentric; an accent has a rim. The hand is the transport's
+  position. A hit lights when it is due, which is not a claim that it was heard.
+- **The grid** below: the same steps in the same colours, 44 px each.
+
+One lane is edited at a time, chosen by its name, its pad or its sound. A tap switches a step, a
+drag from a hit moves it with its length, velocity, probability and ratchet, a drag from an empty
+step paints. The row under the views does the same by single taps, turns the lane by a step and
+spreads k hits evenly (shown first, written on request). Keys: arrows, Enter, Alt+arrow moves the
+hit, Alt+Shift+arrow turns the lane. The header holds tempo, swing and 1, 2 or 4 bars; a
+shortening that would lose notes is refused with its reason. Every edit is one undo. An empty tab
+offers an original pattern in one tap. The docked keyboard folds here; unfolded, it is found
+unfolded the next time.
+
 ## Presets and links
 
 Five panel presets (`src/js/synth/presets.js`): Init, Bass, Lead, Sweep and Ring bell, and seven
@@ -157,7 +178,7 @@ preset reopen it as it was; a bad property refuses the whole link.
 - The pulse width is set, not modulated. The filter peak rings but does not self-oscillate (a
   biquad). The S&H steps a seeded random source: it samples no input.
 - Levels are relative digital levels, never sound pressure.
-- Not here yet: the step sequencer, the drum grid, granular synthesis (it needs the sample
+- Not here yet: granular synthesis (it needs the sample
   store, K074), an AudioWorklet filter, a continuous sync sweep and pulse-width modulation, a
   plucked string and FM operator feedback (both need `project.no-silent-feedback` v2), MIDI CC
   and MIDI out.

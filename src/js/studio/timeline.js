@@ -751,19 +751,30 @@ export function audioTimeOf(anchor, k, position) {
  * waits at startPosition (playing false), after a non-looping end it returns null.
  */
 export function positionAt(anchor, t) {
+  return positionInto(anchor, t, {});
+}
+
+function putHead(out, position, pass, playing) {
+  out.position = position;
+  out.pass = pass;
+  out.playing = playing;
+  return out;
+}
+
+/** positionAt written into the caller's object, which it returns (or null): for a frame. */
+export function positionInto(anchor, t, out) {
   const sr = anchor.sampleRate;
   const frames = t * sr - anchor.baseFrame;
-  if (frames < 0) return { position: anchor.startPosition, pass: 0, playing: false };
+  if (frames < 0) return putHead(out, anchor.startPosition, 0, false);
   if (frames < anchor.firstPassFrames) {
-    return { position: anchor.startPosition + frames / sr, pass: 0, playing: true };
+    return putHead(out, anchor.startPosition + frames / sr, 0, true);
   }
   if (!anchor.loop || anchor.loopFrames <= 0) return null;
   const rest = frames - anchor.firstPassFrames;
   const k = Math.floor(rest / anchor.loopFrames);
   // K241 free run: the head counts up; pass k + 1 is lap k + 1.
   const lap = anchor.loop.freeRun ? (k + 1) * (anchor.loop.end - anchor.loop.start) : 0;
-  return { position: anchor.loop.start + lap + (rest - k * anchor.loopFrames) / sr, pass: k + 1,
-    playing: true };
+  return putHead(out, anchor.loop.start + lap + (rest - k * anchor.loopFrames) / sr, k + 1, true);
 }
 
 /** Audio time at which a non-looping playback ends (Infinity while a loop is active). */

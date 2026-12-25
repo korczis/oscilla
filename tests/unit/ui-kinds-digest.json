@@ -1,6 +1,10 @@
 {
   "step-grid": {
-    "version": 2,
-    "digest": "sha256:c03ff021a1bfa210ed4014196321f704649eb34ae2ea340024bb994c2c99b8f3"
+    "version": 3,
+    "digest": "sha256:92df6afd6d6f5bb0634eb4334fca734b2403bb19bdad3dcae00f64d3ae7a0fa5"
+  },
+  "step-ring": {
+    "version": 1,
+    "digest": "sha256:6f1fcb80a383bd6c194604d6f1c0aa7c7693ca2eef3dd8046fedecf28c863771"
   }
 }

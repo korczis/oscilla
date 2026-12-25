@@ -60,7 +60,7 @@ import {
 } from './automation.js';
 import {
   CONTIGUITY_TOLERANCE_S, anchorEndTime, audioTimeOf, clipEnd, createAnchor,
-  effectiveTarget, passInfo, positionAt, rateOf, timelineEnd,
+  effectiveTarget, passInfo, positionAt, positionInto, rateOf, timelineEnd,
 } from './timeline.js';
 import { STUDIO_XFADE_S } from './compiler.js';
 import { clipTarget } from './clip-targets.js';
@@ -410,7 +410,7 @@ export { holdEvents } from './automation.js';
  *   nextWakeMs(now)   -> ms until the next advance (null when done or stopped)
  *   edit(model, now)  -> rebuild plan (EDIT_POLICY)
  *   stop(now)         -> stop plan (STOP_POLICY)
- *   playhead(now)     -> positionAt(anchor, now) (§94)
+ *   playhead(now)     -> positionAt(anchor, now) (§94); playheadInto(now, out) into `out`
  *   getState()        -> { anchor, scheduledUntil, active, stopped, decisions }
  * opts: { sampleRate, baseTime, startPosition = 0, lookAheadS = TIMELINE_LOOKAHEAD_S, registry }
  */
@@ -713,6 +713,7 @@ export function createTimelineScheduler(initialModel, opts = {}) {
     edit,
     stop,
     playhead: (now) => positionAt(anchor, now),
+    playheadInto: (now, out) => positionInto(anchor, now, out),
     getState: () => ({ anchor, scheduledUntil, active: [...active.values()], stopped,
       decisions: [...decisions], model }),
   });

@@ -344,6 +344,7 @@ export function createStudioUi(svc = {}) {
         requestAnimationFrame(() => ctx.inspector && ctx.inspector.focusFirst());
       },
     });
+    const ph = {};
     const pickSvc = { store: ctx.handle, registry, editor: ctx.editor, announce, ...dialogSvc,
       // The connect dialog closes onto its node; while the graph is hidden (a phone, Connect…
       // from the Inspector) focus goes to the Inspector's Connect… instead (V431 U7).
@@ -378,7 +379,7 @@ export function createStudioUi(svc = {}) {
       micBusy: () => ctx.micBusy,
       userPatches: () => library().then((l) => l.patches()),
       openLibrary: () => cmp.patchLibraryOpen(),
-      playhead: () => (ctx.transport ? ctx.transport.playhead() : null),
+      playhead: () => (ctx.transport ? ctx.transport.playheadInto(ph) : null),
       liveTransport: () => ctx.transport || null, // K223: the step grid's Record switch
       // K226: a step-voltage sequencer's manual step; the press is a gesture, so stopped it
       // sets audio up and transport.step arms the live model first.

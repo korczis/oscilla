@@ -1612,3 +1612,22 @@ test('K169: an apply that throws in sync is retried at the next wake-up', () => 
     'in-sync');
   transport.stop({ fast: true });
 });
+
+test('W020: playheadInto fills the caller\'s object with exactly what playhead() returns', () => {
+  const s = setup();
+  const transport = createStudioTransport({ runtime: s.runtime, engine: s.engine,
+    store: s.store });
+  const out = {};
+  assert.equal(transport.playheadInto(out), out);
+  assert.deepEqual(out, transport.playhead(), 'stopped');
+  ok(transport.start());
+  for (let i = 0; i < 50; i += 1) {
+    s.fx.advance(0.05);
+    assert.equal(transport.playheadInto(out), out);
+    const { ended = false, ...now } = out;
+    const { ended: over = false, ...fresh } = transport.playhead();
+    assert.deepEqual(now, fresh);
+    assert.equal(ended, over);
+  }
+  assert.ok(out.position > 0);
+});

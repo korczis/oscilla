@@ -33,8 +33,8 @@ const SUITES = ['app', 'layout', 'qa-regressions', 'navigation', 'link-integrity
   'first-screen', 'surface-census', 'geometry-census', 'chrome-budget', 'journeys', 'iphone']
   .map((s) => `tests/browser/${s}.cjs`);
 // K075: the synth line's group, the integration map first (midi moved here from test:browser).
-const SYNTH = ['integration-map', 'synth', 'knob', 'synth-engines', 'xy-pad', 'drums', 'midi',
-  'steps']
+const SYNTH = ['integration-map', 'synth', 'knob', 'synth-engines', 'xy-pad', 'drums', 'step-ring',
+  'midi', 'steps']
   .map((s) => `tests/browser/${s}.cjs`);
 
 test('test:browser runs its suites through the runner, none chained with &&', () => {

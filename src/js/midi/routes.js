@@ -18,9 +18,9 @@
 //             Studio graph's C connect, the timeline's keys): an armed key pressed while the
 //             focus is inside one is the editor's, not a note (K178, census
 //             studio.connect.cancel.keyboard), or null
-//   yieldsTo  the surface that, while it owns the notes there, folds the docked keyboard to
-//             its handle at every size (K171): the Synth's XY pad; null where the keys always
-//             dock
+//   yieldsTo  the surfaces that, while one of them owns the notes there, fold the docked
+//             keyboard to its handle at every size (K171): the Synth's XY pad and the Drums
+//             tab's ring and pads (W021); null where the keys always dock
 //   keepsRoom what the docked keys may not take from the workspace (#444, after Q105 armed the
 //             Studio; U100 the Synth; keptBy: a selector of the surface that keeps the keys
 //             docked whatever the room, the Synth's Panel tab whose keys are its instrument;
@@ -61,7 +61,7 @@ export const KEY_ROUTES = Object.freeze({
   playground: Object.freeze({ plays: 'keysInstrument', armed: true, editors: null,
     yieldsTo: null }),
   synth: Object.freeze({ plays: 'synthSink', armed: true, editors: null,
-    yieldsTo: 'xy-pad',
+    yieldsTo: Object.freeze(['xy-pad', 'drums']),
     // U100: on a short phone the docked keys (256 px) took the whole main area (235 px at
     // 320 x 568). The Synth keeps, below the page header, its sticky section chips (60 px) and
     // three 44 px rows of its tab; never stacked (it scrolls, but its content must show). A tab
@@ -94,7 +94,7 @@ export const armedDefaults = () => Object.fromEntries(WORKSPACE_IDS
  * screenshot of 2026-11-05), so neither the pointer nor the width enters the rule.
  */
 export function dockYields({ route, owner } = {}) {
-  return !!(route && route.yieldsTo && owner === route.yieldsTo);
+  return !!(route && route.yieldsTo && route.yieldsTo.includes(owner));
 }
 
 /**

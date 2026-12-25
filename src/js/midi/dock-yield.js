@@ -6,8 +6,11 @@
 // midi/keyboard-ui.js mounts it. No surface sets the dock's state: a surface's mount says only
 // whether it owns the notes (claimNotes), and the owner is derived from those claims.
 //
-//   claimNotes(win, { id, owner, home, el })   a mount owns the notes of its home workspace
+//   claimNotes(win, { id, owner, home, el, keepsChoice })
+//                                              a mount owns the notes of its home workspace
 //                                              (owner 'xy-pad') or no longer does (owner null)
+//   claimWhileShown(win, claim) -> { claimed, destroy() }   the claim of a surface, held only
+//                                              while its el is a box on screen (K171 R7)
 //   createDockYield({ read, apply, release, defer }) -> { claim, update, toggle, state,
 //     yields, owner }   the DOM-free state machine (tests/unit/keyboard-dock-yield.test.mjs)
 //   mountDockYield({ win, doc, cmp, dock, band, release, buttonClass }) -> the same, drawn:
@@ -24,7 +27,9 @@
 //     yields, re-place the surface the same way.
 //
 // The user's expansion stays until the owner changes (the owner, not a re-mount of the same
-// surface: claims made and dropped within one task settle before the rule is read). A re-mount
+// surface: claims made and dropped within one task settle before the rule is read). A claim with
+// keepsChoice (the Drums tab, W021) finds it again when it next owns the notes; the surface left
+// gives back the state the dock had without it. A re-mount
 // that hands over a new surface element while the dock yields places that element as a state
 // change does (`replace`): a re-render can move its scroller (Firefox shifts it by the content
 // the re-mount rebuilt above the pad). A resize, a rotation or the dock's own size settling
@@ -57,19 +62,43 @@ export function onDockChange(win, fn) {
 }
 /** The handle's key (bound in ui/keys/clients.js through the one key registry). */
 export const DOCK_KEY = 'Alt+KeyK';
-const OWNER_NAMES = Object.freeze({ 'xy-pad': 'XY pad' });
+const OWNER_NAMES = Object.freeze({ 'xy-pad': 'XY pad', drums: 'karta Bicí' });
 
 const LIVE = new WeakMap(); // window -> Map(mount id -> claim): a dock mounted later reads them
 
 /** A mount says whether it owns the notes of its home workspace; false without a window. */
-export function claimNotes(win, { id, owner = null, home = null, el = null } = {}) {
+export function claimNotes(win, { id, owner = null, home = null, el = null,
+  keepsChoice = false } = {}) {
   if (!win || typeof win.dispatchEvent !== 'function' || typeof win.CustomEvent !== 'function'
     || !id) return false;
-  const detail = { id, owner, home, el };
+  const detail = { id, owner, home, el, keepsChoice };
   if (!LIVE.has(win)) LIVE.set(win, new Map());
   if (owner) LIVE.get(win).set(id, detail); else LIVE.get(win).delete(id);
   win.dispatchEvent(new win.CustomEvent(NOTES_EVENT, { detail }));
   return true;
+}
+
+export function claimWhileShown(win, claim) {
+  const { id, el } = claim;
+  let claimed = false;
+  const sync = (alive = true) => {
+    const shown = alive && (typeof el.getBoundingClientRect !== 'function'
+      || hasBox(el.getBoundingClientRect()));
+    if (shown === claimed) return;
+    claimed = shown;
+    claimNotes(win, claimed ? claim : { id, owner: null });
+  };
+  sync();
+  const ro = win && typeof win.ResizeObserver === 'function' ? new win.ResizeObserver(() => sync())
+    : null;
+  if (ro) ro.observe(el);
+  return {
+    get claimed() { return claimed; },
+    destroy() {
+      if (ro) ro.disconnect();
+      sync(false);
+    },
+  };
 }
 
 /** What the status line says of a state (said politely, once per change). */
@@ -80,7 +109,7 @@ export function dockSentence(state, { yields, owner, why }) {
     return `Klávesnice se složí do úchytu, zatímco noty hraje ${who}: Alt+K nebo úchyt ji `
       + 'zobrazí.';
   }
-  if (yields) return 'Klávesnice je zobrazená pod padem: Alt+K nebo úchyt ji složí.';
+  if (yields) return 'Klávesnice je zobrazená: Alt+K nebo úchyt ji složí.';
   return why === 'owner' ? 'Klávesnice je ukotvená: noty hrají klávesy.' : '';
 }
 
@@ -98,6 +127,7 @@ export function createDockYield({ read, apply, release = () => 0, defer = queueM
   let foldable = false; // the handle shows: the dock yields or the room folds it
   let owner = null;
   let expanded = false; // the user's expansion, until the owner changes
+  const kept = new Map(); // owner -> the expansion it finds again (a claim with keepsChoice)
   let pending = null; // the reason of a scheduled evaluation
   let surface = null; // the owner's surface element as last applied
   let shown = null; // the workspace the state was last evaluated in
@@ -121,7 +151,7 @@ export function createDockYield({ read, apply, release = () => 0, defer = queueM
     const now = c ? c.owner : null;
     if (now !== owner) {
       owner = now;
-      expanded = false;
+      expanded = !!(c && c.keepsChoice && kept.get(owner));
     }
     const input = { route: routeOf(v.workspace), owner, userExpanded: expanded,
       room: v.room || null };
@@ -159,7 +189,8 @@ export function createDockYield({ read, apply, release = () => 0, defer = queueM
   return {
     claim(d) {
       if (!d || !d.id) return;
-      if (d.owner) claims.set(d.id, { owner: d.owner, home: d.home, el: d.el || null });
+      if (d.owner) claims.set(d.id, { owner: d.owner, home: d.home, el: d.el || null,
+        keepsChoice: d.keepsChoice === true });
       else claims.delete(d.id);
       schedule('owner');
     },
@@ -171,6 +202,7 @@ export function createDockYield({ read, apply, release = () => 0, defer = queueM
       if (pending) evaluate(pending);
       if (!foldable) return false;
       expanded = state === 'collapsed';
+      kept.set(owner, expanded);
       evaluate('user');
       return true;
     },

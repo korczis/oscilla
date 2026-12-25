@@ -486,10 +486,11 @@ test(`E054's weights: every leg within the budget, the slowest one by one within
   + `and its estimate within ${BALANCE_PCT} % of an even split; longest first misses both`, () => {
   assert.deepEqual(balanceProblems(deal, E054), []);
   assert.deepEqual(balanceProblems(dealLongestFirst, E054), [
-    'webkit: 2955 / 3432 s, over the 3300 s budget',
-    'webkit: 2955 / 3432 s, 7.5 % above even',
+    'webkit: 2944 / 3478 s, over the 3300 s budget',
+    'webkit: 2944 / 3478 s, 8.3 % above even',
   ], 'the longest-first plan E054 failed on (on the T5 suites: K206 added knob.cjs to test:synth, '
-    + 'U128 geometry-census.cjs and U131 chrome-budget.cjs to test:browser)');
+    + 'U128 geometry-census.cjs and U131 chrome-budget.cjs to test:browser, W021 step-ring.cjs '
+    + 'with its own weight to test:synth)');
   // and on the repository's own weights
   assert.deepEqual(balanceProblems(deal, WEIGHTS), []);
 });

@@ -13,6 +13,7 @@ import { ACCENT_VEL, NEW_GRID, PAGE_STEPS, STEP_VEL, applyEdits, cellName, chord
   from '../../src/js/ui/kinds/step-grid-model.js';
 import { ACTION_TYPES } from '../../src/js/studio/actions.js';
 import { notesRules } from '../../src/js/studio/notes.js';
+import { fakeEl } from './fixtures/fake-el.mjs';
 import stepGrid from '../../src/js/ui/catalog/kinds/step-grid.js';
 
 const KICK = 36;
@@ -241,7 +242,8 @@ test('a pointer drag paints along one lane in one action; another lane does not 
   grid.over(0, 1);
   grid.over(1, 2); // another lane: ignored
   grid.over(0, 3);
-  assert.deepEqual(grid.drag, { lane: 0, from: 0, to: 3, state: true });
+  assert.deepEqual(grid.drag, { lane: 0, note: KICK, from: 0, to: 3, state: true, move: false,
+    moved: true });
   grid.up();
   assert.equal(log.actions.length, 1);
   assert.deepEqual(notesOf(log), [0, 1, 2, 3].map((s) => note(s, KICK)));
@@ -303,39 +305,6 @@ test('the grid change is one NOTES_GRID_SET, keep unless the gesture names a mod
 });
 
 // ------------------------------------------------------------------------------ the view
-/** A minimal element: attributes, classes, listeners; querySelector answers stubs by selector. */
-function fakeEl() {
-  const on = new Map();
-  const kids = new Map();
-  const cls = new Set();
-  const e = {
-    dataset: {}, textContent: '', disabled: false, className: '', value: '', clientWidth: 0,
-    ownerDocument: { activeElement: null },
-    classList: {
-      add: (c) => cls.add(c), remove: (c) => cls.delete(c), contains: (c) => cls.has(c),
-      toggle(c, f) { if (f ?? !cls.has(c)) cls.add(c); else cls.delete(c); },
-    },
-    attrs: new Map(),
-    setAttribute(k, v) { e.attrs.set(k, String(v)); },
-    removeAttribute(k) { e.attrs.delete(k); },
-    addEventListener(t, fn) { if (!on.has(t)) on.set(t, new Set()); on.get(t).add(fn); },
-    removeEventListener(t, fn) { if (on.has(t)) on.get(t).delete(fn); },
-    fire(t, ev = {}) {
-      let prevented = false;
-      for (const fn of [...(on.get(t) || [])]) {
-        fn({ target: e, preventDefault() { prevented = true; }, stopPropagation() {}, ...ev });
-      }
-      return prevented;
-    },
-    listeners: () => [...on.values()].reduce((n, s) => n + s.size, 0),
-    querySelector(sel) { if (!kids.has(sel)) kids.set(sel, fakeEl()); return kids.get(sel); },
-    querySelectorAll: () => [],
-    contains: () => true,
-    focus() {},
-  };
-  return e;
-}
-
 test('the view: one frame subscriber, freed at destroy; keys reach it, Space not', async () => {
   const { mountStepGrid } = await import('../../src/js/ui/kinds/step-grid.js');
   const { frameSubscriberCount } = await import('../../src/js/charts/frame-loop.js');
@@ -368,7 +337,7 @@ test('the Inspector grid: the clip\'s notes as lanes, its grid\'s steps, the pla
   async () => {
   const { DEFAULT_LANE, clipStepsView, playingStep } =
     await import('../../src/js/ui/studio/inspector-steps.js');
-  const model = { transport: { tempo: 120 } };
+  const model = { transport: { tempo: 120, timeSignature: [4, 4] } };
   const clip = (notes, extra = {}) => ({ id: 'c1', kind: 'notes', start: 1, duration: 2,
     musical: { durationBeats: 4 }, payload: { notes }, ...extra });
   // An empty clip shows C4; a clip's notes are its lanes, highest first, named.
@@ -652,4 +621,38 @@ test('K019: a list parameter is drawn as bars; a drag across bars is one entry; 
     for (let i = 0; i < 3; i += 1) { grid.key('ArrowRight'); reached.add(grid.focus.step); }
     assert.deepEqual([...reached].sort(), [0, 1, 2, 3], 'arrows reach every step');
     view.destroy();
+  });
+
+test('W020: a thousand frames read the playhead into one object, and the step still advances',
+  async () => {
+    const { mountClipSteps } = await import('../../src/js/ui/studio/inspector-steps.js');
+    const { createTimelineScheduler } = await import('../../src/js/studio/timeline-compiler.js');
+    const { templateModel, REFERENCE_TEMPLATE_ID } =
+      await import('../../src/js/studio/templates/index.js');
+    const clock = frames();
+    // The real playhead of a playing timeline, read as the transport's playheadInto reads it.
+    const scheduler = createTimelineScheduler(templateModel(REFERENCE_TEMPLATE_ID),
+      { sampleRate: 48000, baseTime: 0 });
+    const head = {};
+    const reads = new Set();
+    let now = 0;
+    const { host, cells } = cellHost(400);
+    const steps = mountClipSteps(host, { store: { dispatch: () => ({ ok: true }),
+      getModel: () => ({ transport: { tempo: 120, timeSignature: [4, 4] } }) },
+    playhead: () => {
+      const read = scheduler.playheadInto(now, head);
+      reads.add(read);
+      return read;
+    } }, { clipId: 'c', payload: { notes: [] }, stepBeats: SB, steps: 16, lanes: [60],
+      laneNames: ['C4'], start: 0, plays: true, grid: { stepBeats: SB } });
+    const lit = new Set();
+    for (let i = 0; i < 1000; i += 1) {
+      now = i / 1000;
+      clock.tick();
+      for (const c of cells()) if (c.getAttribute('aria-current') === 'step') lit.add(c.dataset.step);
+    }
+    assert.deepEqual([...reads], [head], 'every frame filled the same object');
+    assert.deepEqual([...lit], ['0', '1', '2', '3', '4', '5', '6', '7']);
+    steps.destroy();
+    clock.done();
   });

@@ -27,7 +27,7 @@
 //               the step to its page ('step playhead follows to its page', 3 s) and a page the
 //               user turns back holds while the playhead advances two steps (R2-K222-1); Stop
 //               clears it
-//   dr-end      the transport stops by itself after the bar and the Play button says Přehrát
+//   dr-end      with the loop off the transport stops by itself after the bar and Play says Přehrát
 //               again with aria-pressed false (review R2-K222-2)
 //   dr-pad      a pad pressed (pointer, or Enter on it) sounds its row within 'drum pad sounds'
 //               (2 s) and the hit ends with no voice left
@@ -327,7 +327,12 @@ function defineChecks() {
 
   def('dr-end', async ({ page }) => {
     // Review R2-K222-2: the transport stops by itself after the bar; the Play button says so.
+    // A new drum clip loops (W021), so the loop is off first, as the Studio's Loop button does.
     await drumClip(page);
+    await page.evaluate(() => {
+      const st = window.OSCILLA.studio;
+      st.store.dispatch({ ...st.model.timeline.loop, type: 'LOOP_SET', enabled: false });
+    });
     const btn = '[data-drums-play]';
     await page.locator(btn).click();
     await until(() => page.evaluate(() => window.OSCILLA.studio.transport.playing),

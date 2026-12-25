@@ -30,6 +30,7 @@
 //   transport.escape({ gesture, popup, selectionMode }) -> action   resolveEscape (§185);
 //                                                'stop-audio' stops fast (8 ms)
 //   transport.playhead() -> { position, pass, playing }   from AudioContext.currentTime (§94)
+//   transport.playheadInto(out) -> out   the same into the caller's object, for a frame (W020)
 //   transport.arm() -> result                  K104: play the Synth panel live (live-notes.js
 //                                                liveModel: no timeline, no end); edits are
 //                                                admitted as while playing; PLAY promotes it
@@ -1792,13 +1793,21 @@ export function createStudioTransport({
     return action;
   }
 
-  function playhead() {
-    if (!playing || !scheduler) return { position: startPosition, pass: 0, playing: false };
-    const p = scheduler.playhead(ctxNow());
-    if (!p) {
-      return { position: scheduler.getState().anchor.end, pass: 0, playing: false, ended: true };
-    }
-    return p;
+  const playhead = () => playheadInto({});
+
+  /** The playhead written into the caller's object: a frame reads it with no allocation (W020). */
+  function playheadInto(out) {
+    if (out.ended) out.ended = false;
+    // An armed run plays the keys and no timeline: its clock is no position of the document,
+    // which a document that loops would otherwise show turning (W021).
+    if (playing && !armedOnly && scheduler) {
+      if (scheduler.playheadInto(ctxNow(), out)) return out;
+      out.position = scheduler.getState().anchor.end;
+      out.ended = true;
+    } else out.position = startPosition;
+    out.pass = 0;
+    out.playing = false;
+    return out;
   }
 
   const offRuntime = runtime.on((type, detail) => {
@@ -1919,6 +1928,7 @@ export function createStudioTransport({
     admit,
     escape,
     playhead,
+    playheadInto,
     clockAnchor,
     debugInfo,
     debugRefuseNextPlay() {

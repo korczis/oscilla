@@ -15,6 +15,7 @@
 //     over that clip, so Play repeats the strip (review C1-K221-1); a loop already on is kept and
 //     the text says so. Refused without the panel's Keys or with a strip
 
+import { newLoopSteps } from '../studio/clip-loop.js';
 import { NEW_STEP_GRID } from '../studio/notes-grid.js';
 
 export const STRIP_TEXT = Object.freeze({
@@ -60,8 +61,7 @@ export function stripCreateAction(model, panel) {
   const trackId = freeTrackId(model);
   const { steps, stepBeats } = NEW_STEP_GRID;
   const beats = steps * stepBeats;
-  const loop = model.timeline.loop.enabled ? [] : [{ type: 'LOOP_SET', enabled: true, start: 0,
-    end: (beats * 60) / model.transport.tempo }];
+  const loop = newLoopSteps(model, beats);
   return { action: { type: 'BATCH', label: STRIP_TEXT.title, steps: [
     { type: 'TRACK_ADD', id: trackId, kind: 'event', target: keys.id },
     { type: 'CLIP_ADD', trackId, kind: 'notes', startBeats: 0, durationBeats: beats,

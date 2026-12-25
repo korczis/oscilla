@@ -17,6 +17,11 @@ timeline and the compact Studio widget on the Playground.
 **Synth.** The workspace with the semi-modular mono voice and the docked keys (`docs/synth.md`):
 a projection of the Studio document, its modules Studio nodes and its cables Studio edges.
 
+**Step ring.** The notes clip drawn as a circle, one step after another clockwise from the top
+(`src/js/ui/kinds/step-ring.js`, `docs/synth.md` "Drums"); the **step grid** is the same clip in
+rows. A **lane** is one note number of the clip, on the drums one voice. A step is **due** when the
+transport's position is in it.
+
 **Normalled.** An input jack of the Synth panel that has a default connection while no cable is
 in it (`src/js/synth/normals.js`). A cable into it replaces the normal; removing the cable
 restores it. **Patch bay**: the panel's view of every jack, grouped by module, where cables are
