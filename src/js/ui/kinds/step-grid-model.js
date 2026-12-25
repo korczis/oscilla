@@ -1,15 +1,19 @@
 // The step-grid model (plan issue W008, ADR 0086): pure. A notes clip seen as lanes of steps,
-// or one list parameter seen as one lane of values, and every gesture of the step-grid kind
-// (src/js/ui/catalog/kinds/step-grid.js) turned into one plain Studio action the owner commits.
-// No DOM, no store, no audio, no timer; the view (step-grid.js) draws it and the owner
-// dispatches what it builds.
+// or one list parameter seen as one lane of values, and every gesture of the step-grid and
+// step-ring kinds (src/js/ui/catalog/kinds/) turned into one plain Studio action the owner
+// commits. No DOM, no store, no audio, no timer; the views (step-grid.js, step-ring.js,
+// step-tools.js) draw it, several of them over one controller when a surface shows several, and
+// the owner dispatches what it builds.
 //
 // Notes mode: a lane is a note number and a step that is on is the note of that number at
 // at = i x stepBeats (ADR 0086 decisions 2 and 5). A note of a lane that sits between steps or
 // past the last one is off-grid: it is reported, drawn as such by the view, and never moved or
 // dropped by an edit. Accent is vel >= ACCENT_VEL (decision 3); a step switched on gets
 // STEP_VEL and the length of one step. One gesture builds one CLIP_UPDATE of the whole notes
-// array, or nothing when it changes nothing.
+// array, or nothing when it changes nothing. What is under the pointer when a drag starts
+// decides what it does (W021): on a hit it moves that hit, on an empty step it paints. A store
+// change while the drag lasts is taken in without moving what is held; the release then judges
+// the notes as they are now, and a held hit that is gone is refused.
 // List mode: the one lane is a node's list parameter (section 79's list descriptor); one
 // gesture builds one NODE_PARAM_SET, and a value outside the parameter's range is refused with
 // the parameter's own sentence (studio/registry.js validateParamValue) before any action.
@@ -24,27 +28,39 @@
 //     changes it (its len kept, one step when new); the result is sorted by (at, note)
 //   chordOf(event) -> 'Mod+Shift+C' style chord of a keyboard event (Mod: Ctrl or Cmd)
 //   cellName(laneName, step, cell, mode) -> the gridcell's accessible name (Czech)
+//   stepAtPosition(q, grid) -> step           the step sounding at q steps from the clip start: a
+//     swung odd step starts late (notes.js swingDelay, the player's own function)
+//   stepLengths(steps, grid) -> [length]      each step's share of the loop, swing included
 //   createPlayhead(write) -> { tick(step), reset() }  write(step | null) only on a change
 //   createStepGrid(opts) -> grid      the controller; opts:
-//     mode 'notes' | 'param-list'; lanes [note numbers] (notes) ; laneNames [text]
+//     mode 'notes' | 'param-list'; lanes [note numbers] (notes) ; laneNames [text]; beatsPerBar
 //     clipId, payload (notes)  |  nodeId, param (descriptor), values (param-list)
 //     steps, stepBeats, pageSteps
 //     commit(action) -> true | { refused: sentence }   the owner dispatches
 //     onView({ selection } | { page } | { menu })      the owner keeps selection and page
 //     say(sentence)                                    the polite live region
-//   grid.set({ payload | values, selection, page, steps, pageSteps, disabled })
+//   grid.set({ payload | values, selection, page, steps, pageSteps, laneNames, disabled })
+//   grid.subscribe(fn) -> off, grid.refresh()   every view of this controller draws again
 //   grid.key(chord) -> handled (Space is never handled: it is the transport's)
-//   grid.down(lane, step, { shift }), grid.over(lane, step), grid.up() -> a painted gesture
+//   grid.down(lane, step, { shift }), grid.over(lane, step), grid.up() -> a moved hit or a
+//     painted range, one action; grid.cancel() restores. over() takes any integer step, so a
+//     drag over the ring's top goes on (ring-geometry.js unwrap)
+//   grid.previewSteps() -> the steps of the held drag, else of the proposed shape, else []
+//   grid.focusTo(lane, step), grid.nudge(+-1) the focused hit, grid.rotate(+-1) the focused
+//     lane, grid.propose(k | null) the shape of k even hits on it, shown before grid.spread(k)
+//     writes it (step-edits.js); grid.nameOf(lane)
 //   grid.valueAt(lane, step, fraction) -> the vertical drag of a value lane, one action
 //   grid.menu(item, arg)  accent | ratchet n | probability p | slide, on the focused step
 //   grid.setGrid({ stepBeats?, swing?, seed? }, mode) -> one NOTES_GRID_SET (notes mode)
 //   grid.followPage(step) -> the page of a playing step off the page shown, else null; a page
 //     the user turned holds until the playhead enters it or playing stops
-//   grid.focus, grid.state() -> { cells, offGrid, values, focus, selection, page, pages }
+//   grid.focus, grid.state() -> { cells, offGrid, values, focus, selection, page, pages, ... }
 
 import { clamp } from '../../core/math.js';
 import { NEW_STEP_GRID } from '../../studio/notes-grid.js';
+import { swingDelay } from '../../studio/notes.js';
 import { validateParamValue } from '../../studio/registry.js';
+import { MOVE_TEXT, moveNote, rotateLane, spreadLane, spreadSteps } from './step-edits.js';
 
 /** The velocity at or above which a step is accented (ADR 0086 decision 3). */
 export const ACCENT_VEL = 0.8;
@@ -82,6 +98,7 @@ export const STEP_GRID_TEXT = Object.freeze({
   empty: 'Zaměřený krok je vypnutý; jeho nabídka upravuje jen zapnutý krok.',
   param: (label, why) => `${label}: hodnota ${why}.`,
   clipboard: 'Schránka mřížky je prázdná.',
+  cleared: (name, n) => `${name}: smazáno úderů: ${n}. Příkaz Zpět je vrátí.`,
   copied: (n) => `Zkopírováno kroků: ${n}.`,
 });
 
@@ -185,6 +202,19 @@ export function cellName(laneName, step, cell, mode = 'notes', on = !!cell) {
   return `${laneName}, ${STEP_GRID_TEXT.step(step + 1)}, ${state}${accent}`;
 }
 
+export function stepAtPosition(q, grid) {
+  const step = Math.floor(q + EPS);
+  const { stepBeats } = grid;
+  return step > 0 && q - step + EPS < swingDelay(step * stepBeats, grid) / stepBeats
+    ? step - 1 : step;
+}
+
+export function stepLengths(steps, grid) {
+  const start = (i) => (i >= steps ? steps
+    : i + swingDelay(i * grid.stepBeats, grid) / grid.stepBeats);
+  return Array.from({ length: steps }, (_, i) => start(i + 1) - start(i));
+}
+
 export function createPlayhead(write) {
   let last = -2;
   return {
@@ -204,6 +234,10 @@ export function createStepGrid(opts) {
   const list = mode === 'param-list';
   const param = opts.param || null;
   let lanes = list ? [0] : [...opts.lanes];
+  let laneNames = [...(opts.laneNames || [])];
+  let beatsPerBar = opts.beatsPerBar ?? 4;
+  const views = new Set();
+  let proposal = null; // how many even hits the user is looking at, before writing them
   let steps = opts.steps ?? (list ? (opts.values || []).length : NEW_GRID.steps);
   let stepBeats = opts.stepBeats ?? NEW_GRID.stepBeats;
   let pageSteps = opts.pageSteps ?? PAGE_STEPS.wide;
@@ -280,14 +314,72 @@ export function createStepGrid(opts) {
     return notesAction(edits);
   }
 
-  function move(dl, ds) {
-    focus.lane = clamp(focus.lane + dl, 0, lanes.length - 1);
-    focus.step = clamp(focus.step + ds, 0, steps - 1);
+  /** The steps the drag acts on: where a held hit would land, or the painted range. */
+  function dragSteps() {
+    const at = (s) => ((s % steps) + steps) % steps;
+    if (drag.move) return [at(drag.to)];
+    const [a, b] = [Math.min(drag.from, drag.to), Math.max(drag.from, drag.to)];
+    return Array.from({ length: Math.min(steps, b - a + 1) }, (_, i) => at(a + i));
+  }
+  function focusTo(lane, step) {
+    if (lane !== focus.lane) proposal = null; // a proposed shape is of one lane
+    focus.lane = clamp(lane, 0, lanes.length - 1);
+    focus.step = clamp(step, 0, steps - 1);
     const p = Math.floor(focus.step / pageSteps);
     if (p !== page) {
       held = true; // a page the user moved to: following waits (review R2-K222-1)
       onView({ page: p });
     }
+    return true;
+  }
+  /** The lane alone: the page shown and whether it follows the playhead stay as they are. */
+  function focusLane(lane) {
+    if (lane !== focus.lane) proposal = null;
+    focus.lane = clamp(lane, 0, lanes.length - 1);
+  }
+  const move = (dl, ds) => focusTo(focus.lane + dl, focus.step + ds);
+  const gridNow = () => ({ steps, stepBeats, hit: { len: stepBeats, vel: STEP_VEL } });
+  /** Commits a step-edits.js result, or says why it was refused. */
+  function sendNotes(r) {
+    if (r.refused) {
+      say(r.refused);
+      return false;
+    }
+    if (JSON.stringify(r.notes) === JSON.stringify(payload.notes)) return false;
+    return send({ type: 'CLIP_UPDATE', clipId: opts.clipId,
+      payload: { ...payload, notes: r.notes } });
+  }
+  /** Moves the hit of `lane` at step `from` to `to`; the focus goes with it. */
+  function moveHit(lane, from, to, missing) {
+    const cell = from < steps && to < steps ? grid.cells[lane][from] : null;
+    if (!cell) {
+      say(missing);
+      return false;
+    }
+    const done = sendNotes(moveNote(payload.notes, cell.index, to, gridNow()));
+    if (done) focusTo(lane, to);
+    return done;
+  }
+  function nudge(ds) {
+    const to = focus.step + ds;
+    if (disabled) return false;
+    if (to < 0 || to >= steps) {
+      say(MOVE_TEXT.edge);
+      return true;
+    }
+    if (list) {
+      const next = [...values];
+      [next[focus.step], next[to]] = [next[to], next[focus.step]];
+      if (send(listAction(next))) focusTo(0, to);
+      return true;
+    }
+    moveHit(focus.lane, focus.step, to, MOVE_TEXT.empty);
+    return true;
+  }
+  function rotate(by) {
+    if (disabled) return false;
+    if (list) send(listAction(values.map((_, i) => values[(((i - by) % steps) + steps) % steps])));
+    else sendNotes(rotateLane(payload.notes, lanes[focus.lane], by, gridNow()));
     return true;
   }
   function select(ds) {
@@ -363,7 +455,10 @@ export function createStepGrid(opts) {
 
   const KEYS = {
     ArrowLeft: () => move(0, -1), ArrowRight: () => move(0, 1),
+    Home: () => move(0, -steps), End: () => move(0, steps),
     ArrowUp: () => move(-1, 0), ArrowDown: () => move(1, 0),
+    'Alt+ArrowLeft': () => nudge(-1), 'Alt+ArrowRight': () => nudge(1),
+    'Alt+Shift+ArrowLeft': () => rotate(-1), 'Alt+Shift+ArrowRight': () => rotate(1),
     'Shift+ArrowLeft': () => select(-1), 'Shift+ArrowRight': () => select(1),
     'Shift+ArrowUp': () => select(0), 'Shift+ArrowDown': () => select(0),
     Enter: () => {
@@ -403,6 +498,8 @@ export function createStepGrid(opts) {
       if (next.payload) payload = next.payload;
       if (next.values) values = [...next.values];
       if (next.lanes && !list) lanes = [...next.lanes];
+      if (next.laneNames) laneNames = [...next.laneNames];
+      if (next.beatsPerBar) beatsPerBar = next.beatsPerBar;
       if (next.steps != null) steps = next.steps;
       if (next.stepBeats) stepBeats = next.stepBeats;
       if (list && next.values) steps = values.length;
@@ -413,6 +510,35 @@ export function createStepGrid(opts) {
       grid = project();
       focus.lane = clamp(focus.lane, 0, lanes.length - 1);
       focus.step = clamp(focus.step, 0, steps - 1);
+      if (drag && !list) { // the held lane is the one of its note, wherever it is shown now
+        drag.lane = lanes.indexOf(drag.note);
+        if (drag.lane < 0) drag = null;
+      }
+    },
+    subscribe(fn) {
+      views.add(fn);
+      return () => views.delete(fn);
+    },
+    refresh() { for (const fn of views) fn(); },
+    nameOf: (lane) => (list ? '' : laneNames[lane] || `${lanes[lane]}`),
+    focusTo,
+    focusLane,
+    nudge,
+    rotate,
+    propose(k) { proposal = Number.isInteger(k) ? k : null; },
+    spread(k) {
+      if (disabled || list) return false;
+      proposal = null;
+      return sendNotes(spreadLane(payload.notes, lanes[focus.lane], k, gridNow()));
+    },
+    /** Every hit of the focused lane, those off the grid too, in one entry. */
+    clearLane() {
+      if (disabled || list) return false;
+      const notes = payload.notes.filter((n) => n.note !== lanes[focus.lane]);
+      const n = payload.notes.length - notes.length;
+      const done = sendNotes({ notes });
+      if (done) say(STEP_GRID_TEXT.cleared(laneNames[focus.lane] || `${lanes[focus.lane]}`, n));
+      return done;
     },
     key(chord) {
       if (disabled || !Object.hasOwn(KEYS, chord)) return false;
@@ -420,32 +546,40 @@ export function createStepGrid(opts) {
     },
     down(lane, step, { shift = false } = {}) {
       if (disabled) return false;
-      held = true; // a tap or a drag on the page shown keeps it shown
       if (shift) {
+        held = true; // the page shown stays
         onView({ selection: [selection.length === 2 ? selection[0] : focus.step, step] });
         focus.lane = lane;
         focus.step = step;
         return true;
       }
-      focus.lane = lane;
-      focus.step = step;
-      drag = { lane, from: step, to: step, state: !on(lane, step) };
+      const isOn = on(lane, step); // the lane is chosen on release, never by a page scroll
+      drag = { lane, note: lanes[lane], from: step, to: step, state: !isOn, move: !list && isOn,
+        moved: false };
       return true;
     },
     over(lane, step) {
       if (!drag || lane !== drag.lane) return false;
+      if (step !== drag.to) drag.moved = true;
       drag.to = step;
       return true;
     },
-    /** The painted range of the drag, for the view's preview (transient state). */
+    /** The drag, for the views' preview (transient state). */
     get drag() { return drag && { ...drag }; },
+    previewSteps() {
+      if (drag) return dragSteps();
+      return proposal === null ? []
+        : spreadSteps(payload.notes, lanes[focus.lane], proposal, gridNow()) || [];
+    },
     up() {
       if (!drag) return false;
-      const { lane, from, to, state } = drag;
+      const { lane, from, move: moves, moved, state } = drag;
+      const at = dragSteps();
       drag = null;
-      const [a, b] = [Math.min(from, to), Math.max(from, to)];
-      const ts = Array.from({ length: b - a + 1 }, (_, i) => ({ lane, step: a + i }));
-      return send(setAll(ts, state));
+      focusTo(lane, from);
+      held = true; // a tap or a drag on the page shown keeps it shown
+      if (moves && moved) return at[0] !== from && moveHit(lane, from, at[0], MOVE_TEXT.gone);
+      return send(setAll(at.map((step) => ({ lane, step })), state));
     },
     cancel() { drag = null; },
     valueAt(lane, step, fraction) {
@@ -499,7 +633,7 @@ export function createStepGrid(opts) {
         held = false; // the playhead entered the page shown: following resumes
         return null;
       }
-      return held ? null : p;
+      return held || drag ? null : p;
     },
     /** The clip's grid change (ADR 0086 decision 2): one NOTES_GRID_SET, keep by default. */
     setGrid(next, mode = 'keep') {
@@ -509,7 +643,8 @@ export function createStepGrid(opts) {
     state() {
       return { cells: grid && grid.cells, offGrid: grid ? grid.offGrid : [], values,
         focus: { ...focus }, selection: [...selection], page, pages: pages(), steps, pageSteps,
-        lanes: [...lanes] };
+        lanes: [...lanes], stepBeats, beatsPerBar, disabled, proposal,
+        grid: list ? null : { swing: 0, ...payload.grid, stepBeats } };
     },
   };
 }

@@ -53,6 +53,9 @@
 //              only on odd grid positions, and no clip left unplayed
 //   n-offgrid  the note at beat 2.1 unmoved by swing 0.33
 //   n-tempo    the measured half-beat interval at 97 BPM is the one at 120 BPM x 120 / 97
+//   n-tap      tap tempo: four taps 500 ms apart on a document at 90 BPM set 120 BPM in one undo
+//              entry (three set nothing), and the document rendered at that tempo plays its
+//              beats 0.5 s apart, each onset within one frame
 //   n-ratchet  r 3: three onsets, each within one frame
 //   n-slide    a slide into a held note opens no gate (one onset), and the Keys CV reaches its
 //              pitch within one cent by Glide + one frame, halfway at half the Glide (linear)
@@ -86,8 +89,7 @@
 //   d-clap     the clap's three burst onsets within one frame of 0, 11 and 22 ms
 //   d-toms     each tom's fundamental after its sweep within 1 % of its tuning
 //   d-blip     the FM blip's first sideband J1(1) / J0(1) = -4.80 dB rel its carrier within 1 dB
-// Tap tempo (four taps 500 ms apart: 120 BPM) is asserted at unit level
-// (tests/unit/studio-steps-playback.test.mjs). On b7a5c9f7 (chromium) the K060 checks pass and
+// On b7a5c9f7 (chromium) the K060 checks pass and
 // the leg fails at its first K068 render ('the suite runs': the store refuses the grid).
 'use strict';
 
@@ -314,6 +316,14 @@ async function runBrowser(name) {
         Math.abs(half[97] - half[120] * (120 / 97)) <= 1,
         `half a beat: ${f(half[120], 1)} frames at 120, ${f(half[97], 1)} at 97 (ratio `
           + `${f(ratio, 5)}, ${f(120 / 97, 5)} computed)`);
+      const tp = await call('tapTempo', { sampleRate: rate }, `n-tap renders at ${rate} Hz`);
+      check(at, 'n-tap four taps 500 ms apart set 120 BPM, one undo entry, and it plays at it',
+        tp.before === 90 && tp.unset === 90 && tp.tempo === 120 && tp.entries === 1
+          && Math.abs(tp.interval - 0.5 * tp.sampleRate) <= 1
+          && tp.rows.every((x) => x.diff !== null && Math.abs(x.diff) <= 1),
+        `${tp.before} -> ${tp.unset} after three -> ${tp.tempo} BPM, ${tp.entries} undo `
+          + `entries; a beat ${f(tp.interval, 1)} frames, diffs `
+          + tp.rows.map((x) => x.diff).join(' '));
       const rt = await call('ratchet', { sampleRate: rate }, `n-ratchet renders at ${rate} Hz`);
       check(at, 'n-ratchet r 3 gives three onsets, each within one frame',
         rt.count === 3 && rt.rows.every((x) => x.diff !== null && Math.abs(x.diff) <= 1),

@@ -339,8 +339,13 @@ test('K023 a tempo change while playing moves the Clock\'s later ticks; STOP lea
     const vca = rig.runtime.nodes.get(s.env).inputs.audio.gain;
     const rel = attacksOf(vca).map((t) => Number((t - rig.base).toFixed(6)) + 0);
     assert.deepEqual(rel.slice(0, 3), [0, 0.5, 1], 'the ticks before the edit');
-    assert.ok(rel.includes(2) && rel.includes(3) && !rel.includes(1.5) && !rel.includes(2.5),
-      `at 60 BPM a quarter is 1 s: the later ticks lie on whole seconds (${rel})`);
+    // Beat 3 is next and once (review 745 R1): kept in seconds, the head fell back a beat and the
+    // tick of beat 2 came again, at 2 s.
+    const h = rig.transport.debugInfo().baseTime - rig.base;
+    const later = rel.slice(3);
+    assert.ok(Math.abs(later[0] - (h + 3 - 2 * h)) < 1e-3, `beat 3 is next (${rel})`);
+    assert.deepEqual(later.slice(1).map((t, i) => Number((t - later[i]).toFixed(3))),
+      later.slice(1).map(() => 1), `at 60 BPM a quarter is 1 s (${rel})`);
     await stopped(rig);
   });
 

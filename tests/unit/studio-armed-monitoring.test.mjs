@@ -246,3 +246,14 @@ test('the timeline\'s end of a run that began armed leaves the keys armed', () =
   assert.deepEqual(s.transport.debugInfo().unplayed, [], 'nothing of the timeline is listed');
   assert.equal(s.runtime.state, 'running');
 });
+
+test('W021: armed is not playing: a document that loops shows no moving playhead', () => {
+  const s = setup();
+  const loop = s.store.dispatch({ type: 'LOOP_SET', enabled: true, start: 0, end: 2 });
+  assert.equal(loop.ok, true, loop.reason);
+  assert.equal(s.transport.arm().ok, true);
+  for (let i = 0; i < 20; i += 1) {
+    s.fx.advance(0.1);
+    assert.deepEqual(s.transport.playhead(), { position: 0, pass: 0, playing: false });
+  }
+});

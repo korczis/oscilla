@@ -640,6 +640,7 @@ function defineChecks() {
       'projectId', 'templateId', 'measurementRun', 'rendering', 'trace', 'library', 'counts'];
     const TRANSPORT_KEYS = ['start', 'stop', 'arm', 'disarm', 'live', 'armed', 'liveVoices',
       'heldNotes', 'locate', 'returnToStart', 'setLoop', 'sync', 'admit', 'escape', 'playhead',
+      'playheadInto',
       'debugInfo', 'debugRefuseNextPlay', 'dispose', 'on', 'playing', 'step', 'clockAnchor'];
     const got = await page.evaluate(() => {
       const O = window.OSCILLA;

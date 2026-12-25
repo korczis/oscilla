@@ -8,6 +8,7 @@ priority: p3
 profile: implementation
 objective: "C1-K071-1 (P3, oscilla-c1's review of train T5). Since K071 (4df3fc85) hatClosed and hatOpen share choke group 1 by default (perc-recipes.js), and voices.js chokes every sounding voice of the group on a hit in it. Before, only a closed hat cut an open one (chokes: 'hatOpen'). Now an open hat also cuts a ringing closed hat, and a repeated open hat cuts its predecessor. That's a default sound change on existing documents (the demo song plays notes 42 and 46). State it in the Czech help of the Drums row's choke knob and of perc-voice, or choose one-way choking for the default."
 why: "oscilla-c1, rev-seat, finding C1-K071-1 (P3) in the T5 train review (2026-11-10); filed by rev-seat-2 oscilla-c3 on oscilla-43's order. K071 lands with train T5."
+current_state: "Re-checked on main c2c9a57b9 on 2026-12-25 (session 0787745d, rhythm-issues agent, test/rhythm-issues-proofs; owner's order of the same day to close what is built). The default both-way choke is pinned on that branch (drum-voices, K237 case). The Czech help that states it is prepared and waits for W021's pull request, which changes dist and the Drums tab. BLOCKED on K071."
 scope:
   - "src/js/synth/perc-recipes.js"
   - "src/js/studio/nodes/engines.js"
@@ -24,4 +25,4 @@ validation:
 evidence_required:
   - "verified"
 created_at: '2026-11-10'
-updated_at: '2026-11-10'
+updated_at: '2026-12-25'

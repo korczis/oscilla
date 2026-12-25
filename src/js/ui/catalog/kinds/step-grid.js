@@ -8,21 +8,18 @@
 // grid of a selected notes clip (W008); K222's Drums view mounts it next.
 //
 // Version 2 (W008) declares the grid change, NOTES_GRID_SET of ADR 0086 decision 2 (keep, map
-// or refuse), which the Studio exports since W008; version 1 (W001) had no grid event.
+// or refuse), which the Studio exports since W008; version 1 (W001) had no grid event. Version 3
+// (W021) shares its events and keys with the step ring (steps.js): a drag from a hit moves it,
+// and a hit is nudged, a lane rotated and its hits spread evenly, one action each.
 
 import { defineKind, prop } from '../kind.js';
-
-/** The velocity at or above which a step is accented (ADR 0086 decision 3). */
-const ACCENT_VEL = 0.8;
+import { ACCENT_VEL, STEP_KEYS, STEP_TOUCH, STEP_POINTER, stepEvents } from './steps.js';
 
 const NOTE_OR_PARAM = ['CLIP_UPDATE', 'NODE_PARAM_SET'];
-const STEP_MENU = ['Shift+F10'];
-
-const key = (chord, event, row) => ({ chord, event, row });
 
 export default defineKind({
   kind: 'step-grid',
-  version: 2,
+  version: 3,
   label: 'Kroková mřížka',
   docs: 'Upravuje klip not jako řady kroků: řada je číslo noty a zapnutý krok je nota na '
     + 'at = i × stepBeats; řada seznamového parametru upravuje jeden seznamový parametr uzlu.',
@@ -43,72 +40,18 @@ export default defineKind({
     prop.bool('disabled', 'Vypnuto', false),
   ],
   io: ['value', 'commit', 'transport.playhead', 'frame-loop', 'live-region', 'key-map'],
-  events: [
-    { name: 'move', emits: ['view'],
-      does: 'Posune zaměřený krok po jeho řadě nebo na další řadu.' },
-    { name: 'select', emits: ['view'],
-      does: 'Rozšíří rozsah vybraných kroků; výběr drží vlastník.' },
-    { name: 'toggle', emits: NOTE_OR_PARAM,
-      does: 'Zapne nebo vypne zaměřený krok či každý vybraný krok jednou akcí.' },
-    { name: 'paint', emits: NOTE_OR_PARAM, keyPath: ['Shift+ArrowRight', 'Enter'],
-      does: 'Nastaví každý krok, přes který tah po řadě přejde, na nový stav prvního z nich.' },
-    { name: 'value', emits: NOTE_OR_PARAM, keyPath: ['PageUp', 'PageDown'],
-      does: 'Svislým tahem mění hodnotu kroku: sílu úhozu nebo hodnotu seznamového parametru.' },
-    { name: 'transpose', emits: NOTE_OR_PARAM,
-      does: 'Posune krok o půltón, se Shiftem o oktávu; řadu hodnot o její krok.' },
-    { name: 'copy', emits: ['view'],
-      does: 'Zkopíruje vybrané kroky do schránky pohledu, aniž by cokoli upravil.' },
-    { name: 'cut', emits: NOTE_OR_PARAM,
-      does: 'Zkopíruje vybrané kroky a jednou akcí je vypne.' },
-    { name: 'paste', emits: NOTE_OR_PARAM,
-      does: 'Vloží od zaměřeného kroku, oříznuto na konci řady, takže její délka zůstane.' },
-    { name: 'clear', emits: NOTE_OR_PARAM,
-      does: 'Vypne vybrané kroky; na prázdném kroku nevytvoří žádnou akci.' },
-    { name: 'page', emits: ['view'],
-      does: 'Ukáže předchozí nebo další stránku kroků; stránku drží vlastník.' },
-    { name: 'menu', emits: ['view'],
-      does: 'Otevře nabídku zaměřeného kroku: přízvuk, ratchet, pravděpodobnost a slide.' },
-    { name: 'accent', emits: ['CLIP_UPDATE'], keyPath: STEP_MENU,
-      does: `Přízvuk kroku zapíše jeho sílu úhozu na ${ACCENT_VEL} či výš, nebo pod ni.` },
-    { name: 'ratchet', emits: ['CLIP_UPDATE'], keyPath: STEP_MENU,
-      does: 'Nastaví ratchet noty r, jeden až osm stejných nástupů v její délce.' },
-    { name: 'probability', emits: ['CLIP_UPDATE'], keyPath: STEP_MENU,
-      does: 'Nastaví pravděpodobnost noty p, větší než nula a nejvýš jedna.' },
-    { name: 'slide', emits: ['CLIP_UPDATE'], keyPath: STEP_MENU,
-      does: 'Zapne nebo vypne slide noty, klouzání z předchozí noty.' },
-    { name: 'grid', emits: ['NOTES_GRID_SET'], keyPath: STEP_MENU,
-      does: 'Změní mřížku klipu (doby na krok, swing, seed) jednou akcí v režimu keep, map '
-        + 'nebo refuse; noty se samy nikdy nepřesunou.' },
-  ],
-  keys: [
-    key('ArrowLeft', 'move', 'step-grid-move'), key('ArrowRight', 'move', 'step-grid-move'),
-    key('ArrowUp', 'move', 'step-grid-move'), key('ArrowDown', 'move', 'step-grid-move'),
-    key('Shift+ArrowLeft', 'select', 'step-grid-select'),
-    key('Shift+ArrowRight', 'select', 'step-grid-select'),
-    key('Shift+ArrowUp', 'select', 'step-grid-select'),
-    key('Shift+ArrowDown', 'select', 'step-grid-select'),
-    key('Enter', 'toggle', 'step-grid-toggle'),
-    key('Mod+C', 'copy', 'step-grid-clipboard'), key('Mod+X', 'cut', 'step-grid-clipboard'),
-    key('Mod+V', 'paste', 'step-grid-clipboard'),
-    key('Delete', 'clear', 'step-grid-clear'),
-    key('PageUp', 'transpose', 'step-grid-transpose'),
-    key('PageDown', 'transpose', 'step-grid-transpose'),
-    key('Shift+PageUp', 'transpose', 'step-grid-transpose'),
-    key('Shift+PageDown', 'transpose', 'step-grid-transpose'),
-    key('[', 'page', 'step-grid-page'), key(']', 'page', 'step-grid-page'),
-    key('Shift+F10', 'menu', 'step-grid-menu'), key('ContextMenu', 'menu', 'step-grid-menu'),
-  ],
+  events: stepEvents(NOTE_OR_PARAM),
+  keys: STEP_KEYS,
   pointer: {
-    events: ['toggle', 'select', 'paint', 'value', 'menu', 'accent', 'ratchet', 'probability',
-      'slide', 'grid'],
-    rule: 'Klepnutí přepne krok, Shift s klepnutím rozšíří výběr, tah po řadě maluje, svislý '
-      + 'tah na řadě hodnot ji nastaví a klepnutí pravým tlačítkem otevře nabídku.',
+    events: [...STEP_POINTER, 'value', 'grid'],
+    rule: 'Klepnutí přepne krok, Shift s klepnutím rozšíří výběr, tah od úderu jej přesune, tah '
+      + 'od prázdného kroku maluje, svislý tah na řadě hodnot ji nastaví a klepnutí pravým '
+      + 'tlačítkem otevře nabídku.',
   },
   touch: {
-    events: ['toggle', 'paint', 'value', 'menu', 'accent', 'ratchet', 'probability', 'slide',
-      'grid'],
-    rule: 'Ťuknutí přepne krok, vodorovný tah po řadě maluje, svislý tah na řadě hodnot ji '
-      + 'nastaví a dlouhé podržení otevře nabídku kroku.',
+    events: [...STEP_TOUCH, 'value', 'grid'],
+    rule: 'Ťuknutí přepne krok, tah od úderu jej přesune, tah od prázdného kroku '
+      + 'maluje, svislý tah na řadě hodnot ji nastaví a dlouhé podržení otevře nabídku kroku.',
   },
   state: ['studio.clip', 'notes'],
   links: { opens: ['route:studio'], openedBy: ['route:studio', 'route:synth'] },
@@ -129,7 +72,9 @@ export default defineKind({
   reducedMotion: 'Při omezeném pohybu mění hraný krok jen obrys aria-current: žádný přechod, '
     + 'stopa ani pulz.',
   truth: { none: 'kreslí noty modelu a krok transportu, nikdy naměřenou hodnotu' },
-  impl: { modules: ['src/js/ui/kinds/step-grid.js', 'src/js/ui/kinds/step-grid-model.js'],
+  impl: { modules: ['src/js/ui/kinds/step-grid.js', 'src/js/ui/kinds/step-grid-model.js',
+    'src/js/ui/kinds/step-edits.js', 'src/js/ui/kinds/step-gesture.js',
+    'src/js/ui/kinds/step-lanes.js', 'src/js/ui/kinds/step-tools.js'],
     issue: 'W008' },
   // Mounted in the Studio Inspector (W008) and the Synth's Drums tab (K222).
   workspaces: ['studio', 'synth'],

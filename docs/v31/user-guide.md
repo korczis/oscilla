@@ -287,6 +287,29 @@ cables add to the automated value.
   saved anywhere: it shows "unsaved changes", and a template or a link asks before replacing it.
   Save it again to keep it.
 
+## MIDI files
+
+Notes go out to other programs and back as Standard MIDI Files, offline.
+
+- **Export menu, Exportovat Studio (MIDI)** writes every notes clip of the timeline (type 1, one
+  file track per Studio track, the tempo and meter first). With a clip selected, **Exportovat klip
+  (MIDI)** in the Inspector writes that clip alone (type 0, from its first tick); **Exportovat
+  MIDI** of the Synth's Drums tab does the same with its loop.
+- **Import** also reads `.mid` files of types 0 and 1, up to 2 MB. Each track with notes becomes a
+  Studio track with one clip on the Synth panel's keys or, on channel 10, its percussion; the
+  whole import is one undo step. The document takes the file's tempo and meter when none of its
+  clips is linked to the tempo yet; changes later in the file are not taken, and the notice says
+  so. Controllers, program changes, pitch bend,
+  aftertouch and SysEx are skipped; the notice names and counts them. A damaged file is refused and changes nothing.
+- **Swing, ratchets and the clip's cut** are written as the onsets the Studio plays, rounded to
+  1/960 of a quarter note; the clip that comes back holds those onsets, not the grid's settings.
+- **Chance:** a file has no chance, so the first pass of the clip is written, with the clip's own
+  seed; the notice says so.
+- **A slide** is written as legato: the note before is held one tick into the next.
+- **Drums** use General MIDI numbers on channel 10 (kick 36, snare 38, clap 39, closed and open
+  hi-hat 42 and 46, toms 45, 47 and 50). Noise and blip have no equivalent, so they are
+  written as 69 and 71, and the octave tuning of a drum is not kept; the notice names each such note.
+
 ## Render WAV
 
 **Render WAV** (the file icon with a wave in the toolbar) renders the Studio offline and

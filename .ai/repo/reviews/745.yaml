@@ -1,0 +1,35 @@
+# Review verdict for #745 (feat/step-ring, W021): an editable ring of drum steps beside the grid.
+#
+# Judged: head 31a044d166b36fcbe1531ae30f86577602f61163 on base origin/main c2c9a57b9; third
+# round. 7a20a4774 and 4e10ad015 were judged before; this one judged the difference: the merges
+# of #744 (52644ccca) and #746 (519b51286), the Drums tab's MIDI export, and a comments-only trim.
+# Digest: node scripts/review-verdict.mjs --content --list
+#   --head 31a044d166b36fcbe1531ae30f86577602f61163 --base-branch origin/main
+# over 13 guarded paths (6 in src/js/studio, 7 in src/js/synth). Void once any of them changes.
+# src/js/studio/midi-file.js is #746's, byte for byte; its own review is reviews/746.yaml.
+#
+# Merges: read against both parents; no line of #744 or #746 lost but by a later edit of the same line.
+# Run here (Node 22.20.0, load 67 to 123, file origin): build:check up to date; 579 targeted
+# units pass. step-ring rg-midi, rg-whole, rg-fit, rg-axe: chromium and webkit 8/8; firefox 6/8,
+# then both failures passed when repeated (R8). session.cjs webkit 14/14. steps.cjs st-linked and
+# st-keys pass in chromium and firefox. The new button is whole at 320, 375, 390, 768, 1280 px.
+# Mutations: export without the clip's id fails rg-midi; a grid that ignores the playhead fails
+# st-linked.
+# CI when this was written: unit, .ai layer and fail-first green; browser legs and visual gate
+# queued. This verdict judges none of them. integration-map in firefox over http was cut here by
+# a 170 s limit without a failure so far, so it is not shown whole.
+# Not checked: a real phone, tempo changes while recording, geometry-census.
+schema: review-verdict/v1
+pr: 745
+verdict: merge
+reviewer: "independent reviewer agent, session 0787745d-5af3-4da9-9735-6a60b6d2249d, built none of it"
+content: 4bc80e23d8d7887d0e5b914d96f1e9e7afe604ede90e011e80ac3b1e287774bd
+findings:
+  - { id: R1, severity: P1, status: closed, title: "A tempo or length change past the new loop end stopped the transport; the beat is now kept and the position wrapped (timeline.js resumeAt)" }
+  - { id: R2, severity: P2, status: closed, title: "A second finger on the other view now cancels the gesture (step-gesture.js holds)" }
+  - { id: R3, severity: P3, status: closed, title: "A pad tap no longer turns the grid's page (focusLane)" }
+  - { id: R4, severity: P3, status: closed, title: "Vymazat řadu clears a lane in one undo; the drag's meaning is said in the tab and in docs/synth.md" }
+  - { id: R5, severity: P3, status: closed, title: "A lost pointer lets go and both views draw again (onLost)" }
+  - { id: R6, severity: P3, status: closed, title: "A lane is chosen on release, not by a page scroll" }
+  - { id: R7, severity: P2, status: open, title: "New with the R1 fix: a tempo change while playing moves the head in seconds as soon as the document holds one tempo-linked clip or a Clock node, so clips placed in seconds are skipped or played twice (timeline.js inBeats, resumeAt)" }
+  - { id: R8, severity: P2, status: open, title: "Under load in firefox the Drums tab sometimes opens unscrolled, the ring below the keyboard, and stays so: rg-fit failed once in 6 runs at 1280 px; a probe missed 1 of 25 opens on 4e10ad015 and 0 of 25 on this head (code unchanged between them). dock-yield.js place() reveals only at the claim and the next tick" }

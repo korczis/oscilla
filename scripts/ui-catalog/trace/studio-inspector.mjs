@@ -24,6 +24,8 @@ export default {
     plan: ['G001', 'K226'], tests: ['tests/unit/ui-catalog.test.mjs', 'tests/browser/synth.cjs'] }),
   'studio.inspector.limitNote': entry({ source: 'src/js/ui/studio/inspector.js',
     plan: ['G001', 'C012'], tests: ['tests/unit/ui-catalog.test.mjs'] }),
+  'studio.inspector.midi': entry({ source: 'src/js/ui/studio/inspector.js',
+    plan: ['G001', 'K118'], tests: ['tests/unit/ui-catalog.test.mjs', 'tests/browser/session.cjs'] }),
   'studio.inspector.presetsBox': entry({ source: 'src/js/ui/studio/node-preset-menu.js',
     plan: ['G001', 'K020'], tests: ['tests/unit/ui-catalog.test.mjs'] }),
   'studio.inspector.presets': entry({ source: 'src/js/ui/studio/node-preset-menu.js',

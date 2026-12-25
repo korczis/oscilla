@@ -13,7 +13,8 @@
 //   DEFAULT_LANE, MAX_STEPS
 //   clipStepsView(model, clip, plays) -> { clipId, payload, stepBeats, steps, lanes, laneNames,
 //                                          start, plays }
-//   playingStep(model, view, playhead) -> step | null
+//   playingPosition(model, view, playhead) -> steps from the clip's start (a fraction) | null
+//   playingStep(model, view, playhead) -> step | null   the step sounding there, swing included
 //   mountClipSteps(host, { store, playhead, liveTransport, announce }, view) -> { update(view),
 //                                          destroy(), grid }   with liveTransport, the Record
 //                                          switch above the grid (K223, ui/kinds/record-switch.js)
@@ -28,8 +29,10 @@
 //     reason it was refused, is said through svc.announce
 
 import { midiToName } from '../../core/music.js';
+import { beatsPerBar } from '../../studio/clip-loop.js';
 import { NEW_STEP_GRID } from '../../studio/notes-grid.js';
 import { mountStepGrid } from '../kinds/step-grid.js';
+import { stepAtPosition } from '../kinds/step-grid-model.js';
 import { bindRecordSwitch, recordSwitchHtml } from '../kinds/record-switch.js';
 import { PRO } from '../pro-classes.js';
 import { h } from './graph-dom.js';
@@ -49,14 +52,19 @@ export function clipStepsView(model, clip, plays = false) {
   const held = [...new Set(payload.notes.map((n) => n.note))].sort((a, b) => b - a);
   const lanes = held.length ? held : [DEFAULT_LANE];
   return { clipId: clip.id, payload, stepBeats, steps, lanes, laneNames: lanes.map(midiToName),
-    start: clip.start, plays: !!plays };
+    start: clip.start, plays: !!plays, grid: { swing: 0, ...payload.grid, stepBeats },
+    beatsPerBar: beatsPerBar(model) };
+}
+
+export function playingPosition(model, view, ph) {
+  if (!view.plays || !ph || !ph.playing) return null;
+  const q = (ph.position - view.start) * model.transport.tempo / (60 * view.stepBeats);
+  return q > -1e-9 && q < view.steps ? Math.max(0, q) : null;
 }
 
 export function playingStep(model, view, ph) {
-  if (!view.plays || !ph || !ph.playing) return null;
-  const spb = 60 / model.transport.tempo;
-  const step = Math.floor((ph.position - view.start) / (view.stepBeats * spb) + 1e-9);
-  return step >= 0 && step < view.steps ? step : null;
+  const q = playingPosition(model, view, ph);
+  return q === null ? null : Math.min(view.steps - 1, stepAtPosition(q, view.grid));
 }
 
 export function mountClipSteps(host, svc, first) {
@@ -77,6 +85,7 @@ export function mountClipSteps(host, svc, first) {
   grid = mountStepGrid(gridHost, {
     mode: 'notes', label: LABEL, clipId: view.clipId, payload: view.payload, lanes: view.lanes,
     laneNames: view.laneNames, steps: view.steps, stepBeats: view.stepBeats,
+    beatsPerBar: view.beatsPerBar,
     commit: (action) => {
       const r = svc.store.dispatch(action);
       return r.ok ? true : { refused: r.reason || '' };
@@ -95,11 +104,13 @@ export function mountClipSteps(host, svc, first) {
       // The Inspector re-renders on every runtime state change: an unchanged clip changes
       // nothing here (its payload is the same object in the immutable model).
       const same = next.payload === view.payload && next.steps === view.steps
-        && next.stepBeats === view.stepBeats && next.lanes.join() === view.lanes.join();
+        && next.stepBeats === view.stepBeats && next.lanes.join() === view.lanes.join()
+        && next.beatsPerBar === view.beatsPerBar;
       view = next;
       if (same) return;
       grid.set({ payload: next.payload, lanes: next.lanes, laneNames: next.laneNames,
-        steps: next.steps, stepBeats: next.stepBeats, selection: owner.selection,
+        steps: next.steps, stepBeats: next.stepBeats, beatsPerBar: next.beatsPerBar,
+        selection: owner.selection,
         page: owner.page });
     },
     destroy() {

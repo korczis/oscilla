@@ -1,0 +1,36 @@
+id: W022
+milestone: M102
+serves:
+- "instrument-kinds#sequencer-surfaces"
+- "connected-instrument#drum-machine"
+title: "Build-up: the lanes of a loop played one by one, then all together, as a session-only audition"
+slug: build-up-the-lanes-of-a-loop-one-by-one-then-all
+priority: p1
+profile: implementation
+objective: "Lands as feat(synth). A segmented control derived from the lanes that have notes plus a last 'Vše': each lane plays alone for a chosen number of loops, then all together. It is an audition filter owned by the one note player and read from the transport's position: session state only, never in the document or an export, no undo entry, visible while on, cleared by Stop and on leaving. The order and the loops per stage change in the session. No second scheduler and no muting by editing notes."
+why: "Owner order of 2026-12-25 (session 0787745d-5af3-4da9-9735-6a60b6d2249d), verbatim, given with a screenshot of a phone video that shows a two-bar drum loop as a ring and a grid: \"nastuduj si toto ui, jeho logiku, componenty, etc, budeme chtit totez do oscilla, ciste composeble, reusable, clean ui/ux/dex design, ciste napojene, doimplementuj co je treba, refakturuj co je potreba, ciste, at to zapada, zadny hacky, zadny zkratky\". Repeated the same day with: \"zamer se i na sekvencer, nei to jen view only, ale vse je editable\", and: \"vyuzij best tech libs / patterns / principles on market pro production grade quality a nejlepsi ui na trhu, konkurenci znas\". And later the same day: \"udelej si analyzu, zkonzultuj s ostatnimi, improve and continue, vse musi byt propojena, napojeno, integrovano, zapad, proklikatelne, prolinkovatelne, plne funkcni\". The screenshot, the song's name and its pattern are not in the repository."
+current_state: "Filed 2026-12-25; not started."
+scope:
+- src/js/studio/note-player.js
+- src/js/studio/transport.js
+- src/js/synth
+- src/js/ui/kinds
+- tests/unit
+- tests/browser
+- tests/README.md
+- dist
+depends_on:
+- W021
+acceptance_criteria:
+- "A lane played alone is the only one that sounds, read from the engine's debug information; Stop and leaving the tab clear the filter; the model, its hash, its history and an offline render are byte for byte the same with it on or off."
+- "Progress comes from the transport's position; a lane that gains its first note becomes a stage, one that loses its last stops being one."
+- "Every edit is one undoable dispatch through the owner of the value; undo restores the exact serialized model; a refusal shows its sentence once in the polite live region and leaves model and history unchanged (project.studio-model-is-canonical)."
+- "npm run build:check passes with dist rebuilt; the gzip delta is stated in the pull request; no ratchet rises; the pull request carries an independent reviewer's verdict (project.review-verdict) and a unit test that fails on the merge base (project.fail-first)."
+validation:
+- "node --test tests/unit/build-up.test.mjs"
+- "node tests/browser/step-ring.cjs"
+- "npm test"
+evidence_required:
+- verified
+created_at: '2026-12-25'
+updated_at: '2026-12-25'

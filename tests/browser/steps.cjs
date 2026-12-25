@@ -11,21 +11,23 @@
 //
 // Checks:
 //   st-linked    linked: the Synth workspace's panel (its Keys node) takes a notes clip with a
-//                grid on an event track in the Studio timeline (one undo entry each); Play in
+//                grid on an event track in the Studio timeline (one undo entry each; the track is
+//                the Synth's step strip's own, so both workspaces show the clip); Play in
 //                the Studio plays it on the panel: the Keys node's gate onsets advance in the
 //                runtime debugInfo and the engine sounds; with the Synth workspace shown the
-//                same transport keeps playing the panel (onsets still advance) and its playhead
-//                keeps advancing, the same transport.playhead() read from both workspaces. The
-//                Synth workspace has no playhead of its own: the check reads the shared
-//                transport's position from both, and names that gap in its result
+//                same transport keeps playing the panel (onsets still advance) into the next loop
+//                pass. K252: the playhead each workspace SHOWS, the current step of the clip's
+//                grid in the Studio Inspector and then of the Synth's step strip, is read in a
+//                frame after the page's own frame loop and equals the step of
+//                transport.playhead() at that moment, over four distinct steps in each
 //   st-realtime  real-time: the playing step index the transport reports (debugInfo().steps)
 //                follows transport.playhead() through at least four distinct steps; a tempo
 //                typed into the tempo spinbutton while playing changes the onset interval the
 //                runtime debugInfo measures, from a sixteenth at 120 BPM to one at 60 BPM
 //   st-keys      interactive: Play and Stop by pointer, Space on the graph and touch; Tap by
 //                pointer and Enter (one series: a fourth tap sets the tempo with one undo entry,
-//                clamped to the tempo range, since the taps come faster than 300 BPM) and by
-//                touch in a hasTouch page; after each stop the engine and runtime census is 0
+//                the tempo of the clicks' own time stamps within the field's range) and by touch
+//                in a hasTouch page; after each stop the engine and runtime census is 0
 //   st-a11y      the transport group's buttons (Play, Stop, Return to start, Loop), the tempo
 //                spinbutton and Tap tempo are in the accessibility tree with their names
 //   no-console-errors
@@ -117,8 +119,9 @@ function addSteps(page) {
       return r;
     };
     must(s.store.dispatch({ type: 'TRANSPORT_SET', tempo: 120 }), 'tempo');
-    const track = must(s.store.dispatch({ type: 'TRACK_ADD', kind: 'event', target: keys }),
-      'track').created.tracks[0];
+    // The Synth's step strip shows the notes clip of this track (synth/step-strip.js stripOf).
+    const track = must(s.store.dispatch({ type: 'TRACK_ADD', id: 'synth-steps', kind: 'event',
+      target: keys }), 'track').created.tracks[0];
     const d1 = s.store.debugInfo().undoDepth;
     const notes = Array.from({ length: 16 }, (_, i) => ({ at: i * 0.25, note: 57 + (i % 4) * 3,
       len: 0.15, vel: i % 4 === 0 ? 1 : 0.6 }));
@@ -155,6 +158,58 @@ async function onsetsAfter(page, keys, after, count, what) {
     return n >= count ? st : null;
   }, { ms: SOUND_MS, what });
 }
+/**
+ * The playhead a workspace shows against the transport's: the current step of the step grid in
+ * `root`, sampled in an animation frame requested while the page is idle (so it runs after the
+ * frame loop's own callback of that frame), with the step under transport.playhead() then. A
+ * sample within EDGE_S of a step boundary is left out: the clock may pass it between the two
+ * reads. A grid that turns its page with the playhead draws the new page in one frame and lights
+ * its step in the next (step-grid.js), so a frame without a step is judged by the frame after it.
+ * -> once `count` distinct steps agreed; a sample that differs throws.
+ */
+const EDGE_S = 0.02;
+async function shownFollows(page, root, clipId, count, what) {
+  const seen = new Set();
+  await until(async () => {
+    const x = await page.evaluate(({ sel, id }) => new Promise((done) => {
+      const sample = (turned) => {
+        const s = window.OSCILLA.studio;
+        const c = s.model.timeline.clips.find((q) => q.id === id);
+        const per = c.payload.grid.stepBeats * 60 / s.model.transport.tempo;
+        const ph = s.transport.playhead();
+        const at = (ph.position - c.start) / per;
+        const el = document.querySelector(`${sel} [role="gridcell"][aria-current="step"]`);
+        const shown = el && el.getClientRects().length ? Number(el.dataset.step) : null;
+        if (shown === null && !turned) {
+          requestAnimationFrame(() => sample(true));
+          return;
+        }
+        done({ playing: ph.playing, step: Math.floor(at + 1e-9),
+          edge: Math.min(at % 1, 1 - (at % 1)) * per, shown });
+      };
+      requestAnimationFrame(() => sample(false));
+    }), { sel: root, id: clipId });
+    if (!x.playing || x.edge < EDGE_S || (x.shown === null && !seen.size)) return false;
+    if (x.shown !== x.step) {
+      throw new Error(`${what}: shows step ${x.shown}, the transport is on step ${x.step}`);
+    }
+    seen.add(x.step);
+    return seen.size >= count;
+  }, { ms: SOUND_MS, what, every: 30 });
+  return [...seen];
+}
+/** Keep the time stamps of the clicks on Tap from here on: how fast a runner taps is its own. */
+const watchTaps = (page) => page.evaluate((sel) => {
+  window.__taps = [];
+  document.querySelector(sel).addEventListener('click', (e) => window.__taps.push(e.timeStamp));
+}, TAP);
+/** The tempo the four kept taps make: 60 s over their mean interval, to 0.1, within the field. */
+const tappedTempo = (page) => page.evaluate(() => {
+  const [t, field] = [window.__taps, document.querySelector('[data-osc="studio.tl.tempo"]')];
+  if (t.length !== 4) return null;
+  const bpm = Math.round(600000 * 3 / (t[3] - t[0])) / 10;
+  return Math.min(Number(field.max), Math.max(Number(field.min), bpm));
+});
 const clock = (page) => page.evaluate(() => window.OSCILLA.engine.ctx.currentTime);
 async function stopAndCensus(page, what) {
   await page.evaluate(() => window.OSCILLA.app.studioStop());
@@ -187,8 +242,14 @@ function defineChecks() {
       loudest = Math.max(loudest, await rmsDb(page));
       return loudest > -50;
     }, { ms: SOUND_MS, what: 'st-linked: the panel sounds (analyser RMS above -50 dB)' });
+    await page.evaluate((id) => window.OSCILLA.studio.store.dispatch({ type: 'SELECTION_CHANGE',
+      selection: { clips: [id] } }), s.clipId);
+    const studioShows = await shownFollows(page, '[data-osc="studio.inspector"]', s.clipId, 4,
+      'st-linked: the Studio shows the transport\'s step');
     const studioHead = await page.evaluate(() => window.OSCILLA.studio.transport.playhead());
     await showSynth(page);
+    const synthShows = await shownFollows(page, '[data-osc="synth.steps"]', s.clipId, 4,
+      'st-linked: the Synth\'s step strip shows the transport\'s step');
     const t1 = await clock(page);
     const inSynth = await onsetsAfter(page, s.keys, t1, 3,
       'st-linked: with the Synth workspace shown, the same transport plays the panel on');
@@ -202,7 +263,7 @@ function defineChecks() {
     return { ok: d1 === d0 + 1 && d2 === d1 + 1 && !!inStudio && loudest > -50 && !!inSynth
       && playingInSynth && !!synthHead && !!census,
     undo: [d0, d1, d2], loudestDb: Number(loudest.toFixed(1)), studioHead, synthHead,
-    gap: 'the Synth workspace shows no playhead of its own; both read transport.playhead()' };
+    studioShows, synthShows };
   });
 
   def('st-realtime', async ({ page }) => {
@@ -269,6 +330,7 @@ function defineChecks() {
     const d0 = await depth(page);
     const taps = [];
     const tap = page.locator(TAP);
+    await watchTaps(page);
     for (const how of ['pointer', 'Enter', 'pointer', 'Enter']) {
       if (how === 'pointer') await tap.click();
       else {
@@ -282,8 +344,7 @@ function defineChecks() {
       return { tempo: s.model.transport.tempo, depth: s.store.debugInfo().undoDepth };
     }).then((x) => (x.tempo !== 120 ? x : null)), { ms: UI_MS,
       what: 'st-keys: the fourth tap sets the tempo' });
-    const max = await page.evaluate(() => Number(document.querySelector(
-      '[data-osc="studio.tl.tempo"]').max));
+    const want = await tappedTempo(page);
     await page.evaluate(() => window.OSCILLA.studio.store.dispatch({ type: 'TRANSPORT_SET',
       tempo: 120 }));
     // Touch: a hasTouch page; Play, Stop and four taps on Tap.
@@ -297,19 +358,21 @@ function defineChecks() {
       await until(async () => !(await playingNow(tp)), { ms: SOUND_MS,
         what: 'st-keys: Stop by touch' });
       const t0 = await depth(tp);
+      await watchTaps(tp);
       for (let i = 0; i < 4; i += 1) await tp.tap(TAP);
       byTouch = await until(() => tp.evaluate(() => {
         const s = window.OSCILLA.studio;
         return { tempo: s.model.transport.tempo, depth: s.store.debugInfo().undoDepth };
       }).then((x) => (x.tempo !== 120 ? { ...x, before: t0 } : null)), { ms: UI_MS,
         what: 'st-keys: four taps by touch set the tempo' });
+      byTouch.want = await tappedTempo(tp);
     } finally {
       await touch.close();
     }
     return { ok: !!byPointer && !!bySpace && taps.join(',') === '1,2,3,0'
-      && tapped.depth === d0 + 1 && tapped.tempo === max && !!byTouch
-      && byTouch.depth === byTouch.before + 1 && byTouch.tempo === max,
-    taps, tapped, max, byTouch };
+      && tapped.depth === d0 + 1 && tapped.tempo === want && !!byTouch
+      && byTouch.depth === byTouch.before + 1 && byTouch.tempo === byTouch.want,
+    taps, tapped, want, byTouch };
   });
 
   def('st-a11y', async ({ page }) => {

@@ -245,6 +245,7 @@
             class="absolute right-0 z-50 py-1 mt-2 text-base list-none bg-white rounded-lg shadow-lg w-72 top-full dark:bg-gray-700">
             <button type="button" role="menuitem" data-osc="export.wav" @click="exportAudio('pattern')" :aria-disabled="String(exportBusy)" :title="exportBusy ? 'Export už běží; tato volba bude znovu dostupná po jeho dokončení.' : null" class="flex items-center w-full px-4 py-2 text-sm text-left text-gray-700 min-h-11 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-600 dark:hover:text-white">Exportovat tón / vzor (WAV)<span class="ml-1 text-xs text-gray-500 dark:text-gray-300" data-osc-reason x-show="exportBusy" x-cloak>(export už běží)</span></button>
             <button type="button" role="menuitem" data-osc="export.seqWav" @click="exportAudio('sequence')" :aria-disabled="String(exportBusy)" :title="exportBusy ? 'Export už běží; tato volba bude znovu dostupná po jeho dokončení.' : null" class="flex items-center w-full px-4 py-2 text-sm text-left text-gray-700 min-h-11 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-600 dark:hover:text-white">Exportovat sekvenci (WAV)<span class="ml-1 text-xs text-gray-500 dark:text-gray-300" data-osc-reason x-show="exportBusy" x-cloak>(export už běží)</span></button>
+            <button type="button" role="menuitem" data-osc="export.midi" @click="studioExportMidi()" class="flex items-center w-full px-4 py-2 text-sm text-left text-gray-700 min-h-11 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-600 dark:hover:text-white">Exportovat Studio (MIDI)</button>
             <button type="button" role="menuitem" data-osc="export.png" @click="screenshot()" class="flex items-center w-full px-4 py-2 text-sm text-left text-gray-700 min-h-11 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-600 dark:hover:text-white">Exportovat graf (PNG)</button>
             <button type="button" role="menuitem" data-osc="export.config" @click="exportConfig()" class="flex items-center w-full px-4 py-2 text-sm text-left text-gray-700 min-h-11 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-600 dark:hover:text-white">Exportovat nastavení (JSON)</button>
             <button type="button" role="menuitem" data-osc="export.url" data-osc-link="jump" @click="copyConfigUrl()" class="flex items-center w-full px-4 py-2 text-sm text-left text-gray-700 min-h-11 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-600 dark:hover:text-white">Kopírovat odkaz na nastavení</button>
@@ -2927,8 +2928,8 @@
                 aria-haspopup="dialog" @click="studioOpenRender()">
                 <svg aria-hidden="true"><use href="#s-wav"/></svg></button>
               <button type="button" class="osc-icon-btn osc-st-ico" data-osc="studio.import"
-                aria-label="Import a project, patch, V2 sequence or configuration file"
-                title="Import a project, patch, V2 sequence or configuration file"
+                aria-label="Importovat projekt, patch, sekvenci nebo MIDI"
+                title="Importovat projekt, patch, sekvenci nebo MIDI"
                 @click="studioImportClick()"><svg aria-hidden="true"><use href="#s-import"/></svg></button>
               <button type="button" class="osc-icon-btn osc-st-ico" data-osc="studio.keys"
                 aria-label="Studio keyboard shortcuts" title="Keyboard shortcuts"
@@ -3360,7 +3361,7 @@
   <input type="file" id="osc-import-file" class="osc-sr-only" accept="application/json,.json"
     tabindex="-1" aria-hidden="true" data-osc="config.importFile" @change="importConfigFile($event)">
   <input type="file" id="osc-studio-import-file" class="osc-sr-only"
-    accept=".json,application/json" tabindex="-1" aria-hidden="true"
+    accept=".json,.mid,.midi,application/json" tabindex="-1" aria-hidden="true"
     data-osc="studio.importFile" @change="studioImportFile($event)">
   <input type="file" id="osc-measure-cal-file" class="osc-sr-only"
     accept=".csv,.txt,.tsv,.json,text/csv,text/plain,application/json" tabindex="-1" aria-hidden="true"

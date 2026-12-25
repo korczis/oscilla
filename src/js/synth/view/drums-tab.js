@@ -1,7 +1,8 @@
-// The Synth workspace's Drums tab (plan K222, ADR 0086, Q019): a Flowbite Pro card over the
-// panel's percussion engine (panels/engines.js `perc`) and one notes clip on its track, drawn by
-// the step-grid kind (ui/kinds/step-grid.js) and its pure half synth/drums.js. Composed by
-// synth/ui.js, which renders the card with the panel view and mounts the grid after it.
+// The Synth workspace's Drums tab (plan K222, W021, ADR 0086, Q019): a Flowbite Pro card over
+// the panel's percussion engine (panels/engines.js `perc`) and one notes clip on its track, drawn
+// as a ring and as a grid by one step editor (ui/kinds/step-editor.js) and its pure half
+// synth/drums.js. Composed by synth/ui.js, which renders the card with the panel view and mounts
+// the editor after it. Its header holds the loop's tempo, swing and length (clip-header.js).
 //
 // The rows are note numbers of the engine's key map with Czech names; a row's voice picker
 // rewrites that lane in one CLIP_UPDATE (refused, with its sentence, for a voice another row
@@ -18,23 +19,25 @@
 // Every edit is one dispatch through the one store; the row order is view state of this page.
 //
 // Below the pads, the row's sound editor (K071): the voice of one row (the last pad struck, or
-// the one picked) with its own decay, tune, level and choke group as the Synth's knobs (`knob`,
+// the one picked, which is the editor's focused lane, so ring, grid, pads and sound show one
+// selection) with its own decay, tune, level and choke group as the Synth's knobs (`knob`,
 // view/face.js knobHtml through ui.js), driven by the panel's one knob gesture path, so a drag is
 // one history entry. It is drawn again on every store update; a drag redraws only its knob.
 //
 //   createDrumsTab({ nodes, model, dispatch, say, transport, playhead, sink, openStudio, tab,
-//     knob(cid) -> html }) -> { html(), mount(), update() -> updated in place, destroy() }
+//     exportMidi(clipId), knob(cid) -> html }) -> { html(), mount(), update() -> updated in place, destroy() }
 
-import { DRUM_ROWS, DRUM_VOICES, drumClipOf, lanesOf, namesOf, newDrumClip, rowsOf,
+import { claimWhileShown } from '../../midi/dock-yield.js';
+import { DRUM_ROWS, DRUM_VOICES, STARTER, drumClipOf, lanesOf, namesOf, newDrumClip, rowsOf,
   voiceChange } from '../drums.js';
-import { NEW_STEP_GRID } from '../../studio/notes-grid.js';
 import { PERC_VOICE_PARAMS, percParamKey } from '../perc-recipes.js';
-import { mountStepGrid } from '../../ui/kinds/step-grid.js';
+import { mountStepEditor } from '../../ui/kinds/step-editor.js';
 import { bindRecordSwitch, recordSwitchHtml } from '../../ui/kinds/record-switch.js';
+import { bindClipHeader, clipHeaderHtml } from './clip-header.js';
 import {
   PLAY_BUTTON, RECORD_BUTTON, bindTimelinePlay, timelinePlayHtml,
 } from './timeline-play.js';
-import { clipStepsView, playingStep } from '../../ui/studio/inspector-steps.js';
+import { clipStepsView, playingPosition, playingStep } from '../../ui/studio/inspector-steps.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const BUTTON = 'inline-flex h-11 items-center gap-1 rounded-lg border border-solid border-gray-300 '
@@ -49,20 +52,26 @@ const PAD = 'h-11 w-full rounded-lg border border-solid border-gray-300 bg-gray-
 const SELECT = 'h-11 w-full rounded-lg border border-solid border-gray-300 bg-gray-50 px-2 '
   + 'text-sm text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300 '
   + 'dark:border-gray-600 dark:bg-gray-700 dark:text-white';
+// The loop's controls and its ring: over each other, side by side on a desktop's width.
+const BAR = 'flex flex-wrap items-center gap-2 md:items-end 2xl:flex-col 2xl:items-start 2xl:gap-3';
+const LOOP = 'mb-2 flex flex-col gap-2 px-2 sm:px-0 2xl:flex-row 2xl:flex-wrap 2xl:items-center '
+  + '2xl:justify-center 2xl:gap-x-6';
+const NARROW = '(max-width: 767.98px)';
 const TEXT = Object.freeze({
-  title: 'BICÍ', grid: 'Bicí kroky', open: 'Otevřít ve Studiu',
+  title: 'BICÍ', grid: 'Bicí kroky', ring: 'Bicí kroky v kruhu', open: 'Otevřít ve Studiu',
+  midi: 'Exportovat MIDI',
   pads: 'Pady', voice: (name) => `Zvuk řady ${name}`, sound: 'ZVUK ŘADY',
   soundPick: 'Upravit zvuk řady', noKit: 'Tento dokument Studia nemá '
-    + 'perkusní engine panelu.', empty: 'Bicí ještě nemají klip: vytvořte jeden takt kroků na '
-    + 'stopě perkusního enginu.', make: 'Vytvořit bicí klip',
+    + 'perkusní engine panelu.', empty: 'Bicí ještě nemají klip: vytvořte smyčku kroků na '
+    + 'stopě perkusního enginu.', make: 'Vytvořit bicí klip', starter: 'Začít s ukázkou',
 });
 const PAD_VELOCITY = 100;
 
 export function createDrumsTab({ nodes, model, dispatch, say, transport, playhead, sink,
-  openStudio, tab, knob = () => '' }) {
-  let m = null; // { root, grid, clipId, view } while the grid is mounted
+  openStudio, exportMidi, tab, knob = () => '' }) {
+  let m = null; // { root, editor, clipId, view } while the editor is mounted
   let rows = null; // the row order of this page (view state)
-  let sound = null; // the row voice the sound editor shows (view state)
+  let sound = null; // the row voice the sound editor shows: the focused lane's
   const owner = { selection: [], page: 0 };
   const held = new Map(); // pad index -> note sounding
 
@@ -78,10 +87,10 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
     // At a phone's width the card spans the 16 px gutters with no side padding of its own, so
     // its eight 44 px steps fit (345 px); wider it is padded as every Synth card.
     return '<section class="bg-white rounded-lg shadow dark:bg-gray-800 mb-3 -mx-2 py-2 '
-      + 'sm:mx-0 sm:p-3" data-drums="" aria-labelledby="synth-drums-title"><h3 '
-      + 'id="synth-drums-title" class="px-2 text-sm font-bold tracking-widest text-gray-900 '
-      + `sm:px-0 dark:text-white">${TEXT.title}`
-      + '</h3><div data-drums-body="" class="mt-2"></div></section>';
+      + 'sm:mx-0 sm:p-3" data-drums="" aria-labelledby="synth-drums-title"><div class="flex '
+      + 'items-center justify-between px-2 sm:px-0"><h3 id="synth-drums-title" class="text-sm '
+      + `font-bold tracking-widest text-gray-900 dark:text-white">${TEXT.title}</h3>`
+      + '<div data-drums-head="" class="flex flex-wrap justify-end gap-2"></div></div><div data-drums-body="" class="mt-2"></div></section>';
   }
 
   const isPlaying = () => {
@@ -91,12 +100,13 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
 
   function toolbar() {
     const playing = isPlaying();
-    return '<div class="mb-2 flex flex-wrap items-center gap-2">'
-      + `${timelinePlayHtml({ hook: 'data-drums-play', playing })}`
-      + `${recordSwitchHtml(RECORD_BUTTON)}`
-      + `<button type="button" class="${BUTTON}" data-drums-open="" `
-      + `data-osc="synth.drums.studio" data-osc-link="open-in">${TEXT.open}</button></div>`;
+    return `${timelinePlayHtml({ hook: 'data-drums-play', playing })}`
+      + `${recordSwitchHtml(RECORD_BUTTON)}`;
   }
+  const openHtml = () => `<button type="button" class="${BUTTON}" data-drums-open="" `
+    + `data-osc="synth.drums.studio" data-osc-link="open-in">${TEXT.open}</button>`
+    + `<button type="button" class="${BUTTON}" data-drums-midi="" `
+    + `data-osc="synth.drums.midi">${TEXT.midi}</button>`;
 
   function padsHtml() {
     return `<h4 class="mt-3 text-xs font-bold tracking-widest text-gray-900 dark:text-white">`
@@ -149,7 +159,7 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
     redrawKeepingFocus(box, soundHtml());
   }
 
-  function build(body) {
+  function build(body, head) {
     if (!perc()) {
       body.innerHTML = '<p class="px-2 text-sm text-gray-700 sm:px-0 dark:text-gray-300">'
         + `${TEXT.noKit}</p>`;
@@ -158,21 +168,28 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
     const clip = clipNow();
     if (!clip) {
       body.innerHTML = '<div class="px-2 sm:px-0"><p class="text-sm text-gray-700 '
-        + `dark:text-gray-300">${TEXT.empty}</p><button type="button" class="${PRIMARY} mt-2" `
-        + `data-drums-new="">${TEXT.make}</button></div>`;
+        + `dark:text-gray-300">${TEXT.empty}</p><div class="mt-2 flex flex-wrap `
+        + `gap-2"><button type="button" class="${PRIMARY}" data-drums-starter="">${TEXT.starter}`
+        + `</button><button type="button" class="${BUTTON}" data-drums-new="">${TEXT.make}`
+        + '</button></div></div>';
       return;
     }
     rows = rowsOf(clip, rows || DRUM_ROWS);
     const view = viewOf(clip);
-    body.innerHTML = `<div class="px-2 sm:px-0" data-drums-bar="">${toolbar()}</div>`
-      + '<div data-drums-grid=""></div>'
+    head.innerHTML = openHtml();
+    body.innerHTML = `<div class="pt-2" data-drums-loop=""><div class="${LOOP}">`
+      + `<div class="${BAR}" data-drums-bar="">${toolbar()}${clipHeaderHtml()}</div>`
+      + '<div class="2xl:basis-[40rem]" data-drums-ring=""></div></div>'
+      + '<div data-drums-grid=""></div></div><div class="px-2 sm:px-0" data-drums-tools=""></div>'
       + `<div class="px-2 sm:px-0" data-drums-pads="">${padsHtml()}</div>`
       + `<div class="px-2 sm:px-0" data-drums-sound-box="">${soundHtml()}</div>`;
-    let grid = null; // the first fit calls onView while mountStepGrid is still building
-    grid = mountStepGrid(body.querySelector('[data-drums-grid]'), {
-      mode: 'notes', label: TEXT.grid, clipId: clip.id, payload: clip.payload,
-      lanes: view.lanes, laneNames: view.laneNames, steps: view.steps,
-      stepBeats: view.stepBeats || NEW_STEP_GRID.stepBeats,
+    let editor = null; // the first fit calls onView while the editor is still being built
+    editor = mountStepEditor({ ring: body.querySelector('[data-drums-ring]'),
+      grid: body.querySelector('[data-drums-grid]'),
+      tools: body.querySelector('[data-drums-tools]') }, {
+      mode: 'notes', gridLabel: TEXT.grid, ringLabel: TEXT.ring, clipId: clip.id,
+      payload: clip.payload, lanes: view.lanes, laneNames: view.laneNames, steps: view.steps,
+      stepBeats: view.stepBeats, beatsPerBar: view.beatsPerBar,
       commit: (action) => {
         const r = dispatch(action);
         return r.ok ? true : { refused: r.reason || '' };
@@ -180,7 +197,7 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
       onView: (v) => {
         if (v.selection) owner.selection = v.selection;
         if (v.page != null) owner.page = v.page;
-        if (grid) grid.set({ selection: owner.selection, page: owner.page });
+        if (editor) editor.set({ selection: owner.selection, page: owner.page });
       },
       // Every frame: the playhead only (transport() also sets audio up and follows the flag);
       // the Play button follows a stop the transport made by itself (review R2-K222-2).
@@ -190,32 +207,61 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
         if (!!(ph && ph.playing) !== m.playing) syncBar();
         return playingStep(model(), m.view, ph);
       },
+      playPosition: () => (m ? playingPosition(model(), m.view, playhead()) : null),
     });
-    m = { root: body, grid, clipId: clip.id, view, playing: isPlaying() };
+    m = { root: body, editor, clipId: clip.id, view, playing: isPlaying() };
     // K223: Record beside Play, the transport's one recorder armed for this clip.
     m.record = bindRecordSwitch(body.querySelector('[data-notes-record]'), { transport,
       store: { getModel: model, dispatch }, clipId: () => (m ? m.clipId : null), say });
     // Play and Stop: the one timeline Play beside a Record switch (timeline-play.js, K231).
     m.play = bindTimelinePlay(body.querySelector('[data-drums-play]'), { transport, say,
       playhead, onChange: () => { if (m) m.playing = isPlaying(); } });
-    listen(body);
+    m.header = bindClipHeader(body.querySelector('[data-clip-header]'), { model, clip: clipNow,
+      dispatch, say });
+    if (rows.includes(sound)) editor.model.focusTo(rows.indexOf(sound), 0); // a tab shown again
+    editor.model.refresh();
+    // The tab's ring and pads play its notes: the docked keyboard folds to its handle, so the
+    // whole loop shows above it (midi/dock-yield.js, K171). The user unfolds it at will, and
+    // finds it as he left it when he comes back to the tab.
+    const win = body.ownerDocument && body.ownerDocument.defaultView;
+    // What the tab opens on: the whole card, or on a phone the loop alone, which fills it.
+    const narrow = win && typeof win.matchMedia === 'function' && win.matchMedia(NARROW).matches;
+    m.claim = claimWhileShown(win, { id: 'synth-drums', owner: 'drums', home: 'synth',
+      keepsChoice: true,
+      el: narrow ? body.querySelector('[data-drums-loop]') : body.closest('[data-drums]') });
+    // The sound editor shows the voice of the lane that is focused in the ring or the grid.
+    m.offLane = editor.model.subscribe(() => {
+      const voice = rows[editor.model.focus.lane];
+      if (voice === sound) return;
+      sound = voice;
+      syncSound();
+    });
+    listen(body, head);
   }
 
-  function listen(body) {
-    body.addEventListener('click', (e) => {
-      // Play and Stop are timeline-play.js's (bound in mount).
+  /** Row `i` becomes the lane the ring edits and the voice the sound editor shows. */
+  function showRow(i) {
+    if (!m || rows[i] === sound) return;
+    m.editor.model.focusLane(i); // never turns the page the playhead is on
+    m.editor.model.refresh();
+  }
+
+  function listen(body, head) {
+    // Play and Stop are timeline-play.js's (bound in mount).
+    head.addEventListener('click', (e) => {
       if (e.target.closest('[data-drums-open]') && m) openStudio(m.clipId);
+      if (e.target.closest('[data-drums-midi]') && m) exportMidi(m.clipId);
     });
     body.addEventListener('change', (e) => {
       const pick = e.target.closest('[data-drums-sound]');
       if (pick) {
-        sound = pick.value;
-        syncSound();
+        showRow(rows.indexOf(pick.value));
         return;
       }
       const sel = e.target.closest('[data-drum-voice]');
       const clip = clipNow();
       if (!sel || !clip) return;
+      showRow(Number(sel.dataset.drumVoice));
       const r = voiceChange(clip, rows, Number(sel.dataset.drumVoice), sel.value);
       if (r.refused) {
         say(r.refused, true);
@@ -234,10 +280,7 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
       if (note == null || held.has(i)) return;
       held.set(i, note);
       sink().noteOn(note, PAD_VELOCITY);
-      if (rows[i] !== sound) { // the editor follows the pad struck
-        sound = rows[i];
-        syncSound();
-      }
+      showRow(i); // the editors follow the pad struck
     };
     const lift = (i) => {
       if (!held.has(i)) return;
@@ -279,10 +322,12 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
     const body = typeof document !== 'undefined' && document.querySelector('[data-drums-body]');
     if (!body) return;
     body.addEventListener('click', (e) => {
-      if (!e.target.closest('[data-drums-new]') || !perc()) return;
-      dispatch(newDrumClip(model(), perc().id)); // the store change re-renders the tab
+      const b = e.target.closest('[data-drums-new], [data-drums-starter]');
+      if (!b || !perc()) return;
+      // The store change re-renders the tab.
+      dispatch(newDrumClip(model(), perc().id, 'drumsStarter' in b.dataset ? STARTER : {}));
     });
-    build(body);
+    build(body, document.querySelector('[data-drums-head]'));
   }
 
   /** The store changed: the mounted grid takes the clip in place (focus and drags survive). */
@@ -292,9 +337,10 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
     if (!clip || clip.id !== m.clipId) return false;
     rows = rowsOf(clip, rows);
     m.view = viewOf(clip);
-    m.grid.set({ payload: clip.payload, lanes: m.view.lanes, laneNames: m.view.laneNames,
-      steps: m.view.steps, stepBeats: m.view.stepBeats, selection: owner.selection,
-      page: owner.page });
+    m.editor.set({ payload: clip.payload, lanes: m.view.lanes, laneNames: m.view.laneNames,
+      steps: m.view.steps, stepBeats: m.view.stepBeats, beatsPerBar: m.view.beatsPerBar,
+      selection: owner.selection, page: owner.page });
+    m.header.sync();
     syncBar();
     syncSound(); // undo, redo and the Studio's edits of the row's parameters
     return true;
@@ -306,7 +352,10 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
       held.delete(i);
     }
     if (m) {
-      m.grid.destroy();
+      m.offLane();
+      m.claim.destroy();
+      m.header.destroy();
+      m.editor.destroy();
       m.record.destroy();
       m.play.destroy();
     }

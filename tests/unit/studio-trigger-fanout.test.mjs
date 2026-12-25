@@ -18,6 +18,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { AudioEngine } from '../../src/js/audio/audio-engine.js';
+import { ENVELOPE_FLOOR } from '../../src/js/audio/envelope.js';
 import * as actions from '../../src/js/studio/actions.js';
 import { createStudioRuntime } from '../../src/js/studio/runtime.js';
 import * as schema from '../../src/js/studio/schema.js';
@@ -140,6 +141,41 @@ test('K103 scheduled: a gate clip on a Keys node clocks a Random its Gate reache
     const t = r9((Math.round(baseTime * SR) + Math.round(0.5 * SR)) / SR);
     assert.deepEqual(stepTimes(rig, rnd, baseTime), [t], 'the Random steps at the clip start');
     assert.deepEqual(attacksOf(rig, doc.env, baseTime), [t], 'the Envelope opens there too');
+    await stopped(rig);
+  });
+
+test('K103 scheduled: one Keys gate gates a Contour and an Envelope at each onset\'s frame, with no '
+  + 'step in either', async () => {
+    const doc = document();
+    const shape = { attack: 0.004, hold: 0, release: 0.01 };
+    const con = doc.add('contour', shape);
+    doc.edge(doc.keys, 'gate', doc.env, 'gate');
+    doc.edge(doc.keys, 'gate', con, 'gate');
+    doc.edge(con, 'control', doc.vco, 'pitch', { depth: 1, polarity: 'bipolar',
+      mapping: 'linear' });
+    const track = doc.d({ type: 'TRACK_ADD', kind: 'event', target: doc.keys }).created.tracks[0];
+    doc.d({ type: 'CLIP_ADD', trackId: track, kind: 'notes', startBeats: 0, durationBeats: 4,
+      payload: { notes: [{ at: 0, note: 60, len: 0.5, vel: 0.8 },
+        { at: 1, note: 64, len: 0.5, vel: 0.8 }] } });
+    const rig = rigOf(doc.st);
+    const { baseTime } = ok(rig.transport.start(), 'PLAY');
+    const at = (beats) => r9((Math.round(baseTime * SR) + Math.round(beats * 0.5 * SR)) / SR);
+    rig.fx.advance(1.2);
+    const offset = rig.runtime.nodes.get(con).info.contour.offset;
+    const ups = offset.events.filter((e) => e.ramp === 'linear' && e.value === 1
+      && e.t >= baseTime).map((e) => r9(e.t - shape.attack));
+    assert.deepEqual(ups, [at(0), at(1)], 'the Contour rises at each note');
+    assert.deepEqual(attacksOf(rig, doc.env, baseTime), [at(0), at(1)], 'and the Envelope with it');
+    // Click-free and within full scale: both only ramp to their peak of 1; the one value set at
+    // an onset is the floor the ramp leaves from.
+    for (const [what, param] of [['Contour', offset],
+      ['Envelope', rig.runtime.nodes.get(doc.env).inputs.audio.gain]]) {
+      const evs = param.events.filter((e) => e.t >= baseTime);
+      assert.ok(evs.every((e) => e.value <= 1), `${what}: never above its peak`);
+      for (const e of evs.filter((x) => x.ramp === 'set' && [at(0), at(1)].includes(r9(x.t)))) {
+        assert.ok(e.value <= ENVELOPE_FLOOR * (1 + 1e-9), `${what}: a gate starts at the floor`);
+      }
+    }
     await stopped(rig);
   });
 

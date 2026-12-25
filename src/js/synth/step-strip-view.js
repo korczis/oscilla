@@ -15,6 +15,7 @@ import { clipStepsView, mountClipSteps } from '../ui/studio/inspector-steps.js';
 export function createStripView(ctx) {
   const { panel } = ctx;
   let mount = null;
+  const head = {}; // the playhead a frame reads, filled in place (W020)
 
   function sync() {
     const cmp = ctx.cmp();
@@ -33,7 +34,8 @@ export function createStripView(ctx) {
     if (mount) mount.update(view);
     else {
       mount = mountClipSteps(host, { store: ctx.handle(),
-        playhead: () => { const tt = ctx.transport(); return tt ? tt.playhead() : null; } }, view);
+        playhead: () => { const tt = ctx.transport(); return tt ? tt.playheadInto(head) : null; },
+      }, view);
     }
   }
 

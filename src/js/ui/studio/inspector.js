@@ -83,6 +83,7 @@ import {
 import {
   SLIDER_STEPS, formatParamValue, parseParamInput, sliderToValue, valueToSlider,
 } from './inspector-fields.js';
+import { PRO } from '../pro-classes.js';
 import { h, replaceChildren, setAttr, setText } from './graph-dom.js';
 import { pressGuard } from './inspector-press.js';
 import { fieldEscape } from './graph-keys.js';
@@ -1058,7 +1059,9 @@ export function mountInspector(host, svc) {
     if (view.steps) {
       const box = h('div', { class: 'mt-2' });
       steps = mountClipSteps(box, svc, view.steps);
-      parts.push(box);
+      parts.push(box, h('button', { type: 'button', class: `${PRO.btnSecondary} mt-2`,
+        'data-osc': 'studio.inspector.midi', 'data-key': 'studio.inspector.midi',
+        text: 'Exportovat klip (MIDI)', onClick: () => svc.onExportMidi({ clipId: view.id }) }));
     }
     return parts;
   }

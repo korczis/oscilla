@@ -718,50 +718,62 @@
       },
       {
         "id": "step-grid-move",
-        "keys": "Šipky",
-        "where": "ve zaměřené krokové mřížce",
-        "text": "Posun po krocích a řadách"
+        "keys": "Šipky, Home, End",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
+        "text": "Posun po krocích a řadách, na začátek a konec"
+      },
+      {
+        "id": "step-grid-hit",
+        "keys": "Alt + ← →",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
+        "text": "Posun úderu o krok dřív nebo později"
+      },
+      {
+        "id": "step-grid-rotate",
+        "keys": "Alt + Shift + ← →",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
+        "text": "Otočení celé řady o krok"
       },
       {
         "id": "step-grid-select",
         "keys": "Shift + šipky",
-        "where": "ve zaměřené krokové mřížce",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
         "text": "Rozšíření výběru kroků v řadě"
       },
       {
         "id": "step-grid-toggle",
         "keys": "Enter",
-        "where": "ve zaměřené krokové mřížce",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
         "text": "Zapnutí nebo vypnutí kroku či výběru"
       },
       {
         "id": "step-grid-clipboard",
         "keys": "Ctrl/⌘ C, X, V",
-        "where": "ve zaměřené krokové mřížce",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
         "text": "Kopírování, vyjmutí a vložení kroků"
       },
       {
         "id": "step-grid-clear",
         "keys": "Delete",
-        "where": "ve zaměřené krokové mřížce",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
         "text": "Vypnutí vybraných kroků"
       },
       {
         "id": "step-grid-transpose",
         "keys": "PageUp / PageDown",
-        "where": "ve zaměřené krokové mřížce",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
         "text": "Posun noty o půltón, se Shiftem o oktávu"
       },
       {
         "id": "step-grid-page",
         "keys": "[ / ]",
-        "where": "ve zaměřené krokové mřížce",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
         "text": "Předchozí a další stránka kroků"
       },
       {
         "id": "step-grid-menu",
         "keys": "Shift + F10, klávesa nabídky",
-        "where": "ve zaměřené krokové mřížce",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
         "text": "Nabídka kroku: přízvuk, ratchet, pravděpodobnost, slide"
       },
       {
@@ -811,50 +823,62 @@
     "rows": [
       {
         "id": "step-grid-move",
-        "keys": "Šipky",
-        "where": "ve zaměřené krokové mřížce",
-        "text": "Posun po krocích a řadách"
+        "keys": "Šipky, Home, End",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
+        "text": "Posun po krocích a řadách, na začátek a konec"
+      },
+      {
+        "id": "step-grid-hit",
+        "keys": "Alt + ← →",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
+        "text": "Posun úderu o krok dřív nebo později"
+      },
+      {
+        "id": "step-grid-rotate",
+        "keys": "Alt + Shift + ← →",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
+        "text": "Otočení celé řady o krok"
       },
       {
         "id": "step-grid-select",
         "keys": "Shift + šipky",
-        "where": "ve zaměřené krokové mřížce",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
         "text": "Rozšíření výběru kroků v řadě"
       },
       {
         "id": "step-grid-toggle",
         "keys": "Enter",
-        "where": "ve zaměřené krokové mřížce",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
         "text": "Zapnutí nebo vypnutí kroku či výběru"
       },
       {
         "id": "step-grid-clipboard",
         "keys": "Ctrl/⌘ C, X, V",
-        "where": "ve zaměřené krokové mřížce",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
         "text": "Kopírování, vyjmutí a vložení kroků"
       },
       {
         "id": "step-grid-clear",
         "keys": "Delete",
-        "where": "ve zaměřené krokové mřížce",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
         "text": "Vypnutí vybraných kroků"
       },
       {
         "id": "step-grid-transpose",
         "keys": "PageUp / PageDown",
-        "where": "ve zaměřené krokové mřížce",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
         "text": "Posun noty o půltón, se Shiftem o oktávu"
       },
       {
         "id": "step-grid-page",
         "keys": "[ / ]",
-        "where": "ve zaměřené krokové mřížce",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
         "text": "Předchozí a další stránka kroků"
       },
       {
         "id": "step-grid-menu",
         "keys": "Shift + F10, klávesa nabídky",
-        "where": "ve zaměřené krokové mřížce",
+        "where": "ve zaměřené krokové mřížce nebo kruhu",
         "text": "Nabídka kroku: přízvuk, ratchet, pravděpodobnost, slide"
       },
       {
