@@ -206,6 +206,29 @@ test('K068 p, r, slide and grid validate, each refused with its own sentence', (
   }
 });
 
+test('K068 a refused notes clip leaves the playing runtime as it was', async () => {
+  const rig = playing({ notes: [n(0, 60), n(1, 64), n(2, 67)] });
+  rig.fx.advance(0.3);
+  const runtimeNow = () => JSON.stringify({ runtime: rig.runtime.debugInfo(),
+    transport: rig.transport.debugInfo(), nodes: rig.engine.activeNodeCount,
+    sources: rig.engine.activeSourceCount, pitch: rig.pitch.events, gain: rig.gain.events });
+  const handles = [...rig.runtime.nodes.values()];
+  const model = rig.st.getModel();
+  const history = rig.st.debugInfo().undoDepth;
+  const before = runtimeNow();
+  const r = rig.st.dispatch({ type: 'CLIP_ADD', trackId: rig.trackId, kind: 'notes',
+    startBeats: 4, durationBeats: 4, payload: { notes: [n(0, 60, 0.25, 0.8, { r: 9 })] } });
+  assert.equal(r.ok, false);
+  assert.ok(r.reason, 'refused with its sentence');
+  assert.equal(rig.st.getModel(), model, 'the model is the same object');
+  assert.equal(rig.st.debugInfo().undoDepth, history, 'the history is unchanged');
+  assert.equal(runtimeNow(), before, 'no node, source, record or automation moved');
+  [...rig.runtime.nodes.values()].forEach((h, i) => assert.equal(h, handles[i], 'same handles'));
+  rig.fx.advance(1);
+  assert.equal(attacks(rig).length, 3, 'and the clip plays on: its three onsets');
+  await stopped(rig);
+});
+
 test('K068 a slide on a target without a glide parameter is refused with that reason', () => {
   const { st } = documentOf();
   const fm = ok(st.dispatch({ type: 'NODE_ADD', nodeType: 'additive-voice',
@@ -255,8 +278,13 @@ test('K068 notes without the new fields serialize and hash as before; the fields
   for (const [field, payload] of changes) {
     ok(st.dispatch({ type: 'CLIP_UPDATE', clipId, payload }), field);
     assert.notEqual(schema.studioHash(st.getModel()), before, `${field} is hashed`);
+    const edited = schema.serializeStudio(st.getModel());
     st.undo();
     assert.equal(schema.studioHash(st.getModel()), before, `undo restores the hash (${field})`);
+    assert.equal(schema.serializeStudio(st.getModel()), text, `undo: the exact model (${field})`);
+    st.redo();
+    assert.equal(schema.serializeStudio(st.getModel()), edited, `redo: the exact model (${field})`);
+    st.undo();
   }
   const seeded = (seed) => {
     ok(st.dispatch({ type: 'CLIP_UPDATE', clipId, payload: { notes: base.timeline.clips

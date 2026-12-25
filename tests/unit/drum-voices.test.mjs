@@ -127,13 +127,13 @@ test('a voice\'s decay, tune and level act on that voice only', () => {
 
 // ---------------------------------------------------------------- choke groups
 
-/** Whether the voice struck at 0.1 (note `a`) is cut when note `b` is struck at 0.2. */
-function chokes(params, a, b) {
+/** Whether the voice struck at 0.1 (note `a`) is cut when note `b` is struck at `at`. */
+function chokes(params, a, b, at = 0.2) {
   const { ctx, h } = engineEnv('perc-voice', params);
   h.noteOn(0.1, a, 100);
   const amp = ampOf(ctx, h);
-  h.noteOn(0.2, b, 100);
-  return cutAt(amp, 0.2);
+  h.noteOn(at, b, 100);
+  return cutAt(amp, at);
 }
 
 test('a choke group releases the sounding voices of its own group only', () => {
@@ -146,6 +146,19 @@ test('a choke group releases the sounding voices of its own group only', () => {
   assert.equal(chokes({ hatOpenChoke: 0 }, OPEN, CLOSED), false, 'an open hat out of group 1');
   assert.equal(chokes({}, OPEN, CLOSED), true, 'the default: a closed hat cuts the open one');
 });
+
+test('K237 at the defaults the hats choke each other both ways, and a new open hat the one before',
+  () => {
+    const cuts = [['closed cuts open', OPEN, CLOSED], ['open cuts closed', CLOSED, OPEN],
+      ['open cuts the open before it', OPEN, OPEN],
+      ['closed cuts the closed before it', CLOSED, CLOSED]];
+    // 30 ms apart: a closed hat rings 60 ms to -60 dB, so it still sounds at the next hit.
+    for (const [what, first, second] of cuts) {
+      assert.equal(chokes({}, first, second, 0.13), true, what);
+      assert.equal(chokes({ choke: false }, first, second, 0.13), false, `${what}: not when off`);
+    }
+    assert.equal(chokes({}, OPEN, SNARE), false, 'a voice outside the group cuts no hat');
+  });
 
 // ---------------------------------------------------------------- the velocity law
 
