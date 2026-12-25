@@ -163,24 +163,31 @@ async function onsetsAfter(page, keys, after, count, what) {
  * `root`, sampled in an animation frame requested while the page is idle (so it runs after the
  * frame loop's own callback of that frame), with the step under transport.playhead() then. A
  * sample within EDGE_S of a step boundary is left out: the clock may pass it between the two
- * reads. -> once `count` distinct steps agreed; a sample that differs throws.
+ * reads. A grid that turns its page with the playhead draws the new page in one frame and lights
+ * its step in the next (step-grid.js), so a frame without a step is judged by the frame after it.
+ * -> once `count` distinct steps agreed; a sample that differs throws.
  */
 const EDGE_S = 0.02;
 async function shownFollows(page, root, clipId, count, what) {
   const seen = new Set();
   await until(async () => {
     const x = await page.evaluate(({ sel, id }) => new Promise((done) => {
-      requestAnimationFrame(() => {
+      const sample = (turned) => {
         const s = window.OSCILLA.studio;
         const c = s.model.timeline.clips.find((q) => q.id === id);
         const per = c.payload.grid.stepBeats * 60 / s.model.transport.tempo;
         const ph = s.transport.playhead();
         const at = (ph.position - c.start) / per;
         const el = document.querySelector(`${sel} [role="gridcell"][aria-current="step"]`);
+        const shown = el && el.getClientRects().length ? Number(el.dataset.step) : null;
+        if (shown === null && !turned) {
+          requestAnimationFrame(() => sample(true));
+          return;
+        }
         done({ playing: ph.playing, step: Math.floor(at + 1e-9),
-          edge: Math.min(at % 1, 1 - (at % 1)) * per,
-          shown: el && el.getClientRects().length ? Number(el.dataset.step) : null });
-      });
+          edge: Math.min(at % 1, 1 - (at % 1)) * per, shown });
+      };
+      requestAnimationFrame(() => sample(false));
     }), { sel: root, id: clipId });
     if (!x.playing || x.edge < EDGE_S || (x.shown === null && !seen.size)) return false;
     if (x.shown !== x.step) {
