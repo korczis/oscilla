@@ -26,8 +26,8 @@
 //                runtime debugInfo measures, from a sixteenth at 120 BPM to one at 60 BPM
 //   st-keys      interactive: Play and Stop by pointer, Space on the graph and touch; Tap by
 //                pointer and Enter (one series: a fourth tap sets the tempo with one undo entry,
-//                clamped to the tempo range, since the taps come faster than 300 BPM) and by
-//                touch in a hasTouch page; after each stop the engine and runtime census is 0
+//                the tempo of the clicks' own time stamps within the field's range) and by touch
+//                in a hasTouch page; after each stop the engine and runtime census is 0
 //   st-a11y      the transport group's buttons (Play, Stop, Return to start, Loop), the tempo
 //                spinbutton and Tap tempo are in the accessibility tree with their names
 //   no-console-errors
@@ -198,6 +198,18 @@ async function shownFollows(page, root, clipId, count, what) {
   }, { ms: SOUND_MS, what, every: 30 });
   return [...seen];
 }
+/** Keep the time stamps of the clicks on Tap from here on: how fast a runner taps is its own. */
+const watchTaps = (page) => page.evaluate((sel) => {
+  window.__taps = [];
+  document.querySelector(sel).addEventListener('click', (e) => window.__taps.push(e.timeStamp));
+}, TAP);
+/** The tempo the four kept taps make: 60 s over their mean interval, to 0.1, within the field. */
+const tappedTempo = (page) => page.evaluate(() => {
+  const [t, field] = [window.__taps, document.querySelector('[data-osc="studio.tl.tempo"]')];
+  if (t.length !== 4) return null;
+  const bpm = Math.round(600000 * 3 / (t[3] - t[0])) / 10;
+  return Math.min(Number(field.max), Math.max(Number(field.min), bpm));
+});
 const clock = (page) => page.evaluate(() => window.OSCILLA.engine.ctx.currentTime);
 async function stopAndCensus(page, what) {
   await page.evaluate(() => window.OSCILLA.app.studioStop());
@@ -318,6 +330,7 @@ function defineChecks() {
     const d0 = await depth(page);
     const taps = [];
     const tap = page.locator(TAP);
+    await watchTaps(page);
     for (const how of ['pointer', 'Enter', 'pointer', 'Enter']) {
       if (how === 'pointer') await tap.click();
       else {
@@ -331,8 +344,7 @@ function defineChecks() {
       return { tempo: s.model.transport.tempo, depth: s.store.debugInfo().undoDepth };
     }).then((x) => (x.tempo !== 120 ? x : null)), { ms: UI_MS,
       what: 'st-keys: the fourth tap sets the tempo' });
-    const max = await page.evaluate(() => Number(document.querySelector(
-      '[data-osc="studio.tl.tempo"]').max));
+    const want = await tappedTempo(page);
     await page.evaluate(() => window.OSCILLA.studio.store.dispatch({ type: 'TRANSPORT_SET',
       tempo: 120 }));
     // Touch: a hasTouch page; Play, Stop and four taps on Tap.
@@ -346,19 +358,21 @@ function defineChecks() {
       await until(async () => !(await playingNow(tp)), { ms: SOUND_MS,
         what: 'st-keys: Stop by touch' });
       const t0 = await depth(tp);
+      await watchTaps(tp);
       for (let i = 0; i < 4; i += 1) await tp.tap(TAP);
       byTouch = await until(() => tp.evaluate(() => {
         const s = window.OSCILLA.studio;
         return { tempo: s.model.transport.tempo, depth: s.store.debugInfo().undoDepth };
       }).then((x) => (x.tempo !== 120 ? { ...x, before: t0 } : null)), { ms: UI_MS,
         what: 'st-keys: four taps by touch set the tempo' });
+      byTouch.want = await tappedTempo(tp);
     } finally {
       await touch.close();
     }
     return { ok: !!byPointer && !!bySpace && taps.join(',') === '1,2,3,0'
-      && tapped.depth === d0 + 1 && tapped.tempo === max && !!byTouch
-      && byTouch.depth === byTouch.before + 1 && byTouch.tempo === max,
-    taps, tapped, max, byTouch };
+      && tapped.depth === d0 + 1 && tapped.tempo === want && !!byTouch
+      && byTouch.depth === byTouch.before + 1 && byTouch.tempo === byTouch.want,
+    taps, tapped, want, byTouch };
   });
 
   def('st-a11y', async ({ page }) => {
