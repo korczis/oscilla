@@ -467,14 +467,17 @@ test('K068 AC2 a tempo change while playing rescales the onsets after the edit h
     rig.fx.advance(3.5);
     const all = attacks(rig);
     const before = all.filter((t) => t < changeAt);
-    const after = all.filter((t) => t > changeAt + 0.1);
+    const h = rig.transport.debugInfo().baseTime; // the edit's horizon
+    const after = all.filter((t) => t > h);
     assert.deepEqual(before, [0, 0.25, 0.5, 0.75, 1].map((b) => r9(at(rig, b)))
       .filter((t) => t < changeAt), 'the onsets before the change at 120 BPM (0.125 s apart)');
     assert.ok(after.length >= 4, 'it plays on');
-    for (const t of after) {
-      const beats = (t - rig.base) / 1; // 60 BPM: one beat per second from the clip start
-      assert.ok(Math.abs(beats * 4 - Math.round(beats * 4)) < 1e-6, `${t} on the 60 BPM grid`);
-    }
+    // The beat goes on (review 745 R1): the sixteenth that was due next at 120 BPM is next, its
+    // distance from the edit's horizon doubled. Kept in seconds, the head fell back from beat 1.2
+    // to 0.6 and played three sixteenths again.
+    const due = (h - rig.base) * 2; // the beat at the horizon
+    assert.ok(Math.abs(after[0] - (h + Math.ceil(due * 4) / 4 - due)) < 2 / SR,
+      `${after[0]}: the next sixteenth after beat ${due}`);
     assert.deepEqual(after.slice(1).map((t, i) => r9(t - after[i])),
       after.slice(1).map(() => 0.25), 'the later onsets are 0.25 s apart: rescaled');
     await stopped(rig);

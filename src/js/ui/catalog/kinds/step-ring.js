@@ -39,7 +39,7 @@ export default defineKind({
   touch: {
     events: [...STEP_TOUCH, 'grid'],
     rule: 'Dotyk bere jen pás kruhu; přes střed a vedle kruhu prst posouvá stránku. Druhý prst '
-      + 'gesto zruší a klip zůstane, jak byl.',
+      + 'na kruhu i na mřížce gesto zruší a klip zůstane, jak byl.',
   },
   state: ['studio.clip', 'notes'],
   links: { opens: ['route:studio'], openedBy: ['route:synth'] },

@@ -698,15 +698,42 @@ export { TRACK_KINDS };
 export const rateOf = (sr) => (finite(sr) && sr > 0 ? sr : PROVISIONAL_SAMPLE_RATE);
 
 
+/** Whether anything of the document is placed in beats, so that a tempo change moves it. */
+const inBeats = (model) => model.timeline.clips.some((c) => c.musical)
+  || model.graph.nodes.some((n) => n.type === 'clock');
+
+/**
+ * Where a playback at `pos` (positionAt of `anchor`) goes on when `prev` becomes `next`:
+ * { position, scale } in the new model's seconds, `scale` the new length of an old second. A
+ * tempo change keeps the beat when anything is placed in beats (seconds would jump to another
+ * beat: hits heard twice or never); a loop that was playing and now ends before the head is
+ * wrapped into, so the run never leaves it.
+ */
+export function resumeAt(prev, next, anchor, pos) {
+  const [t0, t1] = [prev.transport.tempo, next.transport.tempo];
+  const scale = t0 > 0 && t1 > 0 && t0 !== t1 && inBeats(next) ? t0 / t1 : 1;
+  let position = pos.position * scale;
+  const { enabled, start, end } = next.timeline.loop;
+  const span = end - start;
+  if (enabled && span >= MIN_LOOP_S && anchor.loop && !anchor.loop.freeRun && position >= end) {
+    position = start + ((position - start) % span);
+  }
+  return { position, scale };
+}
+
 /**
  * The mapping between timeline positions and audio times for one playback.
- *   createAnchor(model, { baseTime, startPosition = 0, sampleRate, generation = 0, freeRun })
+ *   createAnchor(model, { baseTime, startPosition = 0, sampleRate, generation = 0, freeRun,
+ *     resumed = 0 })
  * -> { sampleRate, baseFrame, baseTime, startPosition, loop: { start, end } | null, end,
- *      firstPassFrames, loopFrames, generation }
+ *      firstPassFrames, loopFrames, generation, resumed }
+ * resumed: above 0 when an edit re-anchored a running playback: how far (s) before startPosition
+ * an onset may lie and still be due, half a frame of the old grid, because an onset is played at
+ * its nearest frame: exactly those not yet played.
  * The loop applies when enabled, at least MIN_LOOP_S long and still ahead of startPosition.
  */
 export function createAnchor(model, { baseTime = 0, startPosition = 0, sampleRate,
-  generation = 0, freeRun = false } = {}) {
+  generation = 0, freeRun = false, resumed = 0 } = {}) {
   const sr = rateOf(sampleRate);
   const baseFrame = Math.ceil(baseTime * sr - 1e-6);
   const l = model.timeline.loop;
@@ -725,6 +752,7 @@ export function createAnchor(model, { baseTime = 0, startPosition = 0, sampleRat
     firstPassFrames: Math.max(0, Math.round((firstEnd - startPosition) * sr)),
     loopFrames: loop ? Math.round((loop.end - loop.start) * sr) : 0,
     generation,
+    resumed,
   };
 }
 
@@ -748,7 +776,8 @@ export function audioTimeOf(anchor, k, position) {
 
 /**
  * The playhead at audio time t (§94): { position, pass, playing } — before baseTime the head
- * waits at startPosition (playing false), after a non-looping end it returns null.
+ * waits at startPosition (playing false), or, when an edit re-anchored a running playback, still
+ * runs up to it; after a non-looping end it returns null.
  */
 export function positionAt(anchor, t) {
   return positionInto(anchor, t, {});
@@ -765,7 +794,11 @@ function putHead(out, position, pass, playing) {
 export function positionInto(anchor, t, out) {
   const sr = anchor.sampleRate;
   const frames = t * sr - anchor.baseFrame;
-  if (frames < 0) return putHead(out, anchor.startPosition, 0, false);
+  if (frames < 0) {
+    if (!anchor.resumed) return putHead(out, anchor.startPosition, 0, false);
+    const from = anchor.loop && anchor.startPosition >= anchor.loop.start ? anchor.loop.start : 0;
+    return putHead(out, Math.max(from, anchor.startPosition + frames / sr), 0, true);
+  }
   if (frames < anchor.firstPassFrames) {
     return putHead(out, anchor.startPosition + frames / sr, 0, true);
   }

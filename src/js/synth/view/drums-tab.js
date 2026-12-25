@@ -239,7 +239,7 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
   /** Row `i` becomes the lane the ring edits and the voice the sound editor shows. */
   function showRow(i) {
     if (!m || rows[i] === sound) return;
-    m.editor.model.focusTo(i, m.editor.model.focus.step);
+    m.editor.model.focusLane(i); // never turns the page the playhead is on
     m.editor.model.refresh();
   }
 

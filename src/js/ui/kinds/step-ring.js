@@ -307,7 +307,7 @@ export function mountStepRing(host, opts) {
   bindStroke(surface, { model, listen, preview,
     at: (e) => (e.target === band ? { lane: model.focus.lane, step: stepOf(e) } : null),
     over: (e, d) => ({ lane: d.lane, step: unwrap(d.to, stepOf(e), starts.length - 1) }),
-    onDown: () => { ringHasFocus = true; } });
+    onUp: () => { ringHasFocus = true; } });
   // touch-action does not reach a shape inside an SVG in every engine (Chromium scrolls and
   // cancels the pointer), so a finger that holds a drag also keeps the page still by its moves.
   listen(band, 'touchmove', (e) => { if (model.drag && e.cancelable) e.preventDefault(); },
@@ -334,7 +334,7 @@ export function mountStepRing(host, opts) {
   listen(lanesEl, 'click', (e) => {
     const b = e.target.closest && e.target.closest('[data-ring-lane]');
     if (!b) return;
-    model.focusTo(Number(b.dataset.ringLane), model.focus.step);
+    model.focusLane(Number(b.dataset.ringLane));
     model.refresh();
   });
   // Never mid-drag: the release renders, so a change from elsewhere moves nothing that is held.

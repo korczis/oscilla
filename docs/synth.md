@@ -142,10 +142,12 @@ same clip Studio's timeline holds. Two views show it over one controller
   position. A hit lights when it is due, which is not a claim that it was heard.
 - **The grid** below: the same steps in the same colours, 44 px each.
 
-One lane is edited at a time, chosen by its name, its pad or its sound. A tap switches a step, a
-drag from a hit moves it with its length, velocity, probability and ratchet, a drag from an empty
-step paints. The row under the views does the same by single taps, turns the lane by a step and
-spreads k hits evenly (shown first, written on request). Keys: arrows, Home, End, Enter, Alt+arrow moves the
+One lane is edited at a time, chosen by its name, its pad or its sound. A tap switches a step. **A
+drag from a hit moves it** with its length, velocity, probability and ratchet; it does not erase.
+A drag from an empty step paints. A second finger, on either view, takes the gesture back. The row
+under the views does the same by single taps, turns the lane by a step, spreads k hits evenly
+(shown first, written on request) and clears the lane ("Vymazat řadu"), one undo each. While it
+plays, a new tempo or length goes on from the same beat. Keys: arrows, Home, End, Enter, Alt+arrow moves the
 hit, Alt+Shift+arrow turns the lane. The header holds tempo, swing and 1, 2 or 4 bars; a
 shortening that would lose notes is refused with its reason. Every edit is one undo. An empty tab
 offers an original pattern in one tap. The docked keyboard folds here; unfolded, it is found

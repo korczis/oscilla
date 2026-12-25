@@ -1851,6 +1851,9 @@ export function createStudioTransport({
       gateCount: gates.size,
       clockCount: triggers.size,
       noteCount: notes.size,
+      // The note onsets now scheduled or sounding, as the audio clock has them.
+      onsets: st ? st.active.filter((x) => x.type === 'note')
+        .map((x) => ({ note: x.note, beat: x.beat, startTime: x.startTime })) : [],
       steps: notesSteps(playing ? model : null, playhead(), registry),
       measurementCount: measures.size,
       lanes: [...lanes.values()].map((l) => ({ laneId: l.laneId, target: { ...l.target },

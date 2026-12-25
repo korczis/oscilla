@@ -364,6 +364,94 @@ test('negative: a second finger, Escape and pointercancel restore and write noth
   assert.deepEqual(s.log.view, { menu: { lane: 0, step: 2 } });
 });
 
+test('one gesture over the controller: a finger on the other view cancels it (review 745 R2)', () => {
+  const { model, log } = editor([note(2), note(1, SNARE)]);
+  const view = (lane) => {
+    const el = fakeEl();
+    bindStroke(el, { model, listen: (x, t, fn) => x.addEventListener(t, fn),
+      at: (e) => ({ lane, step: Math.floor(e.clientX / 10) }), preview() {} });
+    return (t, x, id) => el.fire(t, { clientX: x, clientY: 0, pointerId: id, button: 0 });
+  };
+  const [ring, grid] = [view(0), view(1)];
+  ring('pointerdown', 25, 9);
+  ring('pointermove', 35, 9);
+  grid('pointerdown', 15, 10);
+  assert.equal(model.drag, null);
+  ring('pointermove', 85, 9);
+  grid('pointermove', 45, 10);
+  ring('pointerup', 85, 9);
+  grid('pointerup', 45, 10);
+  assert.deepEqual([log.actions.length, model.focus], [0, { lane: 0, step: 0 }]);
+  grid('pointerdown', 15, 11); // and the next gesture is whole again
+  grid('pointerup', 15, 11);
+  assert.equal(log.actions.length, 1);
+});
+
+test('a pointer lost with neither up nor cancel lets go and the views draw again (R5)', () => {
+  const doc = Object.assign(fakeEl(), { hidden: false, defaultView: fakeEl() });
+  for (const lose of [(s) => s.fire('lostpointercapture', { target: s }),
+    () => doc.defaultView.fire('blur', {}),
+    () => { doc.hidden = true; doc.fire('visibilitychange', {}); }]) {
+    const { model, log } = editor([note(2)]);
+    const surface = Object.assign(fakeEl(), { ownerDocument: doc });
+    let drawn = 0;
+    model.subscribe(() => { if (!model.drag) drawn += 1; });
+    bindStroke(surface, { model, listen: (el, t, fn) => el.addEventListener(t, fn),
+      at: (e) => ({ lane: 0, step: Math.floor(e.clientX / 10) }), preview() {} });
+    const fire = (t, x, more) => surface.fire(t, { clientX: x, clientY: 0, pointerId: 1,
+      button: 0, ...more });
+    fire('pointerdown', 25);
+    fire('pointermove', 65);
+    fire('lostpointercapture', 65, { target: {} }); // the finger's first element, not the surface
+    doc.hidden = false;
+    doc.fire('visibilitychange', {});
+    assert.ok(model.drag, 'the capture moving to the surface is no loss');
+    lose(surface);
+    assert.equal(model.drag, null);
+    assert.ok(drawn > 0);
+    fire('pointerup', 65);
+    assert.equal(log.actions.length, 0);
+  }
+});
+
+test('the lane, the step and the page change on release, never by a page scroll (R6)', () => {
+  const { model, log } = editor([note(2), note(4, SNARE)]);
+  model.down(1, 4);
+  model.over(1, 5);
+  assert.deepEqual(model.focus, { lane: 0, step: 0 });
+  model.cancel(); // the browser took the finger to scroll
+  assert.deepEqual([model.focus, log.actions.length], [{ lane: 0, step: 0 }, 0]);
+  model.down(1, 4);
+  model.up();
+  assert.deepEqual(model.focus, { lane: 1, step: 4 });
+});
+
+test('choosing a lane leaves the page where the playhead put it (R3)', () => {
+  const { model } = editor([note(0)]);
+  model.set({ pageSteps: 4, page: 2 });
+  assert.equal(model.followPage(8), null);
+  model.focusLane(1);
+  assert.deepEqual([model.state().page, model.focus.lane], [2, 1]);
+  assert.equal(model.followPage(12), 3, 'the page still follows');
+  model.down(1, 9);
+  assert.equal(model.followPage(12), null, 'not under a held drag');
+  model.cancel();
+});
+
+test('clearing a lane: every hit of it, off the grid too, in one entry; the others stay (R4)', () => {
+  const { model, log } = editor([note(0), note(3), { ...note(5), at: 1.3 }, note(4, SNARE)]);
+  assert.equal(model.clearLane(), true);
+  assert.equal(log.actions.length, 1);
+  assert.deepEqual(log.actions[0].payload.notes.map((n) => n.note), [SNARE]);
+  assert.match(log.said.at(-1), /Kopák: smazáno úderů: 3\./);
+  model.set({ payload: log.actions[0].payload });
+  assert.equal(model.clearLane(), false, 'an empty lane has nothing to clear');
+  model.focusLane(1);
+  model.set({ disabled: true });
+  assert.equal(model.clearLane(), false);
+  assert.equal(log.actions.length, 1);
+});
+
 // ------------------------------------------------------------------------------ the view
 /** The frame loop's requestAnimationFrame, driven by hand. */
 function clock() {

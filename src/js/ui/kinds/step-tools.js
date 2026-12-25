@@ -1,6 +1,6 @@
 // The one detail row of the step views (step-grid.js, step-ring.js), over their controller
 // (step-grid-model.js): the focused hit's accent, slide, ratchet and probability and its move by
-// one step, then the focused lane's rotation and its even spread. Every drag of the views has a
+// one step, then the focused lane's rotation, its even spread and its clearing. Every drag of the views has a
 // single tap here (WCAG 2.2, 2.5.7). The spread is chosen first, its shape shown in the views
 // (controller propose), and written only by its button. No bare letter key, no store.
 //
@@ -25,13 +25,15 @@ const SELECT = 'h-11 w-20 rounded-lg border border-solid border-gray-300 bg-gray
   + 'dark:border-gray-600 dark:bg-gray-700 dark:text-white';
 const GROUP = 'mt-2 flex flex-wrap items-center gap-2';
 const LABEL = 'flex items-center gap-1 text-sm text-gray-900 dark:text-white';
+const HELP = 'mt-2 text-sm text-gray-700 dark:text-gray-300';
 const TITLE = 'w-full text-sm text-gray-700 dark:text-gray-300';
 const TEXT = Object.freeze({
   accent: 'Přízvuk', slide: 'Slide', ratchet: 'Ratchet', probability: 'Pravděpodobnost',
   detail: (name) => `Zaměřený krok: ${name}`, lane: (name) => `Řada: ${name}`,
   earlier: 'Posunout úder o krok dřív', later: 'Posunout úder o krok později',
   back: 'Otočit řadu o krok zpět', forth: 'Otočit řadu o krok vpřed',
-  even: 'Rovnoměrně úderů', apply: 'Rozložit',
+  even: 'Rovnoměrně úderů', apply: 'Rozložit', clear: 'Vymazat řadu',
+  help: 'Ťuknutí krok přepne. Tah od úderu jej přesune, tah od prázdného kroku maluje.',
 });
 const PROBABILITIES = [1, 0.75, 0.5, 0.25];
 
@@ -65,7 +67,8 @@ export function mountStepTools(host, { model }) {
     + `<label class="${LABEL}">${esc(TEXT.even)} <select class="${SELECT}" data-step-even="">`
     + '</select></label>'
     + `<button type="button" class="${BUTTON}" data-step-spread="">${esc(TEXT.apply)}</button>`
-    + '</div></div>';
+    + `<button type="button" class="${BUTTON}" data-step-clear="">${esc(TEXT.clear)}</button>`
+    + `</div><p class="${HELP}" data-step-help="">${esc(TEXT.help)}</p></div>`;
   const element = host.firstElementChild;
   const get = (sel) => element.querySelector(sel);
   const detail = get('[data-step-detail]');
@@ -102,6 +105,8 @@ export function mountStepTools(host, { model }) {
     even.disabled = st.disabled;
     even.value = st.proposal === null ? '' : String(st.proposal);
     get('[data-step-spread]').disabled = st.disabled || st.proposal === null;
+    get('[data-step-clear]').disabled = st.disabled || !(st.cells[lane].some(Boolean)
+      || st.offGrid.some((n) => n.lane === lane));
     for (const by of ['-1', '1']) get(`[data-step-rotate="${by}"]`).disabled = st.disabled;
   }
 
@@ -115,6 +120,8 @@ export function mountStepTools(host, { model }) {
     else if ('stepSpread' in d) {
       model.spread(model.state().proposal);
       even.focus(); // the button is off again: the focus stays in the row
+    } else if ('stepClear' in d) {
+      if (model.clearLane()) even.focus(); // this button is off now, as above
     } else return;
     model.refresh();
   };

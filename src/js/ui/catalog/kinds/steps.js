@@ -12,7 +12,8 @@ export const ACCENT_VEL = 0.8;
 const STEP_MENU = ['Shift+F10'];
 const key = (chord, event, row) => ({ chord, event, row });
 
-export const STEP_TOUCH = ['toggle', 'paint', 'move-hit', 'rotate', 'spread', 'menu', 'accent',
+export const STEP_TOUCH = ['toggle', 'paint', 'move-hit', 'rotate', 'spread', 'clear-lane', 'menu',
+  'accent',
   'ratchet', 'probability', 'slide'];
 export const STEP_POINTER = ['select', ...STEP_TOUCH];
 
@@ -32,6 +33,8 @@ export const stepEvents = (edit) => [
     does: 'Otočí celou řadu dokola o jeden krok.' },
   { name: 'spread', emits: ['CLIP_UPDATE'], keyPath: STEP_MENU,
     does: 'Rozloží zvolený počet úderů řady rovnoměrně po smyčce; tvar ukáže předem.' },
+  { name: 'clear-lane', emits: ['CLIP_UPDATE'], keyPath: STEP_MENU,
+    does: 'Smaže všechny údery jedné řady, i ty mimo mřížku, jednou akcí.' },
   { name: 'value', emits: edit, keyPath: ['PageUp', 'PageDown'],
     does: 'Svislým tahem mění hodnotu kroku: sílu úhozu nebo hodnotu seznamového parametru.' },
   { name: 'transpose', emits: edit,

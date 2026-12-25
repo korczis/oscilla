@@ -25,17 +25,28 @@
 //   rg-keys     Enter, arrows, Alt+arrow (the hit) and Alt+Shift+arrow (the lane) on the ring's
 //               named cells, one entry each, all undone to the exact model; the focus stays
 //   rg-tools    single taps for every drag: the detail row moves the hit, accents it, rotates the
-//               lane and spreads five hits after showing where they go
+//               lane, spreads five hits after showing where they go and clears the lane; the row
+//               says what a tap and a drag do
 //   rg-cancel   a second finger and Escape give the clip back unchanged
+//   rg-two      a finger on the ring and another on the grid edit nothing, in neither lane
+//               (chromium's own two-point touch on the phone; the pointer events elsewhere)
+//   rg-lost     a held pointer lost with neither up nor cancel (its capture, the window's focus)
+//               lets go, and both views draw the next change
 //   rg-held     another edit arriving during a drag moves nothing that is drawn, and is kept
 //   rg-scroll   a finger through the centre scrolls the page, one on the band edits and does not
 //               (a real touch drag in chromium; the touch-action of what is hit elsewhere)
+//   rg-browse   a finger that scrolls the page from a step of the grid changes neither the edited
+//               lane nor the sound shown (a real touch drag; chromium, phone)
 //   rg-select   one selection: a lane chosen on the ring turns the sound editor, a struck pad and
 //               a picked sound choose the lane, by pointer and by key; the strike arms the keys and
 //               nothing looks as if the loop played
 //   rg-header   tempo, swing and bars: the value in its owner, the loop still the clip, a
 //               shortening that would lose notes refused with its sentence; on the phone the one
 //               button that opens them says all three
+//   rg-while    tempo up and down, four bars to one and one to two, each just before the loop's
+//               end while it plays with swing: the transport plays on, the hand never hides, and
+//               the hits that reached the audio clock follow each other, none twice, none left out
+//   rg-follow   striking another row's pad leaves the grid on the page it followed the playhead to
 //   rg-play     playing, the hand turns and only the hand and the marks of the due step change in
 //               the ring; a step switched on in the silent loop sounds on its next pass; Stop
 //               hides the hand
@@ -413,8 +424,18 @@ function defineChecks() {
     const untouched = (await model(page)) === before;
     const spread = await proves(page, id, [1, 4, 8, 11, 14], 'rg-tools: five even hits',
       () => press('[data-step-spread]'));
+    await put(page, id, [hit(1), hit(4), hit(6, 62)]);
+    const cleared = await proves(page, id, [], 'rg-tools: the lane cleared by a tap',
+      () => press('[data-step-clear]'));
+    const after = await page.evaluate(() => ({
+      off: document.querySelector('[data-step-clear]').disabled,
+      focus: !!document.activeElement.closest('[data-drums-tools]'),
+      help: document.querySelector('[data-step-help]').textContent }));
+    const others = JSON.stringify(await notesOf(page, id)) === '[[1.5,62]]';
     return { ok: !!inRow && nudged.ok && !!accent && rotated.ok && shown === 5 && untouched
-      && spread.ok, inRow, nudged, rotated, shown, untouched, spread };
+      && spread.ok && cleared.ok && others && after.off && after.focus
+      && /Tah od úderu jej přesune/.test(after.help),
+    inRow, nudged, rotated, shown, untouched, spread, cleared, others, after };
   });
 
   /** Pointer events of a held finger; the ring keeps the drag until it is released. */
@@ -444,6 +465,105 @@ function defineChecks() {
     return { ok: held[0] > 0 && held[1] === 0 && held[2] > 0 && held[3] === 0
       && (await model(page)) === before && (await undoDepth(page)) === depth
       && JSON.stringify(await kicks(page, id)) === '[2]', held };
+  });
+
+  /** What the lane buttons, the sound editor and the clip say. */
+  const chosen = (page) => page.evaluate(() => [
+    document.querySelector('[data-ring-lane][aria-pressed="true"]').textContent,
+    document.querySelector('[data-drums-sound]').value,
+    JSON.stringify(window.OSCILLA.studio.model)].join('|'));
+
+  def('rg-two', async ({ page, size, browserName, context }) => {
+    await ready(page, [hit(8), hit(1, 62)]);
+    // The ring's lower half and the grid's upper rows, both in view.
+    await page.evaluate(() => document.querySelector('[data-drums-grid] [data-lane="1"]')
+      .scrollIntoView({ block: 'center' }));
+    await settle(page, '[data-drums-grid] [data-lane="1"]');
+    const a = await on(page, 8);
+    const b = await centre(page, '[data-drums-grid] [data-lane="1"][data-step="1"]');
+    const before = await chosen(page);
+    const depth = await undoDepth(page);
+    let held = null;
+    if (size.touch && browserName === 'chromium') {
+      const cdp = await context.newCDPSession(page);
+      const send = (type, points) => cdp.send('Input.dispatchTouchEvent', { type,
+        touchPoints: points.map((p, i) => ({ x: p.x, y: p.y, id: i + 1 })) });
+      const by = (p, x, y) => ({ x: p.x + x, y: p.y + y });
+      await send('touchStart', [a]);
+      await send('touchMove', [by(a, -20, -10)]);
+      held = await previewed(page);
+      await send('touchStart', [by(a, -20, -10), b]);
+      for (let i = 1; i <= 6; i += 1) {
+        await send('touchMove', [by(a, -20 - 10 * i, -10 - 5 * i), by(b, 14 * i, 0)]);
+      }
+      await send('touchEnd', []);
+    } else {
+      await finger(page, 'pointerdown', a);
+      await finger(page, 'pointermove', await on(page, 9));
+      held = await previewed(page);
+      await finger(page, 'pointerdown', b, 10);
+      await finger(page, 'pointermove', await on(page, 7));
+      await finger(page, 'pointermove', await on(page, 6));
+      await finger(page, 'pointerup', await on(page, 6));
+      await finger(page, 'pointerup', b, 10);
+    }
+    const free = await until(async () => ((await previewed(page)) === 0 ? true : null),
+      { ms: UI_MS, what: 'rg-two: nothing is held' });
+    return { ok: held > 0 && !!free && (await chosen(page)) === before
+      && (await undoDepth(page)) === depth, held };
+  });
+
+  def('rg-lost', async ({ page }) => {
+    const id = await ready(page, [hit(2)]);
+    const lost = [];
+    for (const how of ['capture', 'blur']) {
+      await finger(page, 'pointerdown', await on(page, 2));
+      await finger(page, 'pointermove', await on(page, 6));
+      const held = await previewed(page);
+      await page.evaluate((h) => {
+        if (h === 'blur') window.dispatchEvent(new Event('blur'));
+        else {
+          document.querySelector('[data-ring-surface]').dispatchEvent(
+            new PointerEvent('lostpointercapture', { pointerId: 9, bubbles: true }));
+        }
+      }, how);
+      const step = how === 'blur' ? 11 : 12;
+      await put(page, id, [hit(2), hit(step)]);
+      const drawn = await until(() => page.evaluate((s) => (document.querySelector(
+        `[data-ring-hit="0:${s}"]`) && !document.querySelector('[data-ring-preview] circle'))
+        || null, step), { ms: UI_MS, what: `rg-lost: after ${how} the views draw again` });
+      lost.push(held > 0 && !!drawn);
+      await finger(page, 'pointerup', await on(page, 6));
+    }
+    return { ok: lost.every(Boolean) && JSON.stringify(await kicks(page, id)) === '[2,11]', lost };
+  });
+
+  def('rg-browse', async ({ page, size, browserName, context }) => {
+    if (!size.touch || browserName !== 'chromium') {
+      return { ok: true, skipped: 'a real touch scroll needs chromium on the phone' };
+    }
+    await ready(page, [hit(2)]);
+    const cell = '[data-drums-grid] [data-lane="3"][data-step="4"]';
+    await settle(page, cell);
+    const before = await chosen(page);
+    const p = await centre(page, cell);
+    const top = () => page.evaluate((s) => document.querySelector(s).getBoundingClientRect().top,
+      cell);
+    const t0 = await top();
+    const cdp = await context.newCDPSession(page);
+    const send = (type, y) => cdp.send('Input.dispatchTouchEvent', { type,
+      touchPoints: type === 'touchEnd' ? [] : [{ x: p.x, y }] });
+    await send('touchStart', p.y);
+    for (let i = 1; i <= 8; i += 1) await send('touchMove', p.y - 12 * i);
+    await send('touchEnd', 0);
+    const scrolled = await until(async () => (t0 - (await top()) > 30 ? true : null),
+      { ms: UI_MS, what: 'rg-browse: the finger scrolls the page' });
+    const same = (await chosen(page)) === before;
+    await settle(page, cell);
+    await page.locator(cell).tap(); // and a tap there chooses its lane
+    const tapped = await until(async () => ((await chosen(page)).startsWith('Hi-hat zavřený|')
+      ? true : null), { ms: UI_MS, what: 'rg-browse: a tap chooses the lane' });
+    return { ok: !!scrolled && same && !!tapped, same };
   });
 
   def('rg-held', async ({ page }) => {
@@ -604,6 +724,112 @@ function defineChecks() {
     if (size.touch) await page.locator('[data-clip-summary]').tap();
     return { ok: entries === 3 && exact && !!why && kept && plain === '120 BPM · 1 takt'
       && full === '96 BPM · 2 taktySwing (%): 30', entries, exact, why, kept, plain, full };
+  });
+
+  def('rg-while', async ({ page }) => {
+    const id = await ready(page);
+    await page.evaluate((cid) => window.OSCILLA.studio.store.dispatch({ type: 'CLIP_UPDATE',
+      clipId: cid, payload: { grid: { stepBeats: 0.25, swing: 0.3, seed: 0 },
+        notes: Array.from({ length: 16 }, (_, i) => ({ at: i / 4, note: 60, len: 0.1,
+          vel: 0.7 })) } }), id);
+    const out = {};
+    let ok = true;
+    for (const [name, tempo, bars, sel, value, beats] of [
+      ['tempo up', 120, 1, '[data-clip-tempo]', '180', 4],
+      ['tempo down', 120, 1, '[data-clip-tempo]', '60', 4],
+      ['4 bars to 1', 120, 4, '[data-clip-bars="1"]', null, 4],
+      ['1 bar to 2', 120, 1, '[data-clip-bars="2"]', null, 8]]) {
+      const r = await page.evaluate((o) => new Promise((done) => {
+        const s = window.OSCILLA.studio;
+        const use = (q, v) => {
+          const el = document.querySelector(q);
+          if (v === null) {
+            if (el.getAttribute('aria-pressed') !== 'true') el.click();
+          } else {
+            el.value = v;
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        };
+        const end = performance.now() + o.ms;
+        const play = document.querySelector('[data-drums-play]');
+        use(`[data-clip-bars="${o.bars}"]`, null);
+        use('[data-clip-tempo]', String(o.tempo));
+        play.click();
+        const heard = new Map(); // startTime -> beat; what was cancelled before its time leaves
+        let edited = 0;
+        let editedAt = 0;
+        let hidden = 0;
+        let started = false;
+        const look = () => {
+          const t = s.transport;
+          const d = t.debugInfo();
+          const now = window.OSCILLA.engine.ctx.currentTime;
+          for (const k of [...heard.keys()]) if (k > now) heard.delete(k);
+          for (const x of d.onsets) heard.set(x.startTime, x.beat);
+          const h = d.playhead;
+          const beat = h && h.playing ? (h.position * s.model.transport.tempo) / 60 : null;
+          const shown = document.querySelector('[data-ring-hand]').getAttribute('visibility')
+            === 'visible';
+          if (beat !== null && shown) started = true;
+          if (started && (beat === null || !shown)) hidden += 1;
+          if (!edited && beat !== null && beat > 4 * o.bars - 0.8) {
+            use(o.sel, o.value);
+            edited = performance.now();
+            editedAt = now;
+          }
+          if ((edited && performance.now() - edited > 2600) || performance.now() > end) {
+            const tempoNow = s.model.transport.tempo;
+            const clip = s.model.timeline.clips.find((c) => c.kind === 'notes');
+            const plays = t.playhead().playing;
+            play.click();
+            done({ edited: !!edited, hidden, plays, tempo: tempoNow,
+              beats: clip.musical.durationBeats,
+              // From four bars the head lands in the first one: its silence before is no gap.
+              heard: [...heard].filter(([k]) => k <= now && (o.bars === 1 || k > editedAt)).sort((a, b) => a[0] - b[0]) });
+          } else requestAnimationFrame(look);
+        };
+        look();
+      }), { tempo, bars, sel, value, ms: END_MS });
+      const step = (b) => Math.floor(b * 4 + 1e-6);
+      // The hits are the first bar's sixteen: each is followed by the next one, the last by the
+      // first of the next pass (or, in a longer loop, after its silent bars).
+      const order = r.heard.every(([, b], i) => !i
+        || step(b) === (step(r.heard[i - 1][1]) + 1) % 16);
+      const late = r.heard.slice(1).map(([t], i) => t - r.heard[i][0]);
+      const longest = Math.max(...late);
+      const slowest = (60 / Math.min(tempo, r.tempo)) * 0.25 * 1.3 + 0.01;
+      const silent = beats === 8 ? (4.25 * 60) / r.tempo : 0; // the second bar has no hits
+      out[name] = { n: r.heard.length, hidden: r.hidden, longest, plays: r.plays, order };
+      ok = ok && r.edited && r.plays && !r.hidden && order && r.beats === beats
+        && longest <= Math.max(slowest, silent) && r.heard.length > 15;
+      await until(() => page.evaluate(() => !window.OSCILLA.studio.transport.playing || null),
+        { ms: SOUND_MS, what: `rg-while: ${name}: Stop` });
+    }
+    return { ok, ...out };
+  });
+
+  def('rg-follow', async ({ page, size }) => {
+    await ready(page, [hit(0)]);
+    await page.locator('[data-clip-bars="4"]').evaluate((b) => b.click());
+    await page.locator('[data-drums-pads]').scrollIntoViewIfNeeded();
+    const label = () => page.evaluate(() => document.querySelector('[data-step-page-label]')
+      .textContent);
+    const shown = await label();
+    await page.evaluate(() => document.querySelector('[data-drums-play]').click());
+    await until(async () => ((await label()) !== shown ? true : null),
+      { ms: END_MS, what: 'rg-follow: the grid follows the playhead to its next page' });
+    const r = await page.evaluate(() => {
+      const say = () => document.querySelector('[data-step-page-label]').textContent;
+      const fire = (t) => document.querySelector('[data-drum-pad="1"]').dispatchEvent(
+        new PointerEvent(t, { bubbles: true, pointerId: 5, pointerType: 'touch' }));
+      const a = say();
+      fire('pointerdown');
+      fire('pointerup');
+      return [a, say(), document.querySelector('[data-ring-lane][aria-pressed="true"]')
+        .textContent];
+    });
+    await page.evaluate(() => document.querySelector('[data-drums-play]').click());
+    return { ok: r[0] === r[1] && r[0] !== shown && r[2] === 'Virbl', shown, r, touch: size.touch };
   });
 
   def('rg-play', async ({ page, size }) => {

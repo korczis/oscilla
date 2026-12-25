@@ -22,7 +22,7 @@
 import { onFrame } from '../../charts/frame-loop.js';
 import { ACCENT_VEL, PAGE_STEPS, cellName, chordOf, createPlayhead, createStepGrid, listOffValue,
   pageStepsFor } from './step-grid-model.js';
-import { bindStroke } from './step-gesture.js';
+import { bindStroke, onLost } from './step-gesture.js';
 import { beatLabel, laneTone } from './step-lanes.js';
 import { PAGE_BUTTON, mountStepTools } from './step-tools.js';
 
@@ -361,13 +361,16 @@ export function mountStepGrid(host, opts) {
       model.valueAt(v.lane, v.step, v.f);
       model.refresh();
     });
-    listen(surface, 'pointercancel', () => {
+    const drop = () => {
+      if (!valueDrag) return;
       valueDrag = null;
       model.refresh();
-    });
+    };
+    listen(surface, 'pointercancel', drop);
+    onLost(surface, listen, drop);
   } else {
     bindStroke(surface, { model, listen, preview, at: (e) => stepAt(cellOf(e)),
-      over: (e) => stepAt(cellAt(e)), onDown: () => { gridHasFocus = true; } });
+      over: (e) => stepAt(cellAt(e)), onUp: () => { gridHasFocus = true; } });
   }
   listen(element, 'click', (e) => {
     const pager = e.target.closest && e.target.closest('[data-step-page]');
