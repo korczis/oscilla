@@ -239,12 +239,7 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, liveTra
       store: { getModel: model, dispatch }, clipId: () => (m ? m.clipId : null), say });
     // Play and Stop: the one timeline Play beside a Record switch (timeline-play.js, K231).
     m.play = bindTimelinePlay(body.querySelector('[data-drums-play]'), { say,
-      transport: () => {
-        const t = transport();
-        m.build.arm(t || undefined);
-        return t;
-      },
-      playhead, onChange: () => { if (m) m.playing = isPlaying(); } });
+      transport, playhead, onChange: () => { if (m) m.playing = isPlaying(); } });
     m.header = bindClipHeader(body.querySelector('[data-clip-header]'), { model, clip: clipNow,
       dispatch, say });
     if (rows.includes(sound)) editor.model.focusTo(rows.indexOf(sound), 0); // a tab shown again

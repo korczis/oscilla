@@ -68,6 +68,8 @@
 //   bu-leave    leaving the tab plays the whole loop again
 //   bu-redraw   a theme, and a sound knob let go, draw the card again and the part plays on; after a
 //               jump and a seek the same part sounds, and no lane of another
+//   bu-truth    the clip deleted while its build-up plays and a new loop made, and another project
+//               opened over it: the switch reads off and every lane sounds (review 748, B9)
 //   bu-song     'Udělat z toho skladbu': one entry; the Studio opens on it; the rendered WAV has the
 //               lanes joining (a kick alone, then the hats' band rises), and undo takes it all back
 //   rg-axe      axe finds nothing in the Drums card, the build-up's editor open, in both themes
@@ -1093,15 +1095,31 @@ function defineChecks() {
         .dataset.ringHit.split(':')[0])).size,
       grid: document.querySelectorAll('[data-step-grid-surface] .opacity-40').length }));
     const waiting = await quiet();
+    // The page itself writes down each part as it is marked: a pass is 1.5 s, which a slow
+    // runner's polls from outside can miss whole (review 748, B10).
+    await page.evaluate(() => {
+      window.buMarked = [];
+      window.buMarks = new MutationObserver((list) => {
+        for (const { target: t } of list) {
+          if (t.getAttribute('aria-current') !== 'step') continue;
+          const i = Number(t.dataset.buildPart);
+          if (window.buMarked.at(-1) !== i) window.buMarked.push(i);
+        }
+      });
+      window.buMarks.observe(document.querySelector('[data-build-parts]'),
+        { subtree: true, attributes: true, attributeFilter: ['aria-current'] });
+    });
     await listen(page);
     await play(page, true);
-    const marked = [];
     const all = await until(async () => {
-      const at = (await partsNow(page)).findIndex((p) => p.plays);
-      if (at >= 0 && at !== marked.at(-1)) marked.push(at);
       const f = await first(page);
-      return f[70] !== undefined && marked.at(-1) === 3 ? f : null;
+      return f[70] !== undefined && await page.evaluate(() => window.buMarked.at(-1) === 3)
+        ? f : null;
     }, { ms: END_MS, what: 'bu-play: the last lane has joined' });
+    const marked = await page.evaluate(() => {
+      window.buMarks.disconnect();
+      return window.buMarked;
+    });
     const end = await quiet();
     await play(page, false);
     await listen(page);
@@ -1315,6 +1333,56 @@ function defineChecks() {
     await play(page, false);
     return { ok: theme.plays && theme.on === 'true' && heard === '60' && seek.plays
       && seek.heard === '60,62', theme, heard, seek };
+  });
+
+  // B9: whatever happens to the clip, the project and the card while it plays, what the switch
+  // says is what sounds. The same property over random sequences: unit/build-up-owner.test.mjs.
+  def('bu-truth', async ({ page, size }) => {
+    await ready(page, KIT);
+    const says = () => page.evaluate(() => {
+      const on = document.querySelector('[data-build="on"]');
+      return on ? on.getAttribute('aria-checked') : 'none';
+    });
+    /** The lanes that sound from now on, once `lanes` of them do. */
+    const sounds = async (lanes, what) => {
+      await listen(page);
+      await play(page, true);
+      await until(async () => (Object.keys(await first(page)).length >= lanes || null),
+        { ms: END_MS, what: `bu-truth: ${what}` });
+      return Object.keys(await first(page)).join();
+    };
+    const parts = [{ lanes: [60], passes: 16 }, { lanes: null, passes: 1 }];
+    const start = async () => {
+      const cid = await page.evaluate(() => window.OSCILLA.studio.model.timeline.clips
+        .find((c) => c.kind === 'notes').id);
+      await setParts(page, cid, parts);
+      await mode(page, size, true);
+      await press(page, size, '[data-build="restart"]');
+      return { cid, on: await says(), sound: await sounds(1, 'the first part plays') };
+    };
+    const seen = {};
+    // The clip deleted while it plays and a new loop made by its button.
+    const a = await start();
+    await page.evaluate((cid) => window.OSCILLA.studio.store
+      .dispatch({ type: 'CLIP_REMOVE', clipId: cid }), a.cid);
+    await page.locator('[data-drums-starter]')[size.touch ? 'tap' : 'click']();
+    await until(async () => ((await says()) !== 'none' ? true : null),
+      { ms: UI_MS, what: 'bu-truth: the new loop is shown' });
+    const lanes = await page.evaluate(() => new Set(window.OSCILLA.studio.model.timeline.clips
+      .find((c) => c.kind === 'notes').payload.notes.map((n) => n.note)).size);
+    seen.fresh = { on: await says(), all: (await sounds(lanes, 'every lane of the new loop'))
+      .split(',').length === lanes };
+    // Another project over the one whose build-up plays; its clip has the same id.
+    const b = await start();
+    const file = await page.evaluate(() => JSON.stringify(window.OSCILLA.studio.model));
+    await page.evaluate((text) => window.OSCILLA.app.studioImportText(text), file);
+    await until(async () => ((await says()) !== 'none' ? true : null),
+      { ms: UI_MS, what: 'bu-truth: the opened project is shown' });
+    seen.opened = { on: await says(), all: (await sounds(lanes, 'every lane of the project'))
+      .split(',').length === lanes };
+    await play(page, false);
+    return { ok: [a, b].every((x) => x.on === 'true' && x.sound === '60')
+      && [seen.fresh, seen.opened].every((x) => x.on === 'false' && x.all), a, b, seen };
   });
 
   def('bu-song', async ({ page, size }) => {

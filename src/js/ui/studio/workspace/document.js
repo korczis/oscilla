@@ -150,6 +150,7 @@ export function createWorkspaceDocument(ctx, svc, ops) {
   // ---------------------------------------------------------------- documents
   function openDocument(model, { reason, projectId = null, templateId = null } = {}) {
     if (ctx.transport && ctx.transport.playing) ops.stopStudio({ fast: true });
+    if (ctx.transport) ctx.transport.audition(null); // it was of the document that closes (W022)
     ctx.handle.replace(model, reason);
     if (ctx.cmp) ctx.cmp.studio.warning = '';
     ctx.dirty = createDirtyTracker(ctx.handle.getModel());

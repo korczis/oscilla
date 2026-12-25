@@ -14,11 +14,12 @@
 //     state (buildUpState(), the page's part, kept over a redraw of the card),
 //     dispatch(action), say(text, assertive), transport() (may set audio up: on a press only),
 //     liveTransport() (never), playhead(), onQuiet(notes), openStudio(clipId) })
-//     -> { sync(), tick(playhead), arm(transport), wholeLoop(),
+//     -> { sync(), tick(playhead), wholeLoop(),
 //        destroy(keep) }   keep: the card is drawn again, so the build-up goes on
 //     wholeLoop(): the page went elsewhere: nothing stops, and the whole loop sounds, as the app
 //     shows it everywhere else
-//     sync() after a store change; arm() before a Play, so a new transport has the filter
+//     sync() after a store change. Whether it is on is the transport's answer (its `auditioned`
+//     clip): a clip that is gone, another project or a redraw leaves no filter behind
 
 import { chordOf } from '../../ui/kinds/step-grid-model.js';
 import { BUILD_UP_LIMITS } from '../../studio/metadata.js';
@@ -93,10 +94,9 @@ const button = (act, text, more = '') => `<button type="button" class="${BUTTON}
   + `data-build="${act}"${more}>${esc(text)}</button>`;
 
 /** The page's part of a build-up: what a redraw of the card (a theme, a knob let go) keeps. */
-export const buildUpState = () => ({ clipId: null, run: createRun(), on: false, parts: [],
-  chosen: 0, editing: false, // editing: the editor of the parts is open
-  live: null, // { turn, index, pass } while the build-up plays
-  armed: null }); // the transport that has the filter
+export const buildUpState = () => ({ clipId: null, run: createRun(), parts: [], chosen: 0,
+  editing: false, // the editor of the parts is open
+  live: null }); // { turn, index, pass } while the build-up plays
 
 export function bindBuildUp(root, svc) {
   const { model, dispatch, say } = svc;
@@ -116,7 +116,13 @@ export function bindBuildUp(root, svc) {
   };
   const nameOf = (note) => (svc.lanes().find((l) => l.note === note) || { name: note }).name;
   const usable = () => loopIsClip(model(), svc.clip()) && loud().length > 0;
-  const active = () => s.on && usable();
+  /** Whether the build-up is on: the transport's answer, never a copy (review 748, B1, B9). */
+  const isOn = () => {
+    const t = svc.liveTransport();
+    const clip = svc.clip();
+    return !!t && !!clip && t.auditioned === clip.id;
+  };
+  const active = () => isOn() && usable();
 
   function read() {
     const clip = svc.clip();
@@ -127,17 +133,17 @@ export function bindBuildUp(root, svc) {
     s.chosen = Math.min(s.chosen, s.parts.length - 1);
   }
 
-  const filter = (clipId, note, turn) => {
+  /** The loop of this clip by the parts as they are now; the whole of it while another clip is
+   *  shown or the Studio loop is elsewhere, which the card says. */
+  const byParts = (clipId) => ({ clipId, hears: (note, turn) => {
     const clip = svc.clip();
-    return !clip || clipId !== clip.id || hears(s.parts[run.at(turn).index], note);
-  };
-  /** The transport plays by the parts as they are now, or the whole loop. */
-  function arm(t = svc.liveTransport()) {
-    if (!t || typeof t.audition !== 'function') return;
-    const want = active();
-    if (!want && s.armed !== t) return;
-    s.armed = want ? t : null;
-    t.audition(want ? filter : null);
+    return !clip || clip.id !== clipId || s.clipId !== clipId || !usable()
+      || hears(s.parts[run.at(turn).index], note);
+  } });
+  /** The parts, or where they are, changed: the transport places what is still to come again. */
+  function follow() {
+    const t = svc.liveTransport();
+    if (t && t.auditioned) t.audition(byParts(t.auditioned));
   }
 
   /** Markup is written only when it changed; the control in it that had focus keeps it. */
@@ -197,12 +203,13 @@ export function bindBuildUp(root, svc) {
     const lanes = loud();
     const some = lanes.length > 0;
     const loops = loopIsClip(model(), svc.clip());
-    const shown = s.on && some;
+    const on = isOn();
+    const shown = on && some;
     write('bar', !shown ? some ? `<span class="${COUNT}">${TEXT.count(s.parts.length)}`
       + '</span>' : ''
       : button('restart', TEXT.restart, loops ? '' : ' disabled=""')
         + button('edit', TEXT.edit, ` aria-expanded="${s.editing}"`));
-    write('loop', s.on && !some ? `<p class="${NOTE}">${TEXT.empty}</p>` : loops || !(s.on || song)
+    write('loop', on && !some ? `<p class="${NOTE}">${TEXT.empty}</p>` : loops || !(on || song)
       ? '' : `${song && song.looped ? '' : `<p class="${NOTE}">${TEXT.elsewhere}</p>`}`
         + `<div class="${ROW}">${button('back', TEXT.back)}</div>`);
     write('parts', shown ? partsHtml(lanes) : '');
@@ -216,8 +223,9 @@ export function bindBuildUp(root, svc) {
 
   /** What changes as the parts play: marks and words on the parts, never their markup. */
   function paint() {
-    act('on').setAttribute('aria-checked', String(s.on));
-    const queued = !s.on ? null : s.live ? run.queued(s.live.turn) : run.cued;
+    const on = isOn();
+    act('on').setAttribute('aria-checked', String(on));
+    const queued = !on ? null : s.live ? run.queued(s.live.turn) : run.cued;
     s.parts.forEach((p, i) => {
       const el = partEl(i);
       if (!el) return;
@@ -247,7 +255,7 @@ export function bindBuildUp(root, svc) {
   };
   function tick(ph) {
     if (going() && ph && !ph.playing && active()) return; // about to begin, or a seek's gap
-    if (!s.on || !ph || !ph.playing || !active()) {
+    if (!ph || !ph.playing || !active()) {
       if (!s.live) return;
       s.live = null; // stopped: the next run begins at the cued part again
       run.begin();
@@ -272,8 +280,8 @@ export function bindBuildUp(root, svc) {
         run.cue(cue);
         run.begin();
       }
-      arm();
-    } else if (s.on) arm(); // the loop left the clip, or came back
+    }
+    follow(); // the parts changed, the loop left the clip, or came back
     render();
   }
 
@@ -299,12 +307,12 @@ export function bindBuildUp(root, svc) {
       // The pass a tap still changes: just before the loop's end the next one has begun to be
       // scheduled, and a part that started there would lack its first hit.
       run.jump(i, Math.max(s.live.turn, svc.liveTransport().turnDue()));
-      arm();
+      follow();
       if (run.queued(s.live.turn) !== null) say(TEXT.queuedSay(i + 1));
     } else {
       run.cue(i);
       run.begin();
-      if (s.on) say(TEXT.cued(i + 1));
+      if (isOn()) say(TEXT.cued(i + 1));
     }
   }
 
@@ -320,22 +328,24 @@ export function bindBuildUp(root, svc) {
       if (d.reason) say(d.reason, true);
       return;
     }
-    s.on = false;
+    turn(false);
     sync();
-    arm();
     say(madeOf(songOf(model())));
   }
 
+  /** The build-up on or off; on, the run begins in the pass that can still be changed. */
+  function turn(on) {
+    const t = on ? svc.transport() : svc.liveTransport();
+    if (!t) return;
+    const ph = svc.playhead();
+    run.begin(ph && ph.playing ? Math.max(ph.turn, t.turnDue()) : 0);
+    s.live = null;
+    t.audition(on ? byParts(svc.clip().id) : null);
+    if (on && ph && ph.playing) place(ph.turn);
+  }
+
   const ACTS = {
-    on() {
-      s.on = !s.on;
-      const t = svc.transport();
-      const ph = svc.playhead();
-      run.begin(ph && ph.playing ? Math.max(ph.turn, t.turnDue()) : 0);
-      s.live = null;
-      if (s.on && ph && ph.playing) place(ph.turn);
-      arm(t || undefined);
-    },
+    on: () => turn(!isOn()),
     edit() { s.editing = !s.editing; },
     restart: () => choose(0, true),
     add: () => edit('add'),
@@ -389,18 +399,15 @@ export function bindBuildUp(root, svc) {
   return {
     sync,
     tick,
-    arm,
     wholeLoop() {
-      if (!s.on) return;
-      ACTS.on();
+      if (!isOn()) return;
+      turn(false);
       render();
     },
     destroy(keep = false) {
       for (const [type, fn] of events) root.removeEventListener(type, fn);
-      if (keep) return;
-      s.on = false;
-      if (s.armed) s.armed.audition(null);
-      s.armed = null;
+      const t = svc.liveTransport();
+      if (!keep && t) t.audition(null);
     },
   };
 }

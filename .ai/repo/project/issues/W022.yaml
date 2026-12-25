@@ -14,6 +14,7 @@ scope:
 - src/js/studio
 - src/js/synth
 - src/js/ui/kinds
+- src/js/ui/studio/workspace/document.js
 - tests/unit
 - tests/browser
 - tests/README.md
@@ -26,12 +27,13 @@ depends_on:
 acceptance_criteria:
 - "tests/unit/build-up.test.mjs proves the parts derived from the lanes and every edit of them; the filter by loop pass on the real scheduler, across a loop or tempo edit; the clip's life (deleting it drops its parts in the same entry and undo restores them, a duplicate has its own copy, a lane without a row leaves no part naming it); each refusal of the validator (unknown clip, unknown lane, passes and parts outside 1 to 16, not an array); and the song: one entry, never over an existing clip."
 - "tests/browser/step-ring.cjs proves on dist in chromium, firefox and webkit at both sizes: each lane first sounds in the pass of its part, by the onsets on the audio clock; the waiting lanes are faint and said; a part is started by a tap and by Enter; every edit by a tap and by a key is one entry, undone exactly; leaving the tab or the workspace plays the whole loop; the rendered WAV of the song has the lanes joining; axe finds nothing with the editor open."
+- "tests/unit/build-up-owner.test.mjs proves that what the switch says is what sounds after any sequence of a deleted clip, a new loop, an opened project, undo, redo, a redraw, another tab, a seek and a stop: the transport alone knows whether a build-up is on."
 - "The interface says that an export holds the whole loop until the build-up is made a song, and where the song went, with a link there."
 - "The model, its history and an offline render are the same with the build-up on or off."
 - "Every edit is one undoable dispatch through the owner of the value; undo restores the exact serialized model; a refusal shows its sentence once in the polite live region and leaves model and history unchanged (project.studio-model-is-canonical)."
 - "npm run build:check passes with dist rebuilt; the gzip delta is stated in the pull request; no ratchet rises; the pull request carries an independent reviewer's verdict (project.review-verdict) and a unit test that fails on the merge base (project.fail-first)."
 validation:
-- "node --test tests/unit/build-up.test.mjs"
+- "node --test tests/unit/build-up.test.mjs tests/unit/build-up-owner.test.mjs"
 - "node tests/browser/step-ring.cjs"
 - "npm test"
 evidence_required:
