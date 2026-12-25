@@ -213,16 +213,21 @@ export function mountStepRing(host, opts) {
         ' stroke-width="1.5"')).join(''));
   }
 
+  let said = ''; // the edited lane and whether the ring is off, as last written
   function lanesRow(st) {
     const names = st.lanes.map((_, i) => model.nameOf(i));
-    if (write('lanes', names.map((name, i) => `<button type="button" class="${LANE} `
+    const now = `${st.focus.lane} ${!!st.disabled}`;
+    const drawn = write('lanes', names.map((name, i) => `<button type="button" class="${LANE} `
       + `${laneTone(i).text}" data-ring-lane="${i}"><span aria-hidden="true" class="h-3 w-3 `
       + `shrink-0 rounded-full ${laneTone(i).cell}"></span><span>${esc(name)}`
-      + '</span></button>').join(''))) lanesEl.dataset.count = String(names.length);
+      + '</span></button>').join(''));
+    if (!drawn && now === said) return;
+    said = now;
     lanesEl.querySelectorAll('[data-ring-lane]').forEach((el) => {
       el.setAttribute('aria-pressed', String(Number(el.dataset.ringLane) === st.focus.lane));
       el.disabled = st.disabled;
     });
+    grid.setAttribute('aria-disabled', String(!!st.disabled));
   }
 
   function focusCell() {
@@ -249,7 +254,6 @@ export function mountStepRing(host, opts) {
       lit.length = 0;
       playhead.reset();
     }
-    grid.setAttribute('aria-disabled', String(!!st.disabled));
     if (rows && held) focusCell();
   }
 

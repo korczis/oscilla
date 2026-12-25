@@ -776,6 +776,9 @@ function defineChecks() {
             use(o.sel, o.value);
             edited = performance.now();
             editedAt = now;
+            // What the edit cancelled was never heard, however late the next frame comes.
+            for (const k of [...heard.keys()]) if (k > now) heard.delete(k);
+            for (const x of t.debugInfo().onsets) heard.set(x.startTime, x.beat);
           }
           if ((edited && performance.now() - edited > 2600) || performance.now() > end) {
             const tempoNow = s.model.transport.tempo;
@@ -848,7 +851,8 @@ function defineChecks() {
       window.ringWrites = {};
       window.ringObserver = new MutationObserver((list) => {
         for (const m of list) {
-          const k = m.type === 'attributes' ? m.attributeName : m.type;
+          const k = m.type === 'attributes' ? m.attributeName
+            : m.target.hasAttribute('data-ring-scale') ? 'page-arc' : m.type;
           window.ringWrites[k] = (window.ringWrites[k] || 0) + 1;
         }
       });
@@ -864,8 +868,9 @@ function defineChecks() {
       return window.ringWrites;
     });
     // The hand turns through its SVG transform object; an engine may report that as an attribute.
-    const only = Object.keys(writes).every((k) => ['transform', 'aria-current', 'data-due']
-      .includes(k)) && writes['aria-current'] > 0;
+    // The arc of the grid's page is drawn again when the grid follows the playhead to a new page.
+    const only = Object.keys(writes).every((k) => ['transform', 'aria-current', 'data-due',
+      'page-arc'].includes(k)) && writes['aria-current'] > 0;
     // The hand is where the transport is: within a step of the position read beside it.
     const apart = await page.evaluate(() => {
       const s = window.OSCILLA.studio;
