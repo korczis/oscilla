@@ -1,0 +1,41 @@
+id: W025
+milestone: M102
+serves:
+- "instrument-kinds#sequencer-surfaces"
+- "connected-instrument#drum-machine"
+title: "The rhythm is linked: a pattern has an address, the Studio leads back to the ring, and Learn has a lesson on rhythm"
+slug: the-rhythm-is-linked-a-pattern-has-an-address
+priority: p1
+profile: implementation
+objective: "Lands as feat(synth), after W022. A strict, versioned link of the drum clip's lanes, steps, bars, swing and tempo under the rules of the Synth's other URL keys: one bad value refuses the whole link with a sentence, unsaved work is never overwritten silently, the length is bounded, and a clip that does not fit is refused with the reason, no field dropped. The Studio offers the way back from a notes clip on the percussion engine to the ring, at the same clip and hit. Learn gains one topic on rhythm (a rhythm as a shape, the even spread, swing) that opens the Drums tab with an original pattern through that link, and the tab links back. Uses integration-map.json, counterparts.js, cross-links.js and the URL state only: no second link table. The MIDI file is K118, whose one export function this wires into the tab."
+why: "Owner order of 2026-12-25 (session 0787745d-5af3-4da9-9735-6a60b6d2249d), verbatim, given with a screenshot of a phone video that shows a two-bar drum loop as a ring and a grid: \"nastuduj si toto ui, jeho logiku, componenty, etc, budeme chtit totez do oscilla, ciste composeble, reusable, clean ui/ux/dex design, ciste napojene, doimplementuj co je treba, refakturuj co je potreba, ciste, at to zapada, zadny hacky, zadny zkratky\". Repeated the same day with: \"zamer se i na sekvencer, nei to jen view only, ale vse je editable\", and: \"vyuzij best tech libs / patterns / principles on market pro production grade quality a nejlepsi ui na trhu, konkurenci znas\". And later the same day: \"udelej si analyzu, zkonzultuj s ostatnimi, improve and continue, vse musi byt propojena, napojeno, integrovano, zapad, proklikatelne, prolinkovatelne, plne funkcni\". The screenshot, the song's name and its pattern are not in the repository."
+current_state: "Filed 2026-12-25; not started."
+scope:
+- src/js/core
+- src/js/synth
+- src/js/ui
+- src/js/labs
+- src/js/data
+- docs/synth.md
+- docs/GLOSSARY.md
+- README.md
+- tests/unit
+- tests/browser
+- tests/README.md
+- dist
+depends_on:
+- W021
+- W022
+acceptance_criteria:
+- "The copied link, opened in a fresh profile and after a reload, gives the same serialized clip, tempo and loop; each malformed value, an unknown version and an over-long link is refused whole with its sentence and changes nothing."
+- "tests/browser/integration-map.json has a row for each new link, walked by pointer and by keyboard with Back, Forward and reload."
+- "Every edit is one undoable dispatch through the owner of the value; undo restores the exact serialized model; a refusal shows its sentence once in the polite live region and leaves model and history unchanged (project.studio-model-is-canonical)."
+- "npm run build:check passes with dist rebuilt; the gzip delta is stated in the pull request; no ratchet rises; the pull request carries an independent reviewer's verdict (project.review-verdict) and a unit test that fails on the merge base (project.fail-first)."
+validation:
+- "node tests/browser/integration-map.cjs"
+- "node tests/browser/drums.cjs"
+- "npm test"
+evidence_required:
+- verified
+created_at: '2026-12-25'
+updated_at: '2026-12-25'
