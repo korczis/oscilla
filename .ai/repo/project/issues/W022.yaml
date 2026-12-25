@@ -3,31 +3,37 @@ milestone: M102
 serves:
 - "instrument-kinds#sequencer-surfaces"
 - "connected-instrument#drum-machine"
-title: "Build-up: the lanes of a loop played one by one, then all together, as a session-only audition"
+title: "Build-up: the lanes of a loop join one after another, in editable parts that play through and become a song"
 slug: build-up-the-lanes-of-a-loop-one-by-one-then-all
 priority: p1
 profile: implementation
-objective: "Lands as feat(synth). A segmented control derived from the lanes that have notes plus a last 'Vše': each lane plays alone for a chosen number of loops, then all together. It is an audition filter owned by the one note player and read from the transport's position: session state only, never in the document or an export, no undo entry, visible while on, cleared by Stop and on leaving. The order and the loops per stage change in the session. No second scheduler and no muting by editing notes."
+objective: "Lands as feat(synth), on W021. A row of parts under the ring, each a set of lanes for a number of loops, so the lanes join one after another as in the reference. Derived from the lanes that have notes until the user edits it; then its lanes, loops, order, adding, copying and removing are one history entry each and are saved with the document. Playing it is an audition: the transport filters whole notes by the loop pass, so no note is muted by an edit and there is no second scheduler. 'Udělat z toho skladbu' writes the parts as clips on the Studio timeline, which is how a build-up reaches an export."
 why: "Owner order of 2026-12-25 (session 0787745d-5af3-4da9-9735-6a60b6d2249d), verbatim, given with a screenshot of a phone video that shows a two-bar drum loop as a ring and a grid: \"nastuduj si toto ui, jeho logiku, componenty, etc, budeme chtit totez do oscilla, ciste composeble, reusable, clean ui/ux/dex design, ciste napojene, doimplementuj co je treba, refakturuj co je potreba, ciste, at to zapada, zadny hacky, zadny zkratky\". Repeated the same day with: \"zamer se i na sekvencer, nei to jen view only, ale vse je editable\", and: \"vyuzij best tech libs / patterns / principles on market pro production grade quality a nejlepsi ui na trhu, konkurenci znas\". And later the same day: \"udelej si analyzu, zkonzultuj s ostatnimi, improve and continue, vse musi byt propojena, napojeno, integrovano, zapad, proklikatelne, prolinkovatelne, plne funkcni\". The screenshot, the song's name and its pattern are not in the repository."
-current_state: "Filed 2026-12-25; not started."
+current_state: "In progress 2026-12-25 on feat/build-up, stacked on feat/step-ring (#745). First filed as session state only; changed the same day on the builder's proposal, agreed by the coordinating session: the owner asks that everything be editable, and an arrangement lost with the page is no edit. Saving it is one metadata field with a validator; the cost is that a version before this one refuses a project that has one."
 scope:
-- src/js/studio/note-player.js
-- src/js/studio/transport.js
+- src/js/studio
 - src/js/synth
 - src/js/ui/kinds
+- src/js/ui/studio/workspace/document.js
 - tests/unit
 - tests/browser
 - tests/README.md
+- docs
+- README.md
+- .ai/repo/adrs
 - dist
 depends_on:
 - W021
 acceptance_criteria:
-- "A lane played alone is the only one that sounds, read from the engine's debug information; Stop and leaving the tab clear the filter; the model, its hash, its history and an offline render are byte for byte the same with it on or off."
-- "Progress comes from the transport's position; a lane that gains its first note becomes a stage, one that loses its last stops being one."
+- "tests/unit/build-up.test.mjs proves the parts derived from the lanes and every edit of them; the filter by loop pass on the real scheduler, across a loop or tempo edit; the clip's life (deleting it drops its parts in the same entry and undo restores them, a duplicate has its own copy, a lane without a row leaves no part naming it); each refusal of the validator (unknown clip, unknown lane, passes and parts outside 1 to 16, not an array); and the song: one entry, never over an existing clip."
+- "tests/browser/step-ring.cjs proves on dist in chromium, firefox and webkit at both sizes: each lane first sounds in the pass of its part, by the onsets on the audio clock; the waiting lanes are faint and said; a part is started by a tap and by Enter; every edit by a tap and by a key is one entry, undone exactly; leaving the tab or the workspace plays the whole loop; the rendered WAV of the song has the lanes joining; axe finds nothing with the editor open."
+- "tests/unit/build-up-owner.test.mjs proves that what the switch says is what sounds after any sequence of a deleted clip, a new loop, an opened project, undo, redo, a redraw, another tab, a seek and a stop: the transport alone knows whether a build-up is on."
+- "The interface says that an export holds the whole loop until the build-up is made a song, and where the song went, with a link there."
+- "The model, its history and an offline render are the same with the build-up on or off."
 - "Every edit is one undoable dispatch through the owner of the value; undo restores the exact serialized model; a refusal shows its sentence once in the polite live region and leaves model and history unchanged (project.studio-model-is-canonical)."
 - "npm run build:check passes with dist rebuilt; the gzip delta is stated in the pull request; no ratchet rises; the pull request carries an independent reviewer's verdict (project.review-verdict) and a unit test that fails on the merge base (project.fail-first)."
 validation:
-- "node --test tests/unit/build-up.test.mjs"
+- "node --test tests/unit/build-up.test.mjs tests/unit/build-up-owner.test.mjs"
 - "node tests/browser/step-ring.cjs"
 - "npm test"
 evidence_required:

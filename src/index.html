@@ -126,7 +126,9 @@
   </defs>
 </svg>
 
-<div class="osc-app" id="osc-app" x-data="oscilla" data-mode="playground" :data-mode="workspace">
+<!-- overflow-clip (K262): .osc-app's overflow: hidden still scrolls by script and by focus. Clip
+     never does; a browser that does not know it (Safari below 16) keeps hidden. -->
+<div class="osc-app overflow-clip" id="osc-app" x-data="oscilla" data-mode="playground" :data-mode="workspace">
 
   <!-- ================= Navbar (the Flowbite Pro admin shell's, adapted; issue F002) ========
        The sidebar toggle (desktop: collapse to icons; phone: the drawer), the brand, the
@@ -484,8 +486,11 @@
        under its panels, and the Studio, which reserves the band in its own view) ends <main>
        above the dock, so no control lies under the dock or its folded handle. The Synth too
        since U121 (oscilla-d9's Q090 settlement): its scroller keeps no dock padding.
-       Q110: one Pro page frame, on <main> or on the workspace's own view (shell.js). -->
-  <main class="osc-main scroll-pb-[var(--osc-dock-h,0px)]" id="osc-main" tabindex="-1" :class="[mainFrame(), workspace === 'synth' && '!block !pt-0 !scroll-pb-0 scroll-pt-[var(--osc-synth-nav-h,0px)]', kbdDocked && workspace !== 'studio' && '!mb-[max(0px,calc(var(--osc-dock-h,0px)_-_var(--osc-statusbar-h)))]']">
+       Q110: one Pro page frame, on <main> or on the workspace's own view (shell.js).
+       relative (K262): the scroller is the containing block of what stands in it. Without it the
+       hidden texts placed absolutely low on the page are laid out against .osc-app and give the
+       frame something to scroll, so a jump to a section moved the header off the screen. -->
+  <main class="osc-main relative scroll-pb-[var(--osc-dock-h,0px)]" id="osc-main" tabindex="-1" :class="[mainFrame(), workspace === 'synth' && '!block !pt-0 !scroll-pb-0 scroll-pt-[var(--osc-synth-nav-h,0px)]', kbdDocked && workspace !== 'studio' && '!mb-[max(0px,calc(var(--osc-dock-h,0px)_-_var(--osc-statusbar-h)))]']">
     <!-- The first screen (P002, Q004 option A): the positioning sentence of Q002 leads the
          Playground; the other workspaces lead with their own heading and keep it unseen. -->
     <h1 class="max-sm:-mt-1" :class="{ 'osc-sr-only': workspace !== 'playground' }">Vědecky poctivá
@@ -2151,7 +2156,7 @@
                 :tabindex="it.id === g.on || (i === 0 && !g.items.some((x) => x.id === g.on)) ? '0' : '-1'"
                 @click="g.pick(it.id)" x-text="it.label"
                 :aria-label="it.name" :title="it.name"
-                :class="it.id === g.on ? 'bg-primary-600 text-white dark:bg-primary-500' : 'bg-white text-gray-900 hover:bg-gray-100 dark:bg-gray-800 dark:text-white dark:hover:bg-gray-700'"
+                :class="it.id === g.on ? 'bg-primary-600 text-white' : 'bg-white text-gray-900 hover:bg-gray-100 dark:bg-gray-800 dark:text-white dark:hover:bg-gray-700'"
                 class="h-11 whitespace-nowrap border border-solid border-gray-200 px-3 text-sm font-medium first:rounded-s-lg last:rounded-e-lg focus:z-10 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300 dark:border-gray-600"></button>
             </template>
           </div>

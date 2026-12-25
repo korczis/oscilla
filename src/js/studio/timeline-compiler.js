@@ -262,12 +262,13 @@ function sameItem(a, prev, b, next) {
  *                events = the sequencer plan with absolute `time` (= startTime + t)
  *   event        { ..., action: 'gate' | 'trigger' }
  *   measurement  { ..., action } (seconds only; never musical)
- *   note         one onset of a notes clip on a Keys node (K068, notes.js noteItems)
+ *   note         one onset of a notes clip on a Keys node (K068, notes.js noteItems); with
+ *                `hears` (clipId, note, pass) only the onsets it is true for (W022)
  *   notes        a notes clip on a target that does not play it (reported unplayed)
  *   clock        a Clock tick (clock.js clockTicks, K023)
  * Automation: [{ key, laneId, target, pass, events }] (automation.js compileLaneEvents).
  */
-export function compilePass(model, anchor, k, { registry = NODE_REGISTRY } = {}) {
+export function compilePass(model, anchor, k, { registry = NODE_REGISTRY, hears = null } = {}) {
   const info = passInfo(anchor, k);
   const sr = anchor.sampleRate;
   const items = [];
@@ -317,8 +318,10 @@ export function compilePass(model, anchor, k, { registry = NODE_REGISTRY } = {})
         level: node && finite(node.params.level) ? node.params.level : 1 });
     } else if (onsets) {
       // K068: one item per onset, so an edit or a tempo change re-plans those after its horizon.
-      items.push(...noteItems(clip, base, { pass: k, tempo: model.transport.tempo,
-        cutS: truncated ? duration : null, toAudio }).filter((it) => it.position >= from));
+      const all = noteItems(clip, base, { pass: k, tempo: model.transport.tempo,
+        cutS: truncated ? duration : null, toAudio });
+      items.push(...all.filter((it) => it.position >= from
+        && (!hears || hears(clip.id, it.note, k))));
     } else {
       const endTime = toAudio(clip.start + duration);
       const action = clip.kind === 'event' ? (clip.payload.action || 'gate')
@@ -419,10 +422,17 @@ export { holdEvents } from './automation.js';
  *                        reanchored: { from, to } when the first window moved the anchor
  *   nextWakeMs(now)   -> ms until the next advance (null when done or stopped)
  *   edit(model, now)  -> rebuild plan (EDIT_POLICY)
+ *   audition(hears, now) -> rebuild plan: from the safe horizon on only the notes `hears`
+ *                        (clipId, note, turn) is true for are scheduled, null for every note (W022).
+ *                        The model is not touched. `turn` is the loop pass counted since PLAY; it
+ *                        goes on through a loop or tempo edit, which starts `pass` anew
+ *   turnDue(now)      -> the `turn` whose notes an edit made now can still change
  *   stop(now)         -> stop plan (STOP_POLICY)
  *   playhead(now)     -> positionAt(anchor, now) (§94); playheadInto(now, out) into `out`
  *   getState()        -> { anchor, scheduledUntil, active, stopped, decisions }
- * opts: { sampleRate, baseTime, startPosition = 0, lookAheadS = TIMELINE_LOOKAHEAD_S, registry }
+ *                        playheadInto also writes `turn`
+ * opts: { sampleRate, baseTime, startPosition = 0, lookAheadS = TIMELINE_LOOKAHEAD_S, registry,
+ *         hears, turn = 0: the first pass's `turn` (a seek goes on in the pass it left) }
  */
 export function createTimelineScheduler(initialModel, opts = {}) {
   const sr = rateOf(opts.sampleRate);
@@ -441,9 +451,14 @@ export function createTimelineScheduler(initialModel, opts = {}) {
   const laneEvents = new Map(); // laneId -> scheduled events (in scheduling order)
   const decisions = [];
   let cache = new Map();
+  let audible = opts.hears || null;
+  let turns = opts.turn || 0; // passes of the anchors before this one, and of a run before a seek
+  const hears = (clipId, note, pass) => audible(clipId, note, turns + pass);
 
   const passCache = (k) => {
-    if (!cache.has(k)) cache.set(k, compilePass(model, anchor, k, { registry }));
+    if (!cache.has(k)) {
+      cache.set(k, compilePass(model, anchor, k, { registry, hears: audible && hears }));
+    }
     return cache.get(k);
   };
   const prune = (now) => {
@@ -572,6 +587,7 @@ export function createTimelineScheduler(initialModel, opts = {}) {
     model = nextModel;
     const go = pos && resumeAt(prevModel, model, anchor, pos);
     if (go && (!sameJson(l0, l1) || go.scale !== 1)) {
+      turns += pos.pass;
       anchor = createAnchor(model, { baseTime: pos.playing ? horizon : anchor.baseTime,
         startPosition: go.position, sampleRate: sr, generation: anchor.generation + 1, freeRun,
         resumed: pos.playing ? (0.5 * go.scale) / sr : 0 });
@@ -696,6 +712,16 @@ export function createTimelineScheduler(initialModel, opts = {}) {
     return plan;
   }
 
+  function turnDue(now) {
+    const pos = positionAt(anchor, safeHorizon(now, sr));
+    return turns + (pos ? pos.pass : 0);
+  }
+
+  function audition(next, now) {
+    audible = next;
+    return edit(model, now);
+  }
+
   /** STOP (§184): see STOP_POLICY. Returns the plan; the model is never touched. */
   function stop(now) {
     const at = stopTime(now, sr);
@@ -723,9 +749,15 @@ export function createTimelineScheduler(initialModel, opts = {}) {
     advance,
     nextWakeMs,
     edit,
+    audition,
+    turnDue,
     stop,
     playhead: (now) => positionAt(anchor, now),
-    playheadInto: (now, out) => positionInto(anchor, now, out),
+    playheadInto: (now, out) => {
+      if (!positionInto(anchor, now, out)) return null;
+      out.turn = turns + out.pass;
+      return out;
+    },
     getState: () => ({ anchor, scheduledUntil, active: [...active.values()], stopped,
       decisions: [...decisions], model }),
   });

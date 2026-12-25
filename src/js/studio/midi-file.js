@@ -2,9 +2,10 @@
 // the bytes are midi/smf.js, the drum numbers midi/gm-drums.js, the downloads and the dispatch
 // ui/studio/workspace/files.js. Nothing leaves the machine but the file the user saves.
 //
-//   exportMidi(model, { clipId = null }) -> { ok: true, name, bytes, notes: [sentence] }
+//   exportMidi(model, { clipId = null, song = null }) -> { ok: true, name, bytes, notes: [sentence] }
 //     | { ok: false, reason }
-//     clipId: that notes clip alone, from tick 0, type 0. Without it every notes clip of the
+//     clipId: that notes clip alone, from tick 0, type 0. song { clipIds, clipId, start }: the clips of a
+//     built-up loop (build-up.js songOf) as one track from its start. Without them every notes clip of the
 //     timeline at its place, one file track per Studio track, type 1.
 //   importMidi(model, bytes, { insert }) -> { ok: true, action, notes } |
 //     { ok: false, reason }   notes[0] says what was read, the rest what was not;   one BATCH: new tracks with one notes clip each. `insert(model)` ->
@@ -72,7 +73,7 @@ const inexact = (note) => `Bicí ${note} nemají přesnou obdobu.`;
  */
 export const importRefusal = (r) => (r.phase === undefined ? refused(`Do dokumentu se nevejde: nejvýš ${LIMITS.notesPerClip} not v klipu, ${LIMITS.notesPerDocument} celkem, ${LIMITS.tracks} stop, ${TIMELINE_MAX_S} s a ${LIMITS.maxBytes / 2 ** 20} MB.`) : r);
 
-export function exportMidi(model, { clipId } = {}) {
+export function exportMidi(model, { clipId, song } = {}) {
   const { tempo, timeSignature: meter } = model.transport;
   const tempoUs = Math.round(quarter(tempo, meter[1]));
   if (tempoUs >= 2 ** 24) return refused('Tempo je příliš pomalé.');
@@ -80,15 +81,18 @@ export function exportMidi(model, { clipId } = {}) {
   const said = new Set();
   // A clip may name its own target: a track with a drum clip and a melody is two file tracks.
   const parts = {};
+  const origin = song ? song.start * tempo / 60 : 0;
   for (const c of model.timeline.clips) {
-    if (c.kind !== 'notes' || (clipId && c.id !== clipId)) continue;
+    if (c.kind !== 'notes' || (clipId && c.id !== clipId)
+      || (song && !song.clipIds.includes(c.id))) continue;
     const t = model.timeline.tracks.find((x) => x.id === c.trackId);
     const drums = model.graph.nodes.some((x) => x.id === (c.target ?? t.target)
       && x.type === 'perc-voice');
-    const part = parts[t.id + drums] ??= { name: t.name, channel: drums ? GM_CHANNEL
+    const part = parts[song ? 'song' : t.id + drums] ??= { name: t.name, channel: drums ? GM_CHANNEL
       : Object.keys(parts).length % GM_CHANNEL, notes: [], endTick: 0 };
+    if (song && c.id === song.clipId) part.name = t.name; // the song's own track
     const { durationBeats: cutBeats, startBeats } = c.musical;
-    const tickOf = (beats) => Math.round((beats + (clipId ? 0 : startBeats)) * ticks);
+    const tickOf = (beats) => Math.round((beats + (clipId ? 0 : startBeats - origin)) * ticks);
     const cut = tickOf(cutBeats);
     part.endTick = Math.max(part.endTick, cut);
     if (c.payload.notes.some((x) => x.p < 1)) {
@@ -115,8 +119,8 @@ export function exportMidi(model, { clipId } = {}) {
   const files = Object.values(parts).filter((x) => x.notes.length);
   if (!files.length) return refused(EMPTY);
   for (const x of files) x.notes = strikes(x.notes, said);
-  return { ok: true, name: `${fileSlug(clipId ? files[0].name : model.metadata.title)}.mid`,
-    bytes: encodeSmf({ format: clipId ? 0 : 1, tempoUs, meter, tracks: files }),
+  return { ok: true, name: `${fileSlug(clipId || song ? files[0].name : model.metadata.title)}.mid`,
+    bytes: encodeSmf({ format: clipId || song ? 0 : 1, tempoUs, meter, tracks: files }),
     notes: [...said] };
 }
 

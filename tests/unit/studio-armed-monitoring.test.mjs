@@ -254,6 +254,6 @@ test('W021: armed is not playing: a document that loops shows no moving playhead
   assert.equal(s.transport.arm().ok, true);
   for (let i = 0; i < 20; i += 1) {
     s.fx.advance(0.1);
-    assert.deepEqual(s.transport.playhead(), { position: 0, pass: 0, playing: false });
+    assert.deepEqual(s.transport.playhead(), { position: 0, pass: 0, playing: false, turn: 0 });
   }
 });

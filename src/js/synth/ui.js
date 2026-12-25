@@ -692,7 +692,8 @@ export function createSynthUi({ get, setupAudio = () => {}, announce = () => {},
       return x && x.node ? knobHtml(cid, x.c, valueOf(x), null, panelTokens(host())) : '';
     },
     playhead: () => (get().transport ? get().transport.playheadInto(head) : null),
-    sink: () => ({ noteOn, noteOff }), exportMidi: (id) => cmp.studioExportMidi({ clipId: id }),
+    liveTransport: () => get().transport || null,
+    sink: () => ({ noteOn, noteOff }), exportMidi: (what) => cmp.studioExportMidi(what),
     openStudio: (id) => {
       handle().dispatch({ type: 'SELECTION_CHANGE', selection: { clips: [id] } });
       cmp.setWorkspace('studio');
@@ -799,7 +800,7 @@ export function createSynthUi({ get, setupAudio = () => {}, announce = () => {},
           strip.sync();
           ensurePanel();
           requestAnimationFrame(renderAll);
-        }
+        } else drums.wholeLoop();
       });
       this.$watch('theme', () => { if (this.workspace === 'synth') renderAll(); });
       window.addEventListener('resize', () => {

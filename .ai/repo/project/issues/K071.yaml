@@ -49,4 +49,25 @@ validation:
 evidence_required:
   - "verified"
 created_at: 2026-10-29
-updated_at: '2026-12-25'
+updated_at: 2026-12-25T19:33:10Z
+started_at: 2026-12-25T17:16:25Z
+started_event: sha256:51581882532474988532bf569615f839e08e910153d088f7987fea87fc3052f9
+verified_at: 2026-12-25T17:20:34Z
+verified_event: sha256:07231ee53a627b3d6b7f3a4fa2d21c2712b5909835598d895f0a6332f2ba16d4
+completed_at: 2026-12-25T17:24:19Z
+completed_event: sha256:fcd7f74511c78c8ff84896b29fee3353b2c56fc3756900a4bb9919aced1269b3
+evidence:
+  - covers: "verified"
+    type: test
+    command: "node --test tests/unit/drum-voices.test.mjs && node tests/browser/drums.cjs"
+    result: "K071 with K072 +1 470 B gzip, under 3 KB; every other criterion as re-checked 2026-11-18 (CI run 51793603257)"
+    artifact: "tests/unit/drum-voices.test.mjs"
+    commit: 16a60af0556d00bcac5dca4ed0ac4bc8372cb822
+    recorded_at: 2026-12-25T17:23:20Z
+  - covers: "verified"
+    type: artifact
+    command: "cat .ai/repo/reviews/522.yaml"
+    result: "verdict: merge; it names K071 (the work is on main in 7e77c8cd2)"
+    artifact: ".ai/repo/reviews/522.yaml"
+    commit: 16a60af0556d00bcac5dca4ed0ac4bc8372cb822
+    recorded_at: 2026-12-25T19:33:10Z

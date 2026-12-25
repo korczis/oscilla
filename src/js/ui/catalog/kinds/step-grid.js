@@ -19,7 +19,7 @@ const NOTE_OR_PARAM = ['CLIP_UPDATE', 'NODE_PARAM_SET'];
 
 export default defineKind({
   kind: 'step-grid',
-  version: 3,
+  version: 4,
   label: 'Kroková mřížka',
   docs: 'Upravuje klip not jako řady kroků: řada je číslo noty a zapnutý krok je nota na '
     + 'at = i × stepBeats; řada seznamového parametru upravuje jeden seznamový parametr uzlu.',
@@ -36,6 +36,8 @@ export default defineKind({
       default: 0.25 }),
     prop.integer('page', 'Stránka', { min: 0, max: 63, default: 0 }),
     prop.list('selection', 'Vybrané kroky', { min: 0, max: 63, minLength: 0, maxLength: 2,
+      default: [] }),
+    prop.list('quiet', 'Řady, které teď nehrají', { min: 0, max: 15, minLength: 0, maxLength: 16,
       default: [] }),
     prop.bool('disabled', 'Vypnuto', false),
   ],

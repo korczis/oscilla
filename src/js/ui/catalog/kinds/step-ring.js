@@ -11,7 +11,7 @@ const RING_EVENTS = stepEvents(['CLIP_UPDATE']).filter((e) => e.name !== 'value'
 
 export default defineKind({
   kind: 'step-ring',
-  version: 1,
+  version: 2,
   label: 'Kruh kroků',
   docs: 'Ukazuje a upravuje klip not jako kruh: krok leží na kruhu tam, kde zní, a údery jedné '
     + 'řady spojuje mnohoúhelník v její barvě. Upravuje vždy jednu, pojmenovanou řadu.',
@@ -24,6 +24,8 @@ export default defineKind({
       default: 0.25 }),
     prop.integer('beatsPerBar', 'Doby v taktu', { min: 1, max: 32, default: 4 }),
     prop.list('selection', 'Vybrané kroky', { min: 0, max: 63, minLength: 0, maxLength: 2,
+      default: [] }),
+    prop.list('quiet', 'Řady, které teď nehrají', { min: 0, max: 15, minLength: 0, maxLength: 16,
       default: [] }),
     prop.bool('disabled', 'Vypnuto', false),
   ],

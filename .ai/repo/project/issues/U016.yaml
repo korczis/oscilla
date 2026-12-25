@@ -35,4 +35,25 @@ validation:
 evidence_required:
   - "verified"
 created_at: '2026-10-30'
-updated_at: '2026-11-18'
+updated_at: 2026-12-25T19:35:58Z
+started_at: 2026-12-25T17:28:57Z
+started_event: sha256:f75779a9b477ca4f005f03d13c6089606439be915c93822f3246ebf834da49e4
+verified_at: 2026-12-25T17:32:51Z
+verified_event: sha256:774b102de34d06f3dceccb61d93708dd45cd067e338327153acdd77c22a17f46
+completed_at: 2026-12-25T17:41:31Z
+completed_event: sha256:6146e79a862eb6861f066e9255683bb69a74a93d2c214af0a70339ce1e92d3fa
+evidence:
+  - covers: "verified"
+    type: test
+    command: "node --test tests/unit/transport-glyphs.test.mjs && node tests/browser/sequencer.cjs"
+    result: "2/2, 0/2 on f7dca980^; the U016 check in three engines; 429.yaml names U016 (CI run 51793603257)"
+    artifact: "tests/unit/transport-glyphs.test.mjs"
+    commit: 16a60af0556d00bcac5dca4ed0ac4bc8372cb822
+    recorded_at: 2026-12-25T17:39:36Z
+  - covers: "verified"
+    type: artifact
+    command: "cat .ai/repo/reviews/429.yaml"
+    result: "verdict: merge; it names U016 (the work is on main in d51f9b2d7)"
+    artifact: ".ai/repo/reviews/429.yaml"
+    commit: 16a60af0556d00bcac5dca4ed0ac4bc8372cb822
+    recorded_at: 2026-12-25T19:35:58Z

@@ -84,7 +84,7 @@ test('one kind mechanism: every declared kind is a name of kinds.js KINDS, decla
 test('step-grid: a projection of the notes clip, one action per gesture, no steps clip', () => {
   // Version 2 (W008): the grid change, NOTES_GRID_SET, joined with the Studio's action.
   // Version 3 (W021): a hit moves and a lane rotates, by a drag and by keys.
-  assert.equal(stepGrid.version, 3);
+  assert.equal(stepGrid.version, 4); // 4: quiet lanes (W022)
   assert.deepEqual(stepGrid.events.find((e) => e.name === 'grid').emits, ['NOTES_GRID_SET']);
   assert.deepEqual([...stepGrid.state], ['studio.clip', 'notes']);
   for (const s of stepGrid.state) assert.ok(FACTS.sources.has(s), s);

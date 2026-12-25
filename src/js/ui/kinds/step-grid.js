@@ -50,6 +50,7 @@ const CELL = 'relative -ml-px h-11 w-11 shrink-0 border border-solid border-gray
 const CELL_OFF = 'bg-gray-50 dark:bg-gray-700';
 // What a gesture or a proposed shape would do, before it is written.
 const CELL_PREVIEW = 'ring-2 ring-inset ring-gray-900 dark:ring-white';
+const CELL_QUIET = 'opacity-40'; // a lane that waits for its part of the build-up (W022)
 const CELL_LIFTED = 'opacity-40';
 const CELL_BEAT = 'bg-gray-100 dark:bg-gray-800';
 const OFF_GRID = 'ml-2 rounded bg-yellow-50 px-1.5 py-0.5 text-xs font-medium text-yellow-800';
@@ -192,7 +193,7 @@ export function mountStepGrid(host, opts) {
         const focused = st.focus.lane === lane && stop === step;
         const proposed = lane === st.focus.lane && shape.includes(step);
         cells.push(`<div role="gridcell" class="${CELL} ${tone}${proposed ? ` ${CELL_PREVIEW}`
-          : ''}" data-lane="${lane}" `
+          : ''}${on && st.quiet.includes(lane) ? ` ${CELL_QUIET}` : ''}" data-lane="${lane}" `
           + `data-step="${step}" tabindex="${focused ? 0 : -1}" aria-selected="${lane
             === st.focus.lane && step >= a && step <= b}" aria-label="${esc(cellName(nameOf(lane),
             step, list ? v : on && v, list ? 'param-list' : 'notes', on))}">${list

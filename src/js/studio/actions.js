@@ -26,7 +26,8 @@
 // onto, label? } replaces the parameters of the nodes `onto` maps (patches.js patchParams: a
 // preset, K020 and K066), keeping every node and edge; `route` names the patch node the keys
 // then play (metadata.noteTarget, K066), which METADATA_SET { noteTarget } also sets;
-// METADATA_SET { synthAmounts } merges the Synth's remembered amount depths (review S10).
+// METADATA_SET { synthAmounts, buildUps } merges the Synth's amount depths and the clips'
+// build-ups (metadata.js, W022).
 // Tempo-linked clips (§90-§91, `clip.musical`): CLIP_ADD with timeBase 'tempo' (or startBeats /
 // durationBeats) creates one; CLIP_MOVE / CLIP_RESIZE keep it linked and re-derive its beats from
 // the new seconds; TRANSPORT_SET with a new tempo rescales every tempo-linked clip (absolute
@@ -70,6 +71,7 @@
 
 import { ID_PATTERN } from '../experiments/schema.js';
 import { clipTarget } from './clip-targets.js';
+import { buildUpCopied, clipsKept, metadataSet } from './metadata.js';
 import { canConnect, validateEdgeProps } from './ports.js';
 import { NODE_REGISTRY, playsNotes, projectParams, validateParamValue } from './registry.js';
 import {
@@ -143,7 +145,7 @@ const nodeName = (model, id) => {
   return n ? n.metadata.name : id;
 };
 const withGraph = (model, graph) => ({ ...model, graph: { ...model.graph, ...graph } });
-const withTimeline = (model, timeline) => ({ ...model,
+const withTimeline = (model, timeline) => clipsKept({ ...model,
   timeline: { ...model.timeline, ...timeline } });
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -715,28 +717,8 @@ const REDUCERS = {
       : 'Change transport' };
   },
 
-  METADATA_SET(model, a, ctx) {
-    const cur = model.metadata;
-    const { noteTarget: was, ...rest } = cur;
-    const target = a.noteTarget === undefined ? was : a.noteTarget || undefined;
-    // synthAmounts merges (the Synth's amount depths, schema.js; review S10 of src/js/synth)
-    const amounts = a.synthAmounts ? { ...cur.synthAmounts, ...a.synthAmounts }
-      : cur.synthAmounts;
-    const metadata = { ...rest, title: a.title ?? cur.title, notes: a.notes ?? cur.notes,
-      ...(target ? { noteTarget: target } : {}), ...(amounts ? { synthAmounts: amounts } : {}) };
-    if (metadata.title === cur.title && metadata.notes === cur.notes && target === was
-      && JSON.stringify(amounts) === JSON.stringify(cur.synthAmounts)) {
-      return { model, label: '' };
-    }
-    if (target === was) return { model: { ...model, metadata }, label: 'Změnit podrobnosti Studia' };
-    const n = target ? requireNode(model, target) : null;
-    if (n && !playsNotes(n.type, ctx.registry)) {
-      reject(`${n.metadata.name} nehraje noty: klávesy hrají uzel se schopností notes nebo `
-        + 'hits.');
-    }
-    return { model: { ...model, metadata },
-      label: n ? `Hrát ${n.metadata.name} z kláves` : 'Hrát panel Synthu z kláves' };
-  },
+  METADATA_SET: (model, a, ctx) => metadataSet(model, a, { reject,
+    nodeOf: (id) => requireNode(model, id), plays: (type) => playsNotes(type, ctx.registry) }),
 
   PASTE(model, a, ctx) {
     const r = pasteInto(model, a.clipboard, a.offset, ctx);
@@ -767,6 +749,7 @@ const REDUCERS = {
         trackId: place && place.trackId != null ? place.trackId : clip.trackId };
       copy = relink(copy, model.transport.tempo);
       next = withTimeline(next, { clips: [...next.timeline.clips, copy] });
+      next = buildUpCopied(next, id, copy.id);
       created.clips.push(copy.id);
     }
     const total = created.nodes.length + created.clips.length;

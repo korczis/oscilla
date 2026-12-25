@@ -52,6 +52,7 @@ import { ID_PATTERN, createChecker } from '../experiments/schema.js';
 import { BLOCK_SCHEMA, normalizeBlock } from '../sequencer/model.js';
 import { SAMPLE_RATE_LIMITS } from '../measurement/stimulus.js';
 import { clipTarget } from './clip-targets.js';
+import { buildUpsProblem } from './metadata.js';
 import { canConnect, describePort, validateEdgeProps } from './ports.js';
 import { NODE_REGISTRY, playsNotes, validateParamValue } from './registry.js';
 import { clipRules } from './timeline.js';
@@ -641,6 +642,9 @@ function validateRest(model, sink, registry = NODE_REGISTRY) {
     sink.error('invalid-metadata', `Synth amount depths must map at most ${AMOUNTS_MAX} amount `
       + 'ids to finite numbers.', { path: 'metadata.synthAmounts' });
   }
+  const ups = meta.buildUps === undefined ? null
+    : buildUpsProblem(meta.buildUps, new Set(model.timeline.clips.map((c) => c.id)));
+  if (ups) sink.error('invalid-metadata', ups, { path: 'metadata.buildUps' });
   if (typeof meta.notes !== 'string' || meta.notes.length > NOTES_MAX_CHARS) {
     sink.error('invalid-name', `Notes must be at most ${NOTES_MAX_CHARS} characters.`,
       { path: 'metadata.notes' });
@@ -870,7 +874,10 @@ function structure(c, doc, lim, registry) {
     }
   }
   if (doc.metadata !== undefined
-    && c.keys(doc.metadata, 'metadata', [], ['title', 'notes', 'noteTarget', 'synthAmounts'])) {
+    && c.keys(doc.metadata, 'metadata', [], ['title', 'notes', 'noteTarget', 'synthAmounts',
+      'buildUps'])) {
+    const ups = doc.metadata.buildUps === undefined ? null : buildUpsProblem(doc.metadata.buildUps);
+    if (ups) c.add('metadata.buildUps', ups);
     if (doc.metadata.synthAmounts !== undefined && !amountMapOk(doc.metadata.synthAmounts)) {
       c.add('metadata.synthAmounts', `must map at most ${AMOUNTS_MAX} amount ids to numbers`);
     }

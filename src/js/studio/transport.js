@@ -31,6 +31,15 @@
 //                                                'stop-audio' stops fast (8 ms)
 //   transport.playhead() -> { position, pass, playing }   from AudioContext.currentTime (§94)
 //   transport.playheadInto(out) -> out   the same into the caller's object, for a frame (W020)
+//                                with `turn`, the loop passes since PLAY
+//   transport.audition({ clipId, hears(note, turn) } | null)   W022: of the notes of clip
+//                                `clipId` only those `hears` is true for sound (a build-up); null:
+//                                all. From the next safe instant and in every later PLAY; the
+//                                document, its hash and an offline render are not touched. The
+//                                transport alone knows whether a clip is auditioned:
+//                                transport.auditioned -> its id or null; sync() ends it once the
+//                                clip is gone
+//                                transport.turnDue() -> the turn an edit made now still changes
 //   transport.arm() -> result                  K104: play the Synth panel live (live-notes.js
 //                                                liveModel: no timeline, no end); edits are
 //                                                admitted as while playing; PLAY promotes it
@@ -278,6 +287,7 @@ export function createStudioTransport({
   const unplayed = new Map(); // clip or lane id → { code, reason }
   const decisions = [];
   const warnings = []; // Diagnostics, owner 'transport'
+  let heard = null; // audition(): { clipId, hears }
   let scheduler = null;
   let model = null;
   let playing = false;
@@ -1514,6 +1524,8 @@ export function createStudioTransport({
   }
 
   function sync() {
+    // An audition ends with its clip (W022): an undo or a new clip with its id starts without it.
+    if (heard && !clipHeard()) audition(null);
     if (!playing) return { ok: true, synced: false };
     if (store.getRevision() === lastRevision) return { ok: true, synced: false };
     const result = trace.run(syncNow);
@@ -1620,7 +1632,7 @@ export function createStudioTransport({
     warnings.length = 0;
     playing = true;
     scheduler = createTimelineScheduler(m, { sampleRate: hooks.ctx.sampleRate, baseTime,
-      startPosition: pos, registry, lookAheadS, freeRun });
+      startPosition: pos, registry, lookAheadS, freeRun, hears });
     afterApply(fresh);
     emit('state', { playing: true });
     tick();
@@ -1771,12 +1783,22 @@ export function createStudioTransport({
     startPosition = pos;
     if (!playing) return playhead();
     clearTimer();
+    const { turn } = playhead();
     applyStop(scheduler.stop(ctxNow()));
     scheduler = createTimelineScheduler(model, { sampleRate: hooks.ctx.sampleRate,
-      baseTime: hooks.soon(), startPosition: pos, registry, lookAheadS });
+      baseTime: hooks.soon(), startPosition: pos, registry, lookAheadS, hears, turn });
     record({ key: null, decision: 'locate', position: pos });
     tick();
     return playhead();
+  }
+
+  const clipHeard = () => store.getModel().timeline.clips.some((c) => c.id === heard.clipId);
+  const hears = (clipId, note, turn) => !heard || clipId !== heard.clipId
+    || heard.hears(note, turn);
+  function audition(next) {
+    if (!heard && !next) return;
+    heard = next || null;
+    if (playing && scheduler) applyEdit(scheduler.audition(hears, ctxNow()));
   }
 
   function setLoop(patch = {}) {
@@ -1806,6 +1828,7 @@ export function createStudioTransport({
       out.ended = true;
     } else out.position = startPosition;
     out.pass = 0;
+    out.turn = 0;
     out.playing = false;
     return out;
   }
@@ -1932,6 +1955,11 @@ export function createStudioTransport({
     escape,
     playhead,
     playheadInto,
+    audition,
+    get auditioned() {
+      return heard && clipHeard() ? heard.clipId : null;
+    },
+    turnDue: () => (playing && scheduler ? scheduler.turnDue(ctxNow()) : 0),
     clockAnchor,
     debugInfo,
     debugRefuseNextPlay() {

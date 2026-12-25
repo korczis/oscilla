@@ -151,8 +151,28 @@ plays, a new tempo or length goes on from the same beat. Keys: arrows, Home, End
 hit, Alt+Shift+arrow turns the lane. The header holds tempo, swing and 1, 2 or 4 bars; a
 shortening that would lose notes is refused with its reason. Every edit is one undo. An empty tab
 offers an original pattern in one tap. The docked keyboard folds here; unfolded, it is found
-unfolded the next time. "Exportovat MIDI" downloads the loop
+unfolded the next time. "Exportovat MIDI smyčky" downloads the loop, and
+"Exportovat MIDI skladby" the song once there is one
 ([what a MIDI file holds](v31/user-guide.md#midi-files)).
+
+### The build-up
+
+"Hrát postupně" under the ring plays the loop by parts, so the lanes join one after another; the
+lanes that wait are faint and stay in the clip. Without an edit there is one lane more in each
+part (`src/js/studio/build-up.js`). A part starts by a tap or Enter: at the next loop while it
+plays, at Play while it is stopped; the last part goes on until Stop. "Upravit části" edits the
+chosen part: its lanes, 1 to 16 loops, its place, a new one, a copy, removal, up to 16 parts; on
+a part, Alt+arrows move it, + and - set its loops, Delete removes it. Every edit is one undo.
+
+- The parts belong to the clip: they are saved with the project, copied with the clip and removed
+  with it. **A project with an edited build-up needs a version of OSCILLA that has the build-up;
+  an older one refuses the file.** An untouched build-up writes nothing.
+- It is an audition: an export of sound from the Studio holds the whole loop. "Udělat z toho
+  skladbu" writes the parts as clips on a new timeline track, from the bar line after whatever is
+  there, and says where, with a link; that song is exported as it sounds, after what was there.
+- A lane with a probability is drawn anew in every bar of the song, as in every loop.
+- A seek while it plays stays in the part that plays.
+- Whether it is on, and the part that plays, are not saved. Leaving the tab plays the whole loop.
 
 ## Presets and links
 

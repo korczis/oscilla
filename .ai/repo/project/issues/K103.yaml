@@ -42,4 +42,25 @@ validation:
 evidence_required:
   - "verified"
 created_at: 2026-10-29
-updated_at: '2026-12-25'
+updated_at: 2026-12-25T19:34:52Z
+started_at: 2026-12-25T16:59:44Z
+started_event: sha256:e272f747a2316a32cce7842f32849bb9f1f06bc43fab6a8f3a92fa397d4cbddd
+verified_at: 2026-12-25T17:05:00Z
+verified_event: sha256:38c733929ee1de76ba570231a23b75935cb5dcf9e3e31740c983b785f573e709
+completed_at: 2026-12-25T17:11:34Z
+completed_event: sha256:8dcc9c9b7f4ee94090d940ec06badc6ee1cc4e664da84f741922d46a4874ae7a
+evidence:
+  - covers: "verified"
+    type: test
+    command: "node --test tests/unit/studio-trigger-fanout.test.mjs && node tests/browser/studio-trigger-gates.cjs"
+    result: "a Keys gate gates a contour and an envelope at each onset; tg-piano in three engines; +499 B gzip (CI run 51793603257)"
+    artifact: "tests/unit/studio-trigger-fanout.test.mjs"
+    commit: 16a60af0556d00bcac5dca4ed0ac4bc8372cb822
+    recorded_at: 2026-12-25T17:09:23Z
+  - covers: "verified"
+    type: artifact
+    command: "cat .ai/repo/reviews/515.yaml"
+    result: "verdict: merge; it names K103 (the work is on main in 81faf07a0)"
+    artifact: ".ai/repo/reviews/515.yaml"
+    commit: 16a60af0556d00bcac5dca4ed0ac4bc8372cb822
+    recorded_at: 2026-12-25T19:34:52Z

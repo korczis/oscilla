@@ -53,10 +53,26 @@
 //   rg-calm     prefers-reduced-motion: the hand stands on whole steps and no hit flashes
 //   rg-dock     the keyboard unfolded by the user is found unfolded on the way back to the tab,
 //               and leaving the tab gives back the state from before
-//   rg-midi     "Exportovat MIDI" downloads the clip as a type 0 file: the ring's hits at their
+//   rg-midi     "Exportovat MIDI smyčky" downloads the clip as a type 0 file: the ring's hits at their
 //               beats, on channel 10 with the General MIDI drum numbers, at the document's tempo;
 //               the document and its history stay as they were (K118)
-//   rg-axe      axe finds nothing in the Drums card in the dark and the light theme
+//   bu-play     W022: the build-up on, each lane first sounds in the loop pass of its part and none
+//               before (read from the transport's scheduled onsets); the lanes that wait are
+//               faint and said; the part that plays is marked; Play starts at the first part again
+//   bu-jump     a tap on a part queues it for the next pass (marked and said), Enter on it does the
+//               same, and it plays then; stopped, the tapped part is where Play begins
+//   bu-edit     every edit of the parts by a tap (a finger on the phone): lanes, loops, order, add,
+//               copy, remove, reset, each one entry, each undone exactly; the clip never changes
+//   bu-keys     arrows choose, Alt+arrow moves, + and - set the loops, Delete removes; the focus stays
+//   bu-voice    a row given another voice keeps its place in the parts, in one entry
+//   bu-leave    leaving the tab plays the whole loop again
+//   bu-redraw   a theme, and a sound knob let go, draw the card again and the part plays on; after a
+//               jump and a seek the same part sounds, and no lane of another
+//   bu-truth    the clip deleted while its build-up plays and undone, a new loop made, another project
+//               opened over it: the switch reads off and every lane sounds (review 748, B9)
+//   bu-song     'Udělat z toho skladbu': one entry; the Studio opens on it; the rendered WAV has the
+//               lanes joining (a kick alone, then the hats' band rises), and undo takes it all back
+//   rg-axe      axe finds nothing in the Drums card, the build-up's editor open, in both themes
 //   no-console-errors
 'use strict';
 
@@ -184,6 +200,34 @@ async function stroke(page, points, touch) {
     for (const p of pts.slice(1)) fire('pointermove', p);
     fire('pointerup', pts[pts.length - 1]);
   }, points);
+}
+
+/** The energy above about 6 kHz in each bar of a 16-bit WAV: hats have it, a kick has
+ *  none. `from`: where the first bar starts. */
+function hatBand(wav, from, bar) {
+  const channels = wav.readUInt16LE(22);
+  const rate = wav.readUInt32LE(24);
+  const bytes = wav.readUInt16LE(34) / 8;
+  let at = 12;
+  while (wav.toString('latin1', at, at + 4) !== 'data') at += 8 + wav.readUInt32LE(at + 4);
+  const start = at + 8;
+  const frames = Math.floor((wav.length - start) / (bytes * channels));
+  const value = (i) => wav.readIntLE(start + i * bytes * channels, bytes) / 2 ** (8 * bytes - 1);
+  // Four windows a bar, each the half beat where only a hat starts; the bar's reading is the
+  // second lowest of them, so one stray sample cannot stand for a hat.
+  const energy = [0, 1, 2].map(() => [0, 0, 0, 0]);
+  const half = bar / 8;
+  for (let i = 4; i < frames; i += 1) {
+    const t = i / rate - from;
+    if (t < 0) continue;
+    const k = Math.floor(t / bar);
+    const w = Math.floor((t - k * bar) / half);
+    if (k > 2 || w % 2 === 0) continue;
+    // A fourth difference: a high-pass that a kick's sweep does not pass.
+    const d = value(i) - 4 * value(i - 1) + 6 * value(i - 2) - 4 * value(i - 3) + value(i - 4);
+    energy[k][(w - 1) / 2] += d * d;
+  }
+  return energy.map((e) => Math.sqrt(e.sort((a, b) => a - b)[1] / (rate * half)));
 }
 
 // ------------------------------------------------------------------------------ checks
@@ -986,8 +1030,439 @@ function defineChecks() {
     ons, tempo: 6e7 / smf.tempo, name: dl.suggestedFilename() };
   });
 
-  def('rg-axe', async ({ page }) => {
+  // ---- W022, the build-up. Each lane of the four sounds once a beat or more, so a pass is heard.
+  const KIT = [60, 62, 66, 70].flatMap((note, i) => [0, 4, 8, 12].map((s) => hit(s + (i % 2) * 2,
+    note)));
+  const press = async (page, size, sel) => {
+    const b = page.locator(`[data-build-up] ${sel}`);
+    if (size.touch) await b.tap(); else await b.click();
+  };
+  const mode = async (page, size, on) => {
+    const b = page.locator('[data-build="on"]');
+    if ((await b.getAttribute('aria-checked')) !== String(on)) await press(page, size, '[data-build="on"]');
+  };
+  const partsNow = (page) => page.evaluate(() => [...document.querySelectorAll('[data-build-part]')]
+    .map((e) => ({ text: e.textContent, plays: e.getAttribute('aria-current') === 'step',
+      next: e.hasAttribute('data-queued'), chosen: e.getAttribute('aria-pressed') === 'true' })));
+  const setParts = (page, id, parts) => page.evaluate(({ cid, p }) => window.OSCILLA.studio.store
+    .dispatch({ type: 'METADATA_SET', buildUps: { [cid]: p } }), { cid: id, p: parts });
+  const ONES = [[60], [60, 62], [60, 62, 66], null].map((lanes) => ({ lanes, passes: 1 }));
+  /** Collects the onsets the transport schedules: first loop pass of each note, from now on. */
+  const listen = (page) => page.evaluate(() => {
+    clearInterval(window.buTimer);
+    const s = window.OSCILLA.studio;
+    window.buFirst = {};
+    window.buBase = null;
+    const bar = 240 / s.model.transport.tempo;
+    window.buTimer = setInterval(() => {
+      const d = s.transport.debugInfo();
+      if (!d.playing || d.armed) return;
+      window.buBase = d.baseTime;
+      for (const x of d.onsets) {
+        const pass = Math.floor((x.startTime - d.baseTime) / bar + 1e-3);
+        const was = window.buFirst[x.note];
+        if (was === undefined || pass < was) window.buFirst[x.note] = pass;
+      }
+    }, 10);
+  });
+  const first = (page) => page.evaluate(() => ({ ...window.buFirst }));
+  const playing = (page) => page.evaluate(() => {
+    const t = window.OSCILLA.studio.transport;
+    return !!(t && t.playhead().playing);
+  });
+  const play = async (page, on) => {
+    if ((await playing(page)) !== on) await page.locator('[data-drums-play]').click();
+    await until(async () => ((await playing(page)) === on ? true : null),
+      { ms: SOUND_MS, what: `the loop ${on ? 'plays' : 'stops'}` });
+  };
+  const tempo = (page, bpm) => page.evaluate((v) => {
+    const i = document.querySelector('[data-clip-tempo]');
+    i.value = String(v);
+    i.dispatchEvent(new Event('change', { bubbles: true }));
+  }, bpm);
+
+  def('bu-play', async ({ page, size }) => {
+    const id = await ready(page, KIT);
+    await setParts(page, id, ONES);
+    await tempo(page, 160);
+    const before = await model(page);
+    await mode(page, size, true);
+    const quiet = () => page.evaluate(() => ({
+      lanes: [...document.querySelectorAll('[data-ring-lane][data-quiet]')].map((e) => Number(
+        e.dataset.ringLane)),
+      said: [...document.querySelectorAll('[data-ring-lane][aria-description]')].length,
+      faint: new Set([...document.querySelectorAll('[data-ring-hit].opacity-25')].map((e) => e
+        .dataset.ringHit.split(':')[0])).size,
+      grid: document.querySelectorAll('[data-step-grid-surface] .opacity-40').length }));
+    const waiting = await quiet();
+    // The page itself writes down each part as it is marked: a pass is 1.5 s, which a slow
+    // runner's polls from outside can miss whole (review 748, B10).
+    await page.evaluate(() => {
+      window.buMarked = [];
+      window.buMarks = new MutationObserver((list) => {
+        for (const { target: t } of list) {
+          if (t.getAttribute('aria-current') !== 'step') continue;
+          const i = Number(t.dataset.buildPart);
+          if (window.buMarked.at(-1) !== i) window.buMarked.push(i);
+        }
+      });
+      window.buMarks.observe(document.querySelector('[data-build-parts]'),
+        { subtree: true, attributes: true, attributeFilter: ['aria-current'] });
+    });
+    await listen(page);
+    await play(page, true);
+    const all = await until(async () => {
+      const f = await first(page);
+      return f[70] !== undefined && await page.evaluate(() => window.buMarked.at(-1) === 3)
+        ? f : null;
+    }, { ms: END_MS, what: 'bu-play: the last lane has joined' });
+    const marked = await page.evaluate(() => {
+      window.buMarks.disconnect();
+      return window.buMarked;
+    });
+    const end = await quiet();
+    await play(page, false);
+    await listen(page);
+    await play(page, true);
+    const again = await until(async () => {
+      const f = await first(page);
+      return f[62] !== undefined ? f : null;
+    }, { ms: END_MS, what: 'bu-play: the second run starts at the first part' });
+    await play(page, false);
+    return { ok: JSON.stringify(all) === '{"60":0,"62":1,"66":2,"70":3}' && again[62] === 1
+      && again[60] === 0 && waiting.lanes.length === 3 && waiting.said === 3 && waiting.faint === 3
+      && waiting.grid > 0 && end.lanes.length === 0 && end.faint === 0 && end.grid === 0
+      && JSON.stringify(marked) === '[0,1,2,3]' && (await model(page)) === before, all, again,
+    waiting, end, marked };
+  });
+
+  def('bu-jump', async ({ page, size }) => {
+    const id = await ready(page, KIT);
+    await setParts(page, id, ONES.map((p) => ({ ...p, passes: 16 })));
+    await mode(page, size, true);
+    await press(page, size, '[data-build="restart"]');
+    await listen(page);
+    await play(page, true);
+    await until(async () => ((await partsNow(page))[0].plays ? true : null),
+      { ms: SOUND_MS, what: 'bu-jump: the first part plays' });
+    await press(page, size, '[data-build-part="2"]');
+    const queued = (await partsNow(page))[2];
+    const landed = await until(async () => {
+      const f = await first(page);
+      return (await partsNow(page))[2].plays && f[66] !== undefined ? f : null;
+    }, { ms: END_MS, what: 'bu-jump: the tapped part plays from the next pass' });
+    await page.locator('[data-build-part="2"]').focus();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await until(async () => ((await partsNow(page))[3].plays ? true : null),
+      { ms: END_MS, what: 'bu-jump: Enter does the same' });
+    await play(page, false);
+    await press(page, size, '[data-build-part="1"]');
+    const cued = (await partsNow(page))[1];
+    await listen(page);
+    await play(page, true);
+    await until(async () => ((await partsNow(page))[1].plays ? true : null),
+      { ms: SOUND_MS, what: 'bu-jump: Play begins at the part tapped while stopped' });
+    const from = await first(page);
+    await play(page, false);
+    return { ok: queued.next && !queued.plays && /další/.test(queued.text) && landed[60] === 0
+      && landed[66] >= 1 && landed[70] === undefined && cued.next && from[66] === undefined,
+    queued, landed, cued, from };
+  });
+
+  /** Runs `edit`, then proves one entry, exact undo and redo, and the same clip. */
+  async function oneEdit(page, id, edit) {
+    const before = await model(page);
+    const depth = await undoDepth(page);
+    const clip = JSON.stringify(await notesOf(page, id));
+    await edit();
+    await until(async () => ((await model(page)) !== before ? true : null),
+      { ms: NOTE_MS, what: 'the part is edited' });
+    const after = await model(page);
+    const entries = (await undoDepth(page)) - depth;
+    await undo(page);
+    const exact = (await model(page)) === before;
+    await page.evaluate(() => window.OSCILLA.studio.store.redo());
+    const parts = await page.evaluate((cid) => (window.OSCILLA.studio.model.metadata.buildUps
+      || {})[cid] || null, id);
+    return { ok: entries === 1 && exact && (await model(page)) === after
+      && JSON.stringify(await notesOf(page, id)) === clip, parts };
+  }
+  const shape = (r) => (r.parts || []).map((p) => `${p.lanes ? p.lanes.join('.') : '*'}x${p.passes}`)
+    .join(' ');
+
+  def('bu-edit', async ({ page, size }) => {
+    const id = await ready(page, KIT);
+    await setParts(page, id, null);
+    await mode(page, size, true);
+    if ((await page.locator('[data-build="edit"]').getAttribute('aria-expanded')) !== 'true') {
+      await press(page, size, '[data-build="edit"]');
+    }
+    await press(page, size, '[data-build-part="1"]');
+    const got = [];
+    let ok = true;
+    for (const [sel, want] of [
+      ['[data-build="more"]', '60x2 60.62x3 60.62.66x2 *x2'],
+      ['[data-build="fewer"]', '60x2 60.62x2 60.62.66x2 *x2'],
+      ['[data-build-lane="70"]', '60x2 60.62.70x2 60.62.66x2 *x2'],
+      ['[data-build="later"]', '60x2 60.62.66x2 60.62.70x2 *x2'],
+      ['[data-build="earlier"]', '60x2 60.62.70x2 60.62.66x2 *x2'],
+      ['[data-build="copy"]', '60x2 60.62.70x2 60.62.70x2 60.62.66x2 *x2'],
+      ['[data-build="add"]', '60x2 60.62.70x2 60.62.70x2 *x2 60.62.66x2 *x2'],
+      ['[data-build="remove"]', '60x2 60.62.70x2 60.62.70x2 60.62.66x2 *x2'],
+      ['[data-build="reset"]', '']]) {
+      const r = await oneEdit(page, id, () => press(page, size, sel));
+      got.push(`${sel} ${shape(r)}`);
+      ok = ok && r.ok && shape(r) === want;
+    }
+    const small = await page.evaluate(() => [...document.querySelectorAll('[data-build-up] button')]
+      .map((b) => b.getBoundingClientRect()).filter((r) => r.width < 44 || r.height < 44).length);
+    return { ok: ok && small === 0 && (await partsNow(page)).length === 4, got, small };
+  });
+
+  def('bu-keys', async ({ page, size }) => {
+    const id = await ready(page, KIT);
+    await setParts(page, id, ONES);
+    await mode(page, size, true);
+    await page.locator('[data-build-parts] [tabindex="0"]').focus();
+    const at = () => page.evaluate(() => document.activeElement.dataset.buildPart ?? null);
+    const seenAt = [];
+    for (const k of ['Home', 'ArrowRight', 'End', 'ArrowLeft']) {
+      await page.keyboard.press(k);
+      seenAt.push(await at());
+    }
+    const got = [];
+    let ok = true;
+    for (const [key, want, where] of [['Alt+ArrowLeft', '60x1 60.62.66x1 60.62x1 *x1', '1'],
+      ['+', '60x1 60.62.66x2 60.62x1 *x1', '1'], ['-', '60x1 60.62.66x1 60.62x1 *x1', '1'],
+      ['Delete', '60x1 60.62x1 *x1', '1']]) {
+      const r = await oneEdit(page, id, () => page.keyboard.press(key));
+      got.push(`${key} ${shape(r)} @${await at()}`);
+      ok = ok && r.ok && shape(r) === want && (await at()) === where;
+    }
+    return { ok: ok && seenAt.join() === '0,1,3,2', seenAt, got };
+  });
+
+  def('bu-voice', async ({ page }) => {
+    const id = await ready(page, KIT);
+    await setParts(page, id, ONES);
+    const depth = await undoDepth(page);
+    const before = await model(page);
+    await page.locator('[data-drum-voice="1"]').selectOption('tomLow');
+    const parts = await page.evaluate((cid) => window.OSCILLA.studio.model.metadata.buildUps[cid]
+      .map((p) => (p.lanes || ['*']).join('.')).join(' '), id);
+    const entries = (await undoDepth(page)) - depth;
+    await undo(page);
+    const exact = (await model(page)) === before;
+    await page.locator('[data-drum-voice="1"]').selectOption('snare');
+    return { ok: parts === '60 60.64 60.64.66 *' && entries === 1 && exact, parts, entries };
+  });
+
+  def('bu-leave', async ({ page, size }) => {
+    const id = await ready(page, KIT);
+    await setParts(page, id, [{ lanes: [60], passes: 16 }, { lanes: null, passes: 1 }]);
+    await mode(page, size, true);
+    await press(page, size, '[data-build="restart"]');
+    await listen(page);
+    await play(page, true);
+    await until(async () => ((await first(page))[60] === 0 ? true : null),
+      { ms: SOUND_MS, what: 'bu-leave: the first part plays' });
+    const alone = Object.keys(await first(page)).join();
+    await page.evaluate(() => window.OSCILLA.app.setWorkspace('playground'));
+    const whole2 = await until(async () => {
+      const f = await first(page);
+      return f[62] !== undefined && f[70] !== undefined ? Object.keys(f).join() : null;
+    }, { ms: END_MS, what: 'bu-leave: every lane sounds once the tab is left' });
+    await page.evaluate(() => {
+      window.OSCILLA.studio.transport.stop();
+      window.OSCILLA.app.setWorkspace('synth');
+    });
+    const off = await until(() => page.evaluate(() => {
+      const b = document.querySelector('[data-build="on"]');
+      return b ? b.getAttribute('aria-checked') : null;
+    }), { ms: UI_MS, what: 'bu-leave: the tab is back' });
+    return { ok: alone === '60' && off === 'false', alone, whole: whole2, off };
+  });
+
+  def('bu-redraw', async ({ page, size }) => {
+    const id = await ready(page, KIT);
+    await setParts(page, id, [{ lanes: [60], passes: 16 }, { lanes: [60, 62], passes: 16 },
+      { lanes: null, passes: 1 }]);
+    await mode(page, size, true);
+    await press(page, size, '[data-build="restart"]');
+    await listen(page);
+    await play(page, true);
+    const at = async (i, what) => until(async () => ((await partsNow(page))[i].plays ? true : null),
+      { ms: END_MS, what });
+    await at(0, 'bu-redraw: the first part plays');
+    // B1: the theme and a sound knob let go draw the whole card again.
+    const card = () => page.evaluate(() => {
+      const c = document.querySelector('[data-build-up]');
+      const drawn = !!c && c !== window.buCard;
+      window.buCard = c;
+      return drawn;
+    });
+    await card();
+    await page.evaluate(() => { const a = window.OSCILLA.app; a.setTheme
+      ? a.setTheme(a.theme === 'dark' ? 'light' : 'dark')
+      : (a.theme = a.theme === 'dark' ? 'light' : 'dark'); });
+    await until(async () => ((await card()) ? true : null),
+      { ms: UI_MS, what: 'bu-redraw: the theme draws the card again' });
+    const theme = { plays: (await partsNow(page))[0].plays, on: await page
+      .locator('[data-build="on"]').getAttribute('aria-checked') };
+    const knob = page.locator('[data-drums-knobs] [data-knob]').first();
+    await knob.scrollIntoViewIfNeeded();
+    const k = await knob.boundingBox();
+    await page.mouse.move(k.x + k.width / 2, k.y + k.height / 3);
+    await page.mouse.down();
+    await page.mouse.move(k.x + k.width / 2, k.y + k.height / 3 - 30, { steps: 5 });
+    await page.mouse.up();
+    await until(async () => ((await card()) ? true : null),
+      { ms: UI_MS, what: 'bu-redraw: the knob let go draws the card again' });
+    const heard = Object.keys(await first(page)).join();
+    // B6: a jump, then a seek: the part goes on, no lane of another is heard.
+    await press(page, size, '[data-build-part="1"]');
+    await at(1, 'bu-redraw: the tapped part plays');
+    await listen(page);
+    await page.evaluate(() => window.OSCILLA.studio.transport.locate(0.5));
+    const seek = await until(async () => {
+      const f = await first(page);
+      return f[60] !== undefined && f[62] !== undefined && (await playing(page))
+        ? { heard: Object.keys(f).join(), plays: (await partsNow(page))[1].plays } : null;
+    }, { ms: END_MS, what: 'bu-redraw: the part sounds after the seek' });
+    await play(page, false);
+    return { ok: theme.plays && theme.on === 'true' && heard === '60' && seek.plays
+      && seek.heard === '60,62', theme, heard, seek };
+  });
+
+  // B9: whatever happens to the clip, the project and the card while it plays, what the switch
+  // says is what sounds. The same property over random sequences: unit/build-up-owner.test.mjs.
+  def('bu-truth', async ({ page, size }) => {
+    await ready(page, KIT);
+    const says = () => page.evaluate(() => {
+      const on = document.querySelector('[data-build="on"]');
+      return on ? on.getAttribute('aria-checked') : 'none';
+    });
+    /** The lanes that sound from now on, once `lanes` of them do. */
+    const sounds = async (lanes, what) => {
+      await listen(page);
+      await play(page, true);
+      await until(async () => (Object.keys(await first(page)).length >= lanes || null),
+        { ms: END_MS, what: `bu-truth: ${what}` });
+      return Object.keys(await first(page)).join();
+    };
+    const parts = [{ lanes: [60], passes: 16 }, { lanes: null, passes: 1 }];
+    const start = async () => {
+      // From a stop: a part takes over at the next pass, so a loop still playing would be heard.
+      await play(page, false);
+      const cid = await page.evaluate(() => window.OSCILLA.studio.model.timeline.clips
+        .find((c) => c.kind === 'notes').id);
+      await setParts(page, cid, parts);
+      await mode(page, size, true);
+      await press(page, size, '[data-build="restart"]');
+      return { cid, on: await says(), sound: await sounds(1, 'the first part plays') };
+    };
+    const seen = {};
+    const a = await start();
+    const remove = () => page.evaluate((cid) => window.OSCILLA.studio.store
+      .dispatch({ type: 'CLIP_REMOVE', clipId: cid }), a.cid);
+    // The clip deleted while it plays, and back by one undo under the same id: its build-up ended
+    // with it. A new loop has an id of its own, so only this one can meet a filter left behind.
+    await remove();
+    await until(async () => ((await says()) === 'none' ? true : null),
+      { ms: UI_MS, what: 'bu-truth: the clip is gone' });
+    await page.evaluate(() => window.OSCILLA.studio.store.undo());
+    await until(async () => ((await says()) !== 'none' ? true : null),
+      { ms: UI_MS, what: 'bu-truth: the clip is back' });
+    const kit = new Set(KIT.map((n) => n.note)).size;
+    seen.back = { on: await says(), all: (await sounds(kit, 'every lane of the clip'))
+      .split(',').length === kit };
+    // Deleted again, and a new loop made by its button.
+    await remove();
+    await page.locator('[data-drums-starter]')[size.touch ? 'tap' : 'click']();
+    await until(async () => ((await says()) !== 'none' ? true : null),
+      { ms: UI_MS, what: 'bu-truth: the new loop is shown' });
+    const lanes = await page.evaluate(() => new Set(window.OSCILLA.studio.model.timeline.clips
+      .find((c) => c.kind === 'notes').payload.notes.map((n) => n.note)).size);
+    seen.fresh = { on: await says(), all: (await sounds(lanes, 'every lane of the new loop'))
+      .split(',').length === lanes };
+    // Another project over the one whose build-up plays; its clip has the same id.
+    const b = await start();
+    const file = await page.evaluate(() => JSON.stringify(window.OSCILLA.studio.model));
+    await page.evaluate((text) => window.OSCILLA.app.studioImportText(text), file);
+    await until(async () => ((await says()) !== 'none' ? true : null),
+      { ms: UI_MS, what: 'bu-truth: the opened project is shown' });
+    seen.opened = { on: await says(), all: (await sounds(lanes, 'every lane of the project'))
+      .split(',').length === lanes };
+    await play(page, false);
+    return { ok: [a, b].every((x) => x.on === 'true' && x.sound === '60')
+      && [seen.back, seen.fresh, seen.opened].every((x) => x.on === 'false' && x.all), a, b, seen };
+  });
+
+  def('bu-song', async ({ page, size }) => {
+    const id = await ready(page, [0, 4, 8, 12].flatMap((s) => [hit(s), hit(s + 2, 66)]));
+    await setParts(page, id, [{ lanes: [60], passes: 2 }, { lanes: null, passes: 1 }]);
+    await mode(page, size, true);
+    if ((await page.locator('[data-build="edit"]').getAttribute('aria-expanded')) !== 'true') {
+      await press(page, size, '[data-build="edit"]');
+    }
+    const note = await page.locator('[data-build-edit]').textContent();
+    const loopSays = await page.locator('[data-osc="synth.drums.midi"]').textContent();
+    // Opening the Studio fits its graph's view, which is no history entry.
+    const withoutView = async () => JSON.stringify({ ...JSON.parse(await model(page)), view: null });
+    const before = await withoutView();
+    const depth = await undoDepth(page);
+    const was = await page.evaluate(() => window.OSCILLA.studio.model.timeline.clips);
+    await press(page, size, '[data-build="song"]');
+    const said2 = await page.locator('[data-build-song]').textContent();
+    const m = await page.evaluate(() => window.OSCILLA.studio.model.timeline);
+    const entries = (await undoDepth(page)) - depth;
+    // The render of the Studio itself: the file a user gets. The hats' band, bar by bar.
+    const [file] = await Promise.all([page.waitForEvent('download', { timeout: CHECK_MS }),
+      page.evaluate(() => { window.OSCILLA.app.studioRenderWav(); })]);
+    const wav = fs.readFileSync(await file.path());
+    const midi = page.locator('[data-osc="synth.drums.midi"]');
+    const says = [loopSays, await midi.textContent()];
+    const [mid] = await Promise.all([page.waitForEvent('download', { timeout: UI_MS }),
+      midi[size.touch ? 'tap' : 'click']()]);
+    const ons = readSmf(fs.readFileSync(await mid.path())).ons;
+    const bright = hatBand(wav, m.loop.start, (m.loop.end - m.loop.start) / 3);
+    await press(page, size, '[data-build="open"]');
+    const opened = await until(() => page.evaluate(() => {
+      const c = document.querySelector('[data-clip-id][aria-current="true"]');
+      return window.OSCILLA.app.workspace === 'studio' && c
+        ? { clips: window.OSCILLA.studio.store.getSelection().clips, shown: c.dataset.clipId } : null;
+    }), { ms: UI_MS, what: 'bu-song: the Studio opens on the song' });
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const added = m.clips.filter((c) => !was.some((x) => x.id === c.id));
+    const mine = added.find((c) => c.id === opened.clips[0]);
+    await page.evaluate(() => window.OSCILLA.app.setWorkspace('synth'));
+    await page.locator('[data-build="back"]').waitFor({ timeout: UI_MS });
+    await undo(page);
+    const gone = await until(async () => ((await page.locator('[data-build-song] p').count()) === 0
+      ? true : null), { ms: UI_MS, what: 'bu-song: undo takes the song and its line back' });
+    const inBars = m.loop.start / await page.evaluate(() => 240 / window.OSCILLA.studio.model
+      .transport.tempo);
+    const facts = { one: entries === 1, clips: added.length === 3, markers: m.markers.length === 2,
+      kept: was.every((c) => m.clips.some((x) => same(x, c))),
+      after: added.every((c) => c.start >= m.loop.start), onBar: Math.abs(inBars - Math.round(inBars)) < 1e-6,
+      note: /obsahuje celou smyčku/.test(note),
+      told: /stopa Gradace, od taktu \d+\. Smyčka Studia ji hraje/.test(said2),
+      // The file is the song (B3): three bars, the hats (42) from the third.
+      midi: says.join() === 'Exportovat MIDI smyčky,Exportovat MIDI skladby'
+        && ons.filter((o) => o[2] === 36).length === 12
+        && Math.min(...ons.filter((o) => o[2] === 42).map((o) => o[0])) === 8.5,
+      render: Math.max(bright[0], bright[1]) < bright[2] / 10,
+      opened: !!mine && opened.shown === mine.id, undone: !!gone && (await withoutView()) === before };
+    return { ok: Object.values(facts).every(Boolean), facts, said2, bright, opened };
+  });
+
+  def('rg-axe', async ({ page, size }) => {
     await ready(page, [hit(0, 60, { vel: 1 }), hit(0, 62), hit(4, 62), hit(6, 66), hit(10, 70)]);
+    await mode(page, size, true);
+    if (!(await page.locator('[data-build="song"]').count())) {
+      await press(page, size, '[data-build="edit"]');
+    }
     await page.addScriptTag({ path: require.resolve('axe-core/axe.min.js') });
     const found = {};
     for (const theme of ['dark', 'light']) {

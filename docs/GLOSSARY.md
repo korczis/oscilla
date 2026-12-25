@@ -17,6 +17,10 @@ timeline and the compact Studio widget on the Playground.
 **Synth.** The workspace with the semi-modular mono voice and the docked keys (`docs/synth.md`):
 a projection of the Studio document, its modules Studio nodes and its cables Studio edges.
 
+**Build-up.** A drum loop played in parts, each a set of its lanes for a number of loops, so the
+lanes join one after another; an audition over the one clip until it is made a song of clips on
+the timeline (`docs/synth.md` "The build-up").
+
 **Step ring.** The notes clip drawn as a circle, one step after another clockwise from the top
 (`src/js/ui/kinds/step-ring.js`, `docs/synth.md` "Drums"); the **step grid** is the same clip in
 rows. A **lane** is one note number of the clip, on the drums one voice. A step is **due** when the

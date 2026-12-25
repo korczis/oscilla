@@ -27,7 +27,8 @@
 //                 parameters, edges and their properties, tracks (id, kind, target), clips,
 //                 automation, loop, transport. studioHash covers exactly this.
 //   PRESENTATION  authored but not executed: node positions and names, track names, markers,
-//                 metadata (title, notes, the keys' noteTarget, the Synth's synthAmounts).
+//                 metadata (title, notes, the keys' noteTarget, the Synth's synthAmounts, the
+//                 clips' buildUps, metadata.js).
 //                 Undoable and part of the saved document, excluded from the hash.
 //   VIEW          pan, zoom, timeline scale and scroll (in the model, so they can persist
 //                 locally), plus selection and hover (store-only, never serialized). Neither
@@ -52,6 +53,7 @@ import { BLOCK_SCHEMA, DEFAULT_TEMPO_BPM, MAX_TEMPO_BPM, MIN_TEMPO_BPM, defaultP
   from '../sequencer/model.js';
 import { CLIP_KINDS } from './nodes/common.js';
 import { EDGE_PROPERTY_FIELDS, canConnect, defaultEdgeProps } from './ports.js';
+import { clipsKept, normalBuildUps } from './metadata.js';
 import { sortNotes } from './notes.js';
 import { NODE_REGISTRY, projectParams } from './registry.js';
 
@@ -437,7 +439,8 @@ export function normalizeStudio(json, { registry = NODE_REGISTRY } = {}) {
     },
     metadata: { title: str(meta.title) || DEFAULT_TITLE, notes: str(meta.notes),
       ...(str(meta.noteTarget) ? { noteTarget: meta.noteTarget } : {}),
-      ...(isAmountMap(meta.synthAmounts) ? { synthAmounts: { ...meta.synthAmounts } } : {}) },
+      ...(isAmountMap(meta.synthAmounts) ? { synthAmounts: { ...meta.synthAmounts } } : {}),
+      ...(normalBuildUps(meta.buildUps) ? { buildUps: meta.buildUps } : {}) },
   };
 }
 
@@ -687,13 +690,13 @@ export function withoutNodes(model, ids) {
   const gone = new Set(ids);
   const t = model.timeline;
   const { noteTarget, ...meta } = model.metadata;
-  return { ...model, metadata: gone.has(noteTarget) ? meta : model.metadata,
+  return clipsKept({ ...model, metadata: gone.has(noteTarget) ? meta : model.metadata,
     graph: { ...model.graph, nodes: model.graph.nodes.filter((n) => !gone.has(n.id)),
       edges: model.graph.edges.filter((e) => !gone.has(e.from.node) && !gone.has(e.to.node)) },
     timeline: { ...t,
       tracks: t.tracks.map((x) => (gone.has(x.target) ? { ...x, target: null } : x)),
       clips: t.clips.filter((c) => !gone.has(c.target)),
-      automation: t.automation.filter((l) => !gone.has(l.target.node)) } };
+      automation: t.automation.filter((l) => !gone.has(l.target.node)) } });
 }
 
 /** Block types a pattern clip may carry (the sequencer's, §84). */

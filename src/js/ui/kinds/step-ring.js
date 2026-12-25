@@ -46,7 +46,7 @@ const HIT_MAX = 11;
 const STACK = 1.45; // a step with hits of several lanes is larger, so each one shows
 const HIT_SHARE = 0.44; // of the distance between two steps, so neighbours never touch
 
-const LANE = 'inline-flex h-11 min-w-0 items-center gap-2 rounded-lg border border-solid '
+const LANE = 'group inline-flex h-11 min-w-0 items-center gap-2 rounded-lg border border-solid '
   + 'border-gray-300 bg-white px-2 text-left text-xs font-medium leading-tight md:text-sm '
   + 'focus:outline-none '
   + 'focus-visible:ring-2 focus-visible:ring-primary-300 aria-pressed:border-gray-900 '
@@ -75,9 +75,10 @@ const HUB = 'fill-gray-900 dark:fill-white';
 // Every hit has a rim: the card's colour, which parts the hits stacked on one step, or the ink of
 // an accent (the grid draws the same rim).
 const OTHER = ' group-focus-within/ring:opacity-75'; // quieter only while the ring is edited
+const QUIET = 'opacity-25'; // a lane that waits for its part of the build-up (W022)
 const PLAIN_RIM = 'stroke-white dark:stroke-gray-800';
 const ACCENT_RIM = 'stroke-gray-900 dark:stroke-white';
-const TEXT = Object.freeze({ lanes: 'Řada, kterou kruh upravuje' });
+const TEXT = Object.freeze({ lanes: 'Řada, kterou kruh upravuje', quiet: 'teď nehraje' });
 
 const fix = (v) => Math.round(v * 100) / 100;
 const circle = (p, r, cls, more = '') => `<circle cx="${fix(p.x)}" cy="${fix(p.y)}" r="${fix(r)}" `
@@ -153,7 +154,8 @@ export function mountStepRing(host, opts) {
       return on.length ? `<path d="${lanePath(on, RADIUS)}" stroke-linejoin="round" `
         + `fill-opacity="${edited ? 0.12 : 0.05}" stroke-width="${edited ? 4 : 2}" `
         + `stroke-opacity="${edited ? 1 : 0.65}" data-ring-shape="${lane}" `
-        + `class="${laneTone(lane).fill} ${laneTone(lane).stroke}"/>` : '';
+        + `class="${laneTone(lane).fill} ${laneTone(lane).stroke}`
+        + `${st.quiet.includes(lane) ? ` ${QUIET}` : ''}"/>` : '';
     }).join('');
   }
 
@@ -167,14 +169,16 @@ export function mountStepRing(host, opts) {
       if (!on.length) return '';
       const at = pointAt(starts[step], RADIUS);
       const mark = ` data-ring-due="${step}"`;
-      return circle(at, outer * 2, `${HALO} ${laneTone(on[0]).fill}`, mark)
+      const loud = on.find((lane) => !st.quiet.includes(lane)); // only what sounds flashes
+      return (loud === undefined ? '' : circle(at, outer * 2,
+        `${HALO} ${laneTone(loud).fill}`, mark))
         + stackRadii(on.length, on.length > 1 ? outer * STACK : outer).map((r, i) => {
           const rim = st.cells[on[i]][step].vel >= ACCENT_VEL ? ACCENT_RIM : PLAIN_RIM;
           return circle(at, r, `${laneTone(on[i]).fill} ${rim}`
-            + `${on[i] === st.focus.lane ? '' : OTHER}`,
+            + `${st.quiet.includes(on[i]) ? ` ${QUIET}` : on[i] === st.focus.lane ? '' : OTHER}`,
           ` stroke-width="1.5" data-ring-hit="${on[i]}:${step}"`);
         }).join('')
-        + circle(at, outer * 0.6, GLOW, mark);
+        + (loud === undefined ? '' : circle(at, outer * 0.6, GLOW, mark));
     }).join('');
   }
 
@@ -213,19 +217,23 @@ export function mountStepRing(host, opts) {
         ' stroke-width="1.5"')).join(''));
   }
 
-  let said = ''; // the edited lane and whether the ring is off, as last written
+  let said = ''; // the edited lane, whether the ring is off and the quiet lanes, as last written
   function lanesRow(st) {
     const names = st.lanes.map((_, i) => model.nameOf(i));
-    const now = `${st.focus.lane} ${!!st.disabled}`;
+    const now = `${st.focus.lane} ${!!st.disabled} ${st.quiet}`;
     const drawn = write('lanes', names.map((name, i) => `<button type="button" class="${LANE} `
       + `${laneTone(i).text}" data-ring-lane="${i}"><span aria-hidden="true" class="h-3 w-3 `
-      + `shrink-0 rounded-full ${laneTone(i).cell}"></span><span>${esc(name)}`
-      + '</span></button>').join(''));
+      + `shrink-0 rounded-full group-data-[quiet]:opacity-25 ${laneTone(i).cell}"></span>`
+      + `<span>${esc(name)}</span></button>`).join(''));
     if (!drawn && now === said) return;
     said = now;
     lanesEl.querySelectorAll('[data-ring-lane]').forEach((el) => {
       el.setAttribute('aria-pressed', String(Number(el.dataset.ringLane) === st.focus.lane));
       el.disabled = st.disabled;
+      const quiet = st.quiet.includes(Number(el.dataset.ringLane));
+      el.toggleAttribute('data-quiet', quiet);
+      if (quiet) el.setAttribute('aria-description', TEXT.quiet);
+      else el.removeAttribute('aria-description');
     });
     grid.setAttribute('aria-disabled', String(!!st.disabled));
   }

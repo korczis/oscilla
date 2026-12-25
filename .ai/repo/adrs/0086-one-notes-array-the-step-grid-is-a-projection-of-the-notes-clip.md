@@ -108,3 +108,15 @@ note with the named seeded generator, the live-edit boundary, the note limits an
 the `NOTES_GRID_SET` action with its modes. A second pass (b0) settled the ratchet (`r`) and
 the slide as note fields and re-scoped K068 onto this model; the velocity scale is K149's 0-1
 form, scaled at delivery. Accepting it is the owner's act.
+
+### 2026-12-25: a build-up is an audition over the notes, saved beside them (W022)
+
+A loop can play as a row of parts, each a set of lanes for a number of loop passes. Decision 1
+holds: the notes stay the one array and no part copies or mutes one. The parts are document
+metadata (`metadata.buildUps`, by clip id; `src/js/studio/metadata.js`), outside the studio hash,
+because they change neither the notes nor a render: the transport's scheduler takes a filter over
+whole notes by loop pass (`audition`), and only the live playback has one. They were first planned
+as session state. They are saved because everything on the surface is editable and an arrangement
+that a closed page loses is not an edit. The cost: a version without the field refuses a project
+that has one, as it refuses any unknown field. To hear a build-up in an export it is made a song:
+ordinary notes clips on the timeline, one per loop.

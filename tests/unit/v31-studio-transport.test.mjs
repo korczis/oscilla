@@ -962,7 +962,7 @@ test('Basic Synth: STOP releases everything, holds automation, leaves the model;
     // The model is untouched; the playhead returns to where playback started (§184).
     assert.equal(s.store.getRevision(), revision);
     assert.equal(s.store.getModel(), model);
-    assert.deepEqual(s.transport.playhead(), { position: 0, pass: 0, playing: false });
+    assert.deepEqual(s.transport.playhead(), { position: 0, pass: 0, playing: false, turn: 0 });
     // PLAY → STOP → PLAY repeats without growth.
     for (let i = 0; i < 3; i++) {
       ok(s.transport.start());
@@ -1631,3 +1631,28 @@ test('W020: playheadInto fills the caller\'s object with exactly what playhead()
   }
   assert.ok(out.position > 0);
 });
+
+test('B6 (W022) a seek while it plays goes on in the loop pass it left: `turn` never falls back',
+  () => {
+    const s = setup();
+    dispatch(s, { type: 'LOOP_SET', enabled: true, start: 0, end: 3 });
+    ok(s.transport.start({ position: 0 }));
+    const asked = [];
+    s.transport.audition((clipId, note, turn) => { asked.push(turn); return true; });
+    s.fx.advance(7);
+    const { turn } = s.transport.playhead();
+    assert.equal(turn, 2);
+    assert.equal(s.transport.turnDue(), 2);
+    asked.length = 0;
+    s.transport.locate(1);
+    const waiting = s.transport.playhead();
+    assert.deepEqual([waiting.playing, waiting.turn, s.transport.playing], [false, 2, true],
+      'the moment before the new run sounds is no stop');
+    s.fx.advance(0.5);
+    assert.deepEqual([s.transport.playhead().playing, s.transport.playhead().turn], [true, 2]);
+    s.fx.advance(2);
+    assert.equal(s.transport.playhead().turn, 3, 'the next pass is the next turn');
+    assert.ok(asked.every((t) => t >= 2), `${asked}`);
+    s.transport.stop();
+    assert.equal(s.transport.turnDue(), 0);
+  });
