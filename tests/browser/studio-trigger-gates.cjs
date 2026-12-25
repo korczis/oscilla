@@ -21,6 +21,8 @@
 //   tg-live     linked and real-time, armed and stopped: the Keys Gate clocks a Step Modulator
 //               whose Trigger gates the Envelope; QWERTY A opens that Envelope (its contour
 //               rises above 0.5) and its key-up releases it (below 0.1)
+//   tg-piano    the same relay from the Synth workspace's on-screen piano: a key of it held by the
+//               pointer opens the Envelope and letting it go releases it; one Keys gate
 //   tg-clip     linked, scheduled: a gate clip on the Keys node's track, looped, played by Play:
 //               the same relay opens the Envelope while the timeline plays and the clip's end
 //               releases it (below 0.1) while it still plays; census 0 after Stop
@@ -319,6 +321,37 @@ function defineChecks() {
     const armed = await page.evaluate(() => !!window.OSCILLA.studio.transport.armed);
     await stopAndCensus(page, 'tg-live: after stop the census is 0');
     return { ok: open > 0.5 && held === true && closed && armed, open, held, armed };
+  });
+
+  def('tg-piano', async ({ page }) => {
+    const r = await relay(page);
+    await page.evaluate(() => window.OSCILLA.app.setWorkspace('synth'));
+    const box = await until(async () => {
+      const b = await page.locator('[data-osc="keyboard.keys"]').boundingBox();
+      return b && b.height > 40 && b.y >= 0 && b.y + b.height <= VIEWPORT.height ? b : null;
+    }, { ms: UI_MS, what: 'tg-piano: the on-screen piano is in view' });
+    const at = { x: box.x + box.width * 0.06, y: box.y + box.height * 0.85 };
+    await until(() => page.evaluate((q) => {
+      const el = document.elementFromPoint(q.x, q.y);
+      return !!(el && el.closest('[data-osc="keyboard.keys"]'));
+    }, at), { ms: UI_MS, what: 'tg-piano: the key under the pointer is the piano\'s' });
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    const open = await until(async () => {
+      const v = await contour(page, r.env);
+      return v !== null && v > 0.5 ? v : null;
+    }, { ms: SOUND_MS, what: 'tg-piano: a piano key opens the Envelope through the Step relay' });
+    const held = await page.evaluate((k) => {
+      const s = window.OSCILLA.studio.runtime.debugInfo().notes.find((x) => x.id === k);
+      return s ? s.gate : null;
+    }, r.keys);
+    await page.mouse.up();
+    const closed = await until(async () => {
+      const v = await contour(page, r.env);
+      return v !== null && v < 0.1 ? true : null;
+    }, { ms: SOUND_MS, what: 'tg-piano: letting the key go releases the relayed gate' });
+    await stopAndCensus(page, 'tg-piano: after stop the census is 0');
+    return { ok: open > 0.5 && held === true && closed, open, held };
   });
 
   def('tg-clip', async ({ page }) => {

@@ -42,6 +42,7 @@ import {
 } from '../../../src/js/studio/adapters/instrument.js';
 import { RENDER_QUANTUM, SAFE_NYQUIST_FACTOR } from '../../../src/js/core/constants.js';
 import { ENVELOPE_FLOOR } from '../../../src/js/audio/envelope.js';
+import { createTransportCommands } from '../../../src/js/ui/studio/transport-commands.js';
 import * as drums from './instrument-dsp-drums.js';
 
 /** The rates the renders request; every figure reads the rendered buffer's own sampleRate. */
@@ -386,6 +387,29 @@ async function swingGrid({ sampleRate, tempo, swing }) {
     interval: (even[even.length - 1].got - even[0].got) / (even.length - 1) };
 }
 
+/**
+ * Tap tempo: four taps `gapMs` apart through the shipped Tap command on a document at 90 BPM,
+ * then a render at the tempo the taps set. -> { sampleRate, before, tempo, entries (undo),
+ *    unset (the tempo after three taps), rows (onsets at beats 0, 1 and 2, at that tempo),
+ *    interval (frames per beat, measured) }
+ */
+async function tapTempo({ sampleRate, gapMs = 500 }) {
+  const notes = [0, 1, 2].map((at) => ({ at, note: 60, len: 0.5, vel: 0.8 }));
+  const { store } = notesDocument({ tempo: 90, notes });
+  const before = store.getModel().transport.tempo;
+  const commands = createTransportCommands({ store, announce: () => {},
+    transport: { playing: false, playhead: () => ({ position: 0 }) } });
+  const depth = store.debugInfo().undoDepth;
+  for (let i = 0; i < 3; i++) commands.tap(1000 + i * gapMs);
+  const unset = store.getModel().transport.tempo;
+  commands.tap(1000 + 3 * gapMs);
+  const { tempo } = store.getModel().transport;
+  const r = await renderNotes({ sampleRate, tempo, notes });
+  return { sampleRate: r.sampleRate, before, unset, tempo,
+    entries: store.debugInfo().undoDepth - depth, rows: against(r, [0, 1, 2]),
+    interval: (r.onsets[2] - r.onsets[0]) / 2 };
+}
+
 /** r 3: three onsets inside one note. */
 async function ratchet({ sampleRate }) {
   const r = await renderNotes({ sampleRate, notes: [{ at: 1, note: 64, len: 0.75, vel: 0.8,
@@ -637,7 +661,7 @@ function censusDone() {
     noteRecords: C.transport.debugInfo().noteCount, keysLeft: keys.length };
 }
 
-window.K = { RATES, track, glide, clampHz, midiHz, swingGrid, ratchet, slide, chance, svsSteps,
+window.K = { RATES, track, glide, clampHz, midiHz, swingGrid, tapTempo, ratchet, slide, chance, svsSteps,
   dadsr, lfoSync, lfoKeySync, lfoMorph,
   censusStart, censusNow, censusStop, censusDone, drumKick: drums.kickSweep,
   drumDecays: drums.decays, drumChoke: drums.choke, drumVelocity: drums.velocity,

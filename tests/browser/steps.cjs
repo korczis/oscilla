@@ -11,13 +11,15 @@
 //
 // Checks:
 //   st-linked    linked: the Synth workspace's panel (its Keys node) takes a notes clip with a
-//                grid on an event track in the Studio timeline (one undo entry each); Play in
+//                grid on an event track in the Studio timeline (one undo entry each; the track is
+//                the Synth's step strip's own, so both workspaces show the clip); Play in
 //                the Studio plays it on the panel: the Keys node's gate onsets advance in the
 //                runtime debugInfo and the engine sounds; with the Synth workspace shown the
-//                same transport keeps playing the panel (onsets still advance) and its playhead
-//                keeps advancing, the same transport.playhead() read from both workspaces. The
-//                Synth workspace has no playhead of its own: the check reads the shared
-//                transport's position from both, and names that gap in its result
+//                same transport keeps playing the panel (onsets still advance) into the next loop
+//                pass. K252: the playhead each workspace SHOWS, the current step of the clip's
+//                grid in the Studio Inspector and then of the Synth's step strip, is read in a
+//                frame after the page's own frame loop and equals the step of
+//                transport.playhead() at that moment, over four distinct steps in each
 //   st-realtime  real-time: the playing step index the transport reports (debugInfo().steps)
 //                follows transport.playhead() through at least four distinct steps; a tempo
 //                typed into the tempo spinbutton while playing changes the onset interval the
@@ -117,8 +119,9 @@ function addSteps(page) {
       return r;
     };
     must(s.store.dispatch({ type: 'TRANSPORT_SET', tempo: 120 }), 'tempo');
-    const track = must(s.store.dispatch({ type: 'TRACK_ADD', kind: 'event', target: keys }),
-      'track').created.tracks[0];
+    // The Synth's step strip shows the notes clip of this track (synth/step-strip.js stripOf).
+    const track = must(s.store.dispatch({ type: 'TRACK_ADD', id: 'synth-steps', kind: 'event',
+      target: keys }), 'track').created.tracks[0];
     const d1 = s.store.debugInfo().undoDepth;
     const notes = Array.from({ length: 16 }, (_, i) => ({ at: i * 0.25, note: 57 + (i % 4) * 3,
       len: 0.15, vel: i % 4 === 0 ? 1 : 0.6 }));
@@ -155,6 +158,39 @@ async function onsetsAfter(page, keys, after, count, what) {
     return n >= count ? st : null;
   }, { ms: SOUND_MS, what });
 }
+/**
+ * The playhead a workspace shows against the transport's: the current step of the step grid in
+ * `root`, sampled in an animation frame requested while the page is idle (so it runs after the
+ * frame loop's own callback of that frame), with the step under transport.playhead() then. A
+ * sample within EDGE_S of a step boundary is left out: the clock may pass it between the two
+ * reads. -> once `count` distinct steps agreed; a sample that differs throws.
+ */
+const EDGE_S = 0.02;
+async function shownFollows(page, root, clipId, count, what) {
+  const seen = new Set();
+  await until(async () => {
+    const x = await page.evaluate(({ sel, id }) => new Promise((done) => {
+      requestAnimationFrame(() => {
+        const s = window.OSCILLA.studio;
+        const c = s.model.timeline.clips.find((q) => q.id === id);
+        const per = c.payload.grid.stepBeats * 60 / s.model.transport.tempo;
+        const ph = s.transport.playhead();
+        const at = (ph.position - c.start) / per;
+        const el = document.querySelector(`${sel} [role="gridcell"][aria-current="step"]`);
+        done({ playing: ph.playing, step: Math.floor(at + 1e-9),
+          edge: Math.min(at % 1, 1 - (at % 1)) * per,
+          shown: el && el.getClientRects().length ? Number(el.dataset.step) : null });
+      });
+    }), { sel: root, id: clipId });
+    if (!x.playing || x.edge < EDGE_S || (x.shown === null && !seen.size)) return false;
+    if (x.shown !== x.step) {
+      throw new Error(`${what}: shows step ${x.shown}, the transport is on step ${x.step}`);
+    }
+    seen.add(x.step);
+    return seen.size >= count;
+  }, { ms: SOUND_MS, what, every: 30 });
+  return [...seen];
+}
 const clock = (page) => page.evaluate(() => window.OSCILLA.engine.ctx.currentTime);
 async function stopAndCensus(page, what) {
   await page.evaluate(() => window.OSCILLA.app.studioStop());
@@ -187,8 +223,14 @@ function defineChecks() {
       loudest = Math.max(loudest, await rmsDb(page));
       return loudest > -50;
     }, { ms: SOUND_MS, what: 'st-linked: the panel sounds (analyser RMS above -50 dB)' });
+    await page.evaluate((id) => window.OSCILLA.studio.store.dispatch({ type: 'SELECTION_CHANGE',
+      selection: { clips: [id] } }), s.clipId);
+    const studioShows = await shownFollows(page, '[data-osc="studio.inspector"]', s.clipId, 4,
+      'st-linked: the Studio shows the transport\'s step');
     const studioHead = await page.evaluate(() => window.OSCILLA.studio.transport.playhead());
     await showSynth(page);
+    const synthShows = await shownFollows(page, '[data-osc="synth.steps"]', s.clipId, 4,
+      'st-linked: the Synth\'s step strip shows the transport\'s step');
     const t1 = await clock(page);
     const inSynth = await onsetsAfter(page, s.keys, t1, 3,
       'st-linked: with the Synth workspace shown, the same transport plays the panel on');
@@ -202,7 +244,7 @@ function defineChecks() {
     return { ok: d1 === d0 + 1 && d2 === d1 + 1 && !!inStudio && loudest > -50 && !!inSynth
       && playingInSynth && !!synthHead && !!census,
     undo: [d0, d1, d2], loudestDb: Number(loudest.toFixed(1)), studioHead, synthHead,
-    gap: 'the Synth workspace shows no playhead of its own; both read transport.playhead()' };
+    studioShows, synthShows };
   });
 
   def('st-realtime', async ({ page }) => {

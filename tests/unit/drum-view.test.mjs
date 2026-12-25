@@ -89,6 +89,32 @@ test('toggling step i of a row gains or loses exactly that note, one CLIP_UPDATE
   assert.equal(actionsSent.length, 3);
 });
 
+test('undo and redo of a step edit and of a voice change restore the exact serialized model', () => {
+  const { st, clip } = kit();
+  const grid = createStepGrid({ mode: 'notes', lanes: lanesOf(DRUM_ROWS), clipId: clip().id,
+    payload: clip().payload, steps: 16, stepBeats: SB, pageSteps: 16,
+    commit: (a) => {
+      const r = st.dispatch(a);
+      grid.set({ payload: clip().payload });
+      return r.ok ? true : { refused: r.reason };
+    } });
+  const text = () => schema.serializeStudio(st.getModel());
+  const states = [text()];
+  grid.key('Enter'); // the kick on step 1
+  states.push(text());
+  ok(st.dispatch(voiceChange(clip(), DRUM_ROWS, 0, 'tomLow').action));
+  states.push(text());
+  assert.equal(new Set(states).size, 3, 'each edit changes the document');
+  for (const want of [states[1], states[0]]) {
+    st.undo();
+    assert.equal(text(), want, 'undo');
+  }
+  for (const want of [states[1], states[2]]) {
+    st.redo();
+    assert.equal(text(), want, 'redo');
+  }
+});
+
 test('a voice change rewrites only that lane\'s notes in one CLIP_UPDATE', () => {
   const { st, clip } = kit();
   const notes = [{ at: 0, note: 60, len: SB, vel: 0.7 }, { at: SB, note: 62, len: SB, vel: 0.7 },
