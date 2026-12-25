@@ -167,8 +167,8 @@ a part, Alt+arrows move it, + and - set its loops, Delete removes it. Every edit
   with it. **A project with an edited build-up needs a version of OSCILLA that has the build-up;
   an older one refuses the file.** An untouched build-up writes nothing.
 - It is an audition: an export of sound from the Studio holds the whole loop. "Udělat z toho
-  skladbu" writes the parts as clips on a new timeline track, after whatever is there, and says
-  where, with a link; that song is exported as it sounds.
+  skladbu" writes the parts as clips on a new timeline track, from the bar line after whatever is
+  there, and says where, with a link; that song is exported as it sounds, after what was there.
 - Whether it is on, and the part that plays, are not saved. Leaving the tab plays the whole loop.
 
 ## Presets and links
