@@ -68,7 +68,7 @@
 //   bu-leave    leaving the tab plays the whole loop again
 //   bu-redraw   a theme, and a sound knob let go, draw the card again and the part plays on; after a
 //               jump and a seek the same part sounds, and no lane of another
-//   bu-truth    the clip deleted while its build-up plays and a new loop made, and another project
+//   bu-truth    the clip deleted while its build-up plays and undone, a new loop made, another project
 //               opened over it: the switch reads off and every lane sounds (review 748, B9)
 //   bu-song     'Udělat z toho skladbu': one entry; the Studio opens on it; the rendered WAV has the
 //               lanes joining (a kick alone, then the hats' band rises), and undo takes it all back
@@ -1361,10 +1361,22 @@ function defineChecks() {
       return { cid, on: await says(), sound: await sounds(1, 'the first part plays') };
     };
     const seen = {};
-    // The clip deleted while it plays and a new loop made by its button.
     const a = await start();
-    await page.evaluate((cid) => window.OSCILLA.studio.store
+    const remove = () => page.evaluate((cid) => window.OSCILLA.studio.store
       .dispatch({ type: 'CLIP_REMOVE', clipId: cid }), a.cid);
+    // The clip deleted while it plays, and back by one undo under the same id: its build-up ended
+    // with it. A new loop has an id of its own, so only this one can meet a filter left behind.
+    await remove();
+    await until(async () => ((await says()) === 'none' ? true : null),
+      { ms: UI_MS, what: 'bu-truth: the clip is gone' });
+    await page.evaluate(() => window.OSCILLA.studio.store.undo());
+    await until(async () => ((await says()) !== 'none' ? true : null),
+      { ms: UI_MS, what: 'bu-truth: the clip is back' });
+    const kit = new Set(KIT.map((n) => n.note)).size;
+    seen.back = { on: await says(), all: (await sounds(kit, 'every lane of the clip'))
+      .split(',').length === kit };
+    // Deleted again, and a new loop made by its button.
+    await remove();
     await page.locator('[data-drums-starter]')[size.touch ? 'tap' : 'click']();
     await until(async () => ((await says()) !== 'none' ? true : null),
       { ms: UI_MS, what: 'bu-truth: the new loop is shown' });
@@ -1382,7 +1394,7 @@ function defineChecks() {
       .split(',').length === lanes };
     await play(page, false);
     return { ok: [a, b].every((x) => x.on === 'true' && x.sound === '60')
-      && [seen.fresh, seen.opened].every((x) => x.on === 'false' && x.all), a, b, seen };
+      && [seen.back, seen.fresh, seen.opened].every((x) => x.on === 'false' && x.all), a, b, seen };
   });
 
   def('bu-song', async ({ page, size }) => {

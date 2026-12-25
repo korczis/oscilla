@@ -20,6 +20,7 @@ import { createStudioTransport } from '../../src/js/studio/transport.js';
 import { STARTER, drumClipOf, newDrumClip } from '../../src/js/synth/drums.js';
 import { bindBuildUp, buildUpState } from '../../src/js/synth/view/build-up.js';
 import { createStoreHandle } from '../../src/js/ui/studio/workspace.js';
+import { createWorkspaceDocument } from '../../src/js/ui/studio/workspace/document.js';
 import { createFakeAudioEnv } from './sequencer-fake-audio.mjs';
 
 const BAR_S = 1; // one bar at 240 BPM
@@ -73,6 +74,8 @@ function page() {
   assert.ok(engine.init());
   const transport = createStudioTransport({ engine, store: handle,
     runtime: createStudioRuntime({ engine }) });
+  const doc = createWorkspaceDocument({ handle, transport }, {},
+    { stopStudio: (o) => transport.stop(o) });
   const perc = () => handle.getModel().graph.nodes.find((n) => n.type === 'perc-voice');
   const clip = () => (perc() ? drumClipOf(handle.getModel(), perc().id) : null);
   const loud = () => [...new Set(clip().payload.notes.map((n) => n.note))].sort((a, b) => a - b);
@@ -110,12 +113,8 @@ function page() {
     isOn: () => !!card && card.root.querySelector('[data-build="on"]')
       .getAttribute('aria-checked') === 'true',
     show(v) { shown = v; mount(); },
-    /** Another project: workspace/document.js openDocument, stopped first. */
-    open() {
-      if (transport.playing) transport.stop({ fast: true });
-      transport.audition(null);
-      handle.replace(project(), 'import');
-    },
+    /** Another project, as the workspace opens it. */
+    open: () => doc.ops.openDocument(project(), { reason: 'import' }),
     tick: () => { if (card) card.view.tick(transport.playhead()); } };
 }
 
