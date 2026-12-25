@@ -692,7 +692,8 @@ export function createSynthUi({ get, setupAudio = () => {}, announce = () => {},
       return x && x.node ? knobHtml(cid, x.c, valueOf(x), null, panelTokens(host())) : '';
     },
     playhead: () => (get().transport ? get().transport.playheadInto(head) : null),
-    sink: () => ({ noteOn, noteOff }), openStudio: (id) => {
+    sink: () => ({ noteOn, noteOff }), exportMidi: (id) => cmp.studioExportMidi({ clipId: id }),
+    openStudio: (id) => {
       handle().dispatch({ type: 'SELECTION_CHANGE', selection: { clips: [id] } });
       cmp.setWorkspace('studio');
     } });

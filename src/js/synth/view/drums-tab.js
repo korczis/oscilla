@@ -25,7 +25,7 @@
 // one history entry. It is drawn again on every store update; a drag redraws only its knob.
 //
 //   createDrumsTab({ nodes, model, dispatch, say, transport, playhead, sink, openStudio, tab,
-//     knob(cid) -> html }) -> { html(), mount(), update() -> updated in place, destroy() }
+//     exportMidi(clipId), knob(cid) -> html }) -> { html(), mount(), update() -> updated in place, destroy() }
 
 import { claimWhileShown } from '../../midi/dock-yield.js';
 import { DRUM_ROWS, DRUM_VOICES, STARTER, drumClipOf, lanesOf, namesOf, newDrumClip, rowsOf,
@@ -59,6 +59,7 @@ const LOOP = 'mb-2 flex flex-col gap-2 px-2 sm:px-0 2xl:flex-row 2xl:flex-wrap 2
 const NARROW = '(max-width: 767.98px)';
 const TEXT = Object.freeze({
   title: 'BICÍ', grid: 'Bicí kroky', ring: 'Bicí kroky v kruhu', open: 'Otevřít ve Studiu',
+  midi: 'Exportovat MIDI',
   pads: 'Pady', voice: (name) => `Zvuk řady ${name}`, sound: 'ZVUK ŘADY',
   soundPick: 'Upravit zvuk řady', noKit: 'Tento dokument Studia nemá '
     + 'perkusní engine panelu.', empty: 'Bicí ještě nemají klip: vytvořte smyčku kroků na '
@@ -67,7 +68,7 @@ const TEXT = Object.freeze({
 const PAD_VELOCITY = 100;
 
 export function createDrumsTab({ nodes, model, dispatch, say, transport, playhead, sink,
-  openStudio, tab, knob = () => '' }) {
+  openStudio, exportMidi, tab, knob = () => '' }) {
   let m = null; // { root, editor, clipId, view } while the editor is mounted
   let rows = null; // the row order of this page (view state)
   let sound = null; // the row voice the sound editor shows: the focused lane's
@@ -89,7 +90,7 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
       + 'sm:mx-0 sm:p-3" data-drums="" aria-labelledby="synth-drums-title"><div class="flex '
       + 'items-center justify-between px-2 sm:px-0"><h3 id="synth-drums-title" class="text-sm '
       + `font-bold tracking-widest text-gray-900 dark:text-white">${TEXT.title}</h3>`
-      + '<div data-drums-head=""></div></div><div data-drums-body="" class="mt-2"></div></section>';
+      + '<div data-drums-head="" class="flex flex-wrap justify-end gap-2"></div></div><div data-drums-body="" class="mt-2"></div></section>';
   }
 
   const isPlaying = () => {
@@ -103,7 +104,9 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
       + `${recordSwitchHtml(RECORD_BUTTON)}`;
   }
   const openHtml = () => `<button type="button" class="${BUTTON}" data-drums-open="" `
-    + `data-osc="synth.drums.studio" data-osc-link="open-in">${TEXT.open}</button>`;
+    + `data-osc="synth.drums.studio" data-osc-link="open-in">${TEXT.open}</button>`
+    + `<button type="button" class="${BUTTON}" data-drums-midi="" `
+    + `data-osc="synth.drums.midi">${TEXT.midi}</button>`;
 
   function padsHtml() {
     return `<h4 class="mt-3 text-xs font-bold tracking-widest text-gray-900 dark:text-white">`
@@ -247,6 +250,7 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, playhea
     // Play and Stop are timeline-play.js's (bound in mount).
     head.addEventListener('click', (e) => {
       if (e.target.closest('[data-drums-open]') && m) openStudio(m.clipId);
+      if (e.target.closest('[data-drums-midi]') && m) exportMidi(m.clipId);
     });
     body.addEventListener('change', (e) => {
       const pick = e.target.closest('[data-drums-sound]');

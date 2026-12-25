@@ -53,6 +53,9 @@
 //   rg-calm     prefers-reduced-motion: the hand stands on whole steps and no hit flashes
 //   rg-dock     the keyboard unfolded by the user is found unfolded on the way back to the tab,
 //               and leaving the tab gives back the state from before
+//   rg-midi     "Exportovat MIDI" downloads the clip as a type 0 file: the ring's hits at their
+//               beats, on channel 10 with the General MIDI drum numbers, at the document's tempo;
+//               the document and its history stay as they were (K118)
 //   rg-axe      axe finds nothing in the Drums card in the dark and the light theme
 //   no-console-errors
 'use strict';
@@ -63,6 +66,7 @@ const { pathToFileURL } = require('node:url');
 const suite = require('./lib/suite.cjs');
 const { serveDist } = require('./lib/serve.cjs');
 const { until, bounded } = require('./lib/wait.cjs');
+const { readSmf } = require('./lib/smf.cjs');
 
 const argv = process.argv.slice(2);
 const arg = (name, fallback) => {
@@ -962,6 +966,24 @@ function defineChecks() {
     await page.locator(handle).click();
     await is('false', 'and folds again');
     return { ok: back === 'true' };
+  });
+
+  def('rg-midi', async ({ page, size }) => {
+    await ready(page, [hit(0), hit(4), hit(10), hit(2, 66), hit(14, 66)]);
+    const before = await model(page);
+    const depth = await undoDepth(page);
+    const [dl] = await Promise.all([page.waitForEvent('download', { timeout: UI_MS }),
+      page.locator('[data-osc="synth.drums.midi"]')[size.touch ? 'tap' : 'click']()]);
+    const smf = readSmf(fs.readFileSync(await dl.path()));
+    const tempo = await page.evaluate(() => window.OSCILLA.studio.model.transport.tempo);
+    // Channel 10, the General MIDI bass drum (36) and closed hi-hat (42), at the ring's steps.
+    const ons = smf.ons.map((o) => o.join(':')).sort();
+    const want = [[0, 36], [1, 36], [2.5, 36], [0.5, 42], [3.5, 42]].map(([at, n]) => `${at}:10:${n}`)
+      .sort();
+    return { ok: smf.format === 0 && ons.join() === want.join()
+      && Math.abs(6e7 / smf.tempo - tempo) < 0.01 && /\.mid$/.test(dl.suggestedFilename())
+      && (await model(page)) === before && (await undoDepth(page)) === depth,
+    ons, tempo: 6e7 / smf.tempo, name: dl.suggestedFilename() };
   });
 
   def('rg-axe', async ({ page }) => {

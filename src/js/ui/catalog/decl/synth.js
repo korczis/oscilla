@@ -62,6 +62,16 @@ export default [
     in: 'synth-view',
   }),
   defineComponent({
+    id: 'synth.drums.midi',
+    kind: 'action',
+    label: 'Exportovat MIDI',
+    docs: 'Stáhne smyčku karty Bicí jako soubor MIDI, který začíná prvním krokem.',
+    state: { none: 'čte klip karty Bicí a nic v něm nemění' },
+    effect: { command: 'stáhnout klip karty Bicí jako soubor MIDI' },
+    in: 'synth-view',
+    related: ['studio.inspector.midi'],
+  }),
+  defineComponent({
     id: 'synth.copy-link',
     kind: 'action',
     label: 'Kopírovat odkaz',

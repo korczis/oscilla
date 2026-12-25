@@ -151,7 +151,8 @@ plays, a new tempo or length goes on from the same beat. Keys: arrows, Home, End
 hit, Alt+Shift+arrow turns the lane. The header holds tempo, swing and 1, 2 or 4 bars; a
 shortening that would lose notes is refused with its reason. Every edit is one undo. An empty tab
 offers an original pattern in one tap. The docked keyboard folds here; unfolded, it is found
-unfolded the next time.
+unfolded the next time. "Exportovat MIDI" downloads the loop
+([what a MIDI file holds](v31/user-guide.md#midi-files)).
 
 ## Presets and links
 

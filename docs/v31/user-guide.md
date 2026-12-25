@@ -293,7 +293,8 @@ Notes go out to other programs and back as Standard MIDI Files, offline.
 
 - **Export menu, Exportovat Studio (MIDI)** writes every notes clip of the timeline (type 1, one
   file track per Studio track, the tempo and meter first). With a clip selected, **Exportovat klip
-  (MIDI)** in the Inspector writes that clip alone (type 0, from its first tick).
+  (MIDI)** in the Inspector writes that clip alone (type 0, from its first tick); **Exportovat
+  MIDI** of the Synth's Drums tab does the same with its loop.
 - **Import** also reads `.mid` files of types 0 and 1, up to 2 MB. Each track with notes becomes a
   Studio track with one clip on the Synth panel's keys or, on channel 10, its percussion; the
   whole import is one undo step. The document takes the file's tempo and meter when none of its

@@ -4,7 +4,7 @@
 // firefox and webkit at 1536 x 1024 (a mouse and the keyboard) and 390 x 844 (hasTouch). Linked,
 // real-time and interactive: the file goes in through the Studio's own Import button and its
 // file chooser, and out through the Export menu and the clip's Inspector; what a download holds
-// is read by a reader written here from the specification, never by the app's own decoder. Every
+// is read by lib/smf.cjs, written from the specification, never by the app's own decoder. Every
 // wait is a condition poll with a named deadline (lib/wait.cjs); no sample rate is assumed.
 //
 //   node tests/browser/session.cjs [--browsers chromium,firefox,webkit] [--origins file,http]
@@ -40,6 +40,7 @@ const { pathToFileURL } = require('node:url');
 const suite = require('./lib/suite.cjs');
 const { serveDist } = require('./lib/serve.cjs');
 const { until, bounded } = require('./lib/wait.cjs');
+const { readSmf } = require('./lib/smf.cjs');
 
 const argv = process.argv.slice(2);
 const arg = (name, fallback) => {
@@ -86,49 +87,6 @@ const SONG = Buffer.from([
   ...chunk('MTrk', [...name('Bicí'), 0, 0x99, 36, 127, 24, 36, 0, 72, 38, 90, 24, 38, 0,
     72, 36, 110, 24, 36, 0, ...END]),
 ]);
-
-/** A second reader, from the specification: format, tempo (us), meter and [tick, channel, note]. */
-function readSmf(b) {
-  const out = { format: b.readUInt16BE(8), tracks: b.readUInt16BE(10), ppq: b.readUInt16BE(12),
-    tempo: null, meter: null, names: [], ons: [] };
-  let at = 14;
-  for (let t = 0; t < out.tracks; t += 1) {
-    if (b.toString('latin1', at, at + 4) !== 'MTrk') throw new Error(`no track ${t}`);
-    const end = at + 8 + b.readUInt32BE(at + 4);
-    at += 8;
-    let tick = 0;
-    const vlq = () => {
-      let v = 0;
-      let x = 128;
-      while (x & 128) {
-        x = b[at];
-        at += 1;
-        v = v * 128 + (x & 127);
-      }
-      return v;
-    };
-    while (at < end) {
-      tick += vlq();
-      const status = b[at];
-      if (status < 128) throw new Error('running status in a written file');
-      at += 1;
-      if (status === 0xff) {
-        const type = b[at];
-        at += 1;
-        const len = vlq();
-        if (type === 0x51) out.tempo = b.readUIntBE(at, 3);
-        if (type === 0x58) out.meter = [b[at], 2 ** b[at + 1]];
-        if (type === 3) out.names.push(b.toString('utf8', at, at + len));
-        at += len;
-      } else {
-        if (status >> 4 === 9) out.ons.push([tick / out.ppq, (status & 15) + 1, b[at]]);
-        at += 2;
-      }
-    }
-  }
-  if (at !== b.length) throw new Error('bytes after the last track');
-  return out;
-}
 
 // ------------------------------------------------------------------------------ page helpers
 async function openStudio(context, base) {
