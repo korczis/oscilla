@@ -448,6 +448,46 @@ export function redrawFromNothing() {
 }
 
 /**
+ * The box of every element the picture's layout stands on (E079): the page's scroller and header,
+ * the docked keyboard, and in the Synth view its nav, every named element, module card, plate,
+ * knob, jack and drawing. [[name, 'left top width height'], ...]; one name's elements are told
+ * apart by their order, and one that is not drawn reads 'not drawn'. Runs in the page.
+ */
+export function keyBoxes() {
+  const seen = {};
+  const at = (v) => Math.round(v * 100) / 100;
+  const nameOf = (el) => ['data-osc', 'data-module', 'data-plate', 'data-knob', 'data-jack', 'id']
+    .filter((k) => el.getAttribute(k)).map((k) => `${k}=${el.getAttribute(k)}`)[0]
+    || el.tagName.toLowerCase();
+  return [...document.querySelectorAll('.osc-main, header, #osc-keyboard, #osc-keyboard canvas, '
+    + '#osc-view-synth, #osc-view-synth :is(nav, [data-osc], [data-module], [data-plate], '
+    + '[data-knob], [data-jack], svg, canvas)')].map((el) => {
+    const name = nameOf(el);
+    seen[name] = (seen[name] || 0) + 1;
+    const r = el.getBoundingClientRect();
+    return [seen[name] > 1 ? `${name} (${seen[name]})` : name, r.width && r.height
+      ? [r.left, r.top, r.width, r.height].map(at).join(' ') : 'not drawn'];
+  });
+}
+
+/**
+ * Why the redraw may not stand in for the page (null when every box stayed): showing the page
+ * again fires the product's ResizeObservers, so a layout they had left stale would be repaired
+ * just before the picture and the gate would never see it.
+ */
+export function redrawMoved(before, after) {
+  const was = new Map(before);
+  const is = new Map(after);
+  const moved = [...new Set([...was.keys(), ...is.keys()])]
+    .filter((k) => was.get(k) !== is.get(k))
+    .map((k) => `${k} (${was.get(k) || 'absent'} -> ${is.get(k) || 'absent'})`);
+  if (!was.size) return 'the redraw had no element to measure';
+  if (!moved.length) return null;
+  return `the redraw moved ${moved.length} element(s), so the page's layout was stale: `
+    + `${moved.slice(0, 6).join(', ')}${moved.length > 6 ? `, and ${moved.length - 6} more` : ''}`;
+}
+
+/**
  * What is in flight just before the picture, and where its knobs are (E079): every animation
  * or transition running, the fonts and images still loading, and the box of each knob drawn,
  * named by its data-osc (else its data-knob). A failing view prints both through whyDiffers().
@@ -671,9 +711,15 @@ async function captureOn(page, view, out, target) {
   // Everything up to here left tiles behind, and what they were drawn from depends on frame timing
   // (E079). Draw the final page from nothing, so the picture depends on the page alone, then put
   // the scrollers back: an element that was not displayed starts at its top.
+  // The redraw may repair nothing: every box is where it was, or the view fails.
+  await frames(page, id);
+  const before = await ev('measure the page before the redraw', keyBoxes);
   await ev('redraw the page from nothing', redrawFromNothing);
   await place();
   await redrawn();
+  await frames(page, id);
+  const moved = redrawMoved(before, await ev('measure the page after the redraw', keyBoxes));
+  if (moved) problems.push(moved);
   // A theme switch starts colour transitions (the header's icon buttons); reduced motion does
   // not stop a CSS transition, so wait until none runs (1 in 2 light captures differed by 27 px).
   await wait('no CSS transition running', settled, null, runningTransitions);

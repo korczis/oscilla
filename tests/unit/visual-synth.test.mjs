@@ -500,9 +500,55 @@ test('the final page is drawn from nothing before the picture (E079)', async () 
   // the redraw's checks and the transitions are settled again before the picture.
   const src = read('scripts/visual-synth.mjs');
   const at = ['page.setViewportSize', "redrawFromNothing);\n  await place();\n  await redrawn();",
+    'const moved = redrawMoved(before, await ev(', 'if (moved) problems.push(moved);',
     "await wait('no CSS transition running'", "ev('inspect the view'", 'page.screenshot({ path']
     .map((x) => src.indexOf(x));
   assert.ok(at.every((x, i) => x > (i ? at[i - 1] : 0)), `in this order: ${at.join(', ')}`);
+});
+
+test('a stale layout the redraw repairs fails the view by name (E079)', async () => {
+  const { keyBoxes, redrawFromNothing, redrawMoved } = await load();
+  // A page whose main area ends above the dock by a height an observer keeps, as --osc-dock-h
+  // does. Showing the page again fires the observer, as in a browser.
+  const page = (kept, dock) => {
+    const box = (attrs, rect) => ({ tagName: 'DIV', getAttribute: (k) => attrs[k] || null,
+      getBoundingClientRect: rect });
+    const rect = (left, top, width, height) => ({ left, top, width, height });
+    let shown = true;
+    return { documentElement: { style: { setProperty: () => { shown = false; },
+      removeProperty: () => { shown = true; kept = dock; } } },
+    querySelectorAll: () => [
+      box({ id: 'osc-main' }, () => (shown ? rect(0, 64, 1536, 900 - kept) : rect(0, 0, 0, 0))),
+      box({ 'data-knob': 'keys.glide' }, () => rect(300.004, 240, 64, 64)),
+      box({ 'data-knob': 'keys.glide' }, () => rect(400, 240, 0, 0)),
+      box({}, () => rect(1, 2, 3, 4))] };
+  };
+  const old = [globalThis.document, globalThis.requestAnimationFrame];
+  const run = async (kept, dock) => {
+    globalThis.document = page(kept, dock);
+    globalThis.requestAnimationFrame = (fn) => setImmediate(fn);
+    try {
+      const before = keyBoxes();
+      await redrawFromNothing();
+      return { before, why: redrawMoved(before, keyBoxes()) };
+    } finally {
+      [globalThis.document, globalThis.requestAnimationFrame] = old;
+    }
+  };
+  const good = await run(320, 320);
+  assert.deepEqual(good.before, [['id=osc-main', '0 64 1536 580'],
+    ['data-knob=keys.glide', '300 240 64 64'], ['data-knob=keys.glide (2)', 'not drawn'],
+    ['div', '1 2 3 4']]);
+  assert.equal(good.why, null, 'a settled page passes');
+  assert.equal((await run(280, 320)).why, "the redraw moved 1 element(s), so the page's layout "
+    + 'was stale: id=osc-main (0 64 1536 620 -> 0 64 1536 580)');
+  // An element that comes or goes is named too, a long list is counted, and nothing measured fails.
+  assert.match(redrawMoved([['a', '1']], [['b', '1']]),
+    /2 element.*a \(1 -> absent\), b \(absent -> 1\)$/);
+  const many = Array.from({ length: 9 }, (_, i) => [`k${i}`, '1']);
+  assert.match(redrawMoved(many, many.map(([k]) => [k, '2'])),
+    /moved 9 .*k5 \(1 -> 2\), and 3 more$/);
+  assert.equal(redrawMoved([], []), 'the redraw had no element to measure');
 });
 
 test('a failing view names the knobs that differ and what was in flight (E079)', async () => {

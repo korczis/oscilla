@@ -9,7 +9,7 @@
 // around it. A curve cut by such a rect is antialiased otherwise than in a tile drawn whole, and
 // which tiles are redrawn that way depends on frame timing. So one unchanged page had many
 // pictures: most a few faint pixels apart, and now and then one with 34 px and 800 faint ones off
-// on four knobs' rings, which failed SYN desktop-bay-light on CI. With the flag every tile that is
-// drawn is drawn whole.
+// on four knobs' pointers and rings, which failed SYN desktop-bay-light on CI. With the flag
+// every tile that is drawn is drawn whole.
 export const LAUNCH_ARGS = Object.freeze(['--autoplay-policy=no-user-gesture-required',
   '--disable-partial-raster']);
