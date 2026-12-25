@@ -20,6 +20,8 @@ export default {
     'tests/browser/navigation.cjs', 'tests/browser/cross-links.cjs'] }),
   'header.search': entry({ tests: [CATALOG, SHELL, PRO] }),
   'header.actions': entry({ tests: [CATALOG, SHELL, PRO, 'tests/browser/app.cjs'] }),
+  'export.midi': entry({ plan: ['G001', 'K118'],
+    tests: [CATALOG, 'tests/browser/session.cjs'] }),
   shell: entry({ tests: [CATALOG] }),
   sidebar: entry({ tests: [CATALOG, PRO] }),
   'sidebar.search': entry({ tests: [CATALOG, PRO, 'tests/browser/app.cjs'] }),

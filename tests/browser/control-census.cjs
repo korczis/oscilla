@@ -1637,6 +1637,7 @@ for (const k of ['studio.back', 'studio.add', 'studio.copyLink', 'studio.templat
 }
 delegated('[data-osc="studio.import"]', 'v31-studio-workflows.cjs', 'project import');
 delegated('#osc-studio-import-file', 'v31-studio-workflows.cjs', 'project import file');
+delegated('[data-osc="export.midi"]', 'session.cjs', 'the timeline as a MIDI file (K118)');
 
 // MEASURE: the guided flow's links and switches, calibration, level calibration and recipe link
 for (const [c, by] of [['[data-osc="measure.recipeLink"]', 'v3-ui.cjs'], ['[data-osc="measure.choice"]', 'v3-ui.cjs'],

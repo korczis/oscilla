@@ -34,6 +34,8 @@ const SOURCES = [...walk('src/js/synth'), ...LAYER, 'src/js/studio/nodes/instrum
   'src/js/ui/studio/transport-bar.js', 'src/js/ui/studio/transport-commands.js',
   'src/js/ui/studio/transport-view.js', 'src/js/ui/studio/timeline-view.js',
   'src/js/ui/studio/inspector-steps.js',
+  // K118: the MIDI file's codec, drum table and sentences.
+  'src/js/midi/smf.js', 'src/js/midi/gm-drums.js', 'src/js/studio/midi-file.js',
   ...walk('src/js/ui/kinds').filter((p) => /\/(step-|record-switch)/.test(p))]
   .map((p) => [p, readFileSync(join(ROOT, p), 'utf8')]);
 

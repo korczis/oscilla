@@ -464,11 +464,17 @@ const E054 = JSON.parse(read('tests/unit/fixtures/shard-weights-e054.json'));
 // The stated balance one by one: the slowest leg at most 5 % above an even split.
 const EVEN_S_PCT = 5;
 
+// Those weights are frozen, so they are dealt over the suites of their time: session.cjs (K118)
+// and step-ring.cjs (W021) have none there, and the browser's median would stand for them.
+const E054_PKG = { ...PKG, scripts: { ...PKG.scripts,
+  'test:synth': PKG.scripts['test:synth'].replace(' tests/browser/session.cjs', '')
+    .replace(' tests/browser/step-ring.cjs', '') } };
+
 /** Every way a dealer's plan on `weights` misses the budget or the stated balance. */
-function balanceProblems(dealer, weights) {
+function balanceProblems(dealer, weights, pkg = PKG) {
   const found = [];
   for (const b of BROWSERS) {
-    const legs = dealer(units(PKG), LEGS[b], (u) => shards.weightOf(u, b, weights.seconds));
+    const legs = dealer(units(pkg), LEGS[b], (u) => shards.weightOf(u, b, weights.seconds));
     const total = legs.reduce((t, l) => t + l.s, 0);
     const slow = Math.max(...legs.map((l) => l.s));
     const sPct = (100 * (slow - total / legs.length)) / (total / legs.length);
@@ -484,13 +490,12 @@ function balanceProblems(dealer, weights) {
 
 test(`E054's weights: every leg within the budget, the slowest one by one within ${EVEN_S_PCT} % `
   + `and its estimate within ${BALANCE_PCT} % of an even split; longest first misses both`, () => {
-  assert.deepEqual(balanceProblems(deal, E054), []);
-  assert.deepEqual(balanceProblems(dealLongestFirst, E054), [
-    'webkit: 2944 / 3478 s, over the 3300 s budget',
-    'webkit: 2944 / 3478 s, 8.3 % above even',
+  assert.deepEqual(balanceProblems(deal, E054, E054_PKG), []);
+  assert.deepEqual(balanceProblems(dealLongestFirst, E054, E054_PKG), [
+    'webkit: 2955 / 3432 s, over the 3300 s budget',
+    'webkit: 2955 / 3432 s, 7.5 % above even',
   ], 'the longest-first plan E054 failed on (on the T5 suites: K206 added knob.cjs to test:synth, '
-    + 'U128 geometry-census.cjs and U131 chrome-budget.cjs to test:browser, W021 step-ring.cjs '
-    + 'with its own weight to test:synth)');
+    + 'U128 geometry-census.cjs and U131 chrome-budget.cjs to test:browser)');
   // and on the repository's own weights
   assert.deepEqual(balanceProblems(deal, WEIGHTS), []);
 });

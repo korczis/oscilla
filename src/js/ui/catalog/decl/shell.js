@@ -60,6 +60,16 @@ export default [
     state: { none: 'skupina rozvrhuje svá tlačítka a žádnou hodnotu nevlastní' },
     in: 'header',
   }),
+  defineComponent({
+    id: 'export.midi',
+    kind: 'action',
+    label: 'Exportovat Studio (MIDI)',
+    docs: 'Stáhne noty všech klipů časové osy Studia jako soubor MIDI, jednu stopu na nástroj.',
+    state: { none: 'čte dokument Studia a nic v něm nemění' },
+    effect: { command: 'stáhnout časovou osu Studia jako soubor MIDI' },
+    in: 'header',
+    related: ['studio.inspector.midi'],
+  }),
   // ---- shell body: the sidebar beside the workspace column
   defineComponent({
     id: 'shell',

@@ -125,6 +125,7 @@ const CONTRACT = [
   ['studio.inspector.connect', 'open', 'button'], ['studio.inspector.savePatch', 'open', 'button'],
   ['studio.inspector.allowMic', 'action', 'button'],
   ['studio.inspector.svsStep', 'action', 'button'], // K226
+  ['studio.inspector.midi', 'action', 'button'], ['export.midi', 'action', 'button'], // K118
   ['studio.inspector.limitNote', 'readout', 'p'],
   ['studio.inspector.presetsBox', 'panel', 'div'], ['studio.inspector.presets', 'open', 'button'],
   ['studio.inspector.presets.menu', 'choice', 'ul'],
