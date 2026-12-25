@@ -26,4 +26,18 @@ validation:
 evidence_required:
 - verified
 created_at: '2026-11-18'
-updated_at: '2026-12-25'
+updated_at: 2026-12-25T16:55:03Z
+started_at: 2026-12-25T16:40:22Z
+started_event: sha256:f84203d238a06799ee7d4677a610040f88c4659398bd4d55909a9ea655a8a6bd
+verified_at: 2026-12-25T16:42:52Z
+verified_event: sha256:32353f50d67147ab6dbd1309b633898ab739378bb3b4c9e8346f97a64c2104ae
+completed_at: 2026-12-25T16:55:03Z
+completed_event: sha256:6e58ce77b83cbf4820b4b7055229febb0e7fd5251df7becc089a91662233b72c
+evidence:
+  - covers: "verified"
+    type: test
+    command: "node tests/browser/steps.cjs --only st-linked"
+    result: "the step each workspace shows equals the transport step in chromium, firefox and webkit; fails on a build whose grid lights the next step (CI run 51793603257)"
+    artifact: "tests/browser/steps.cjs"
+    commit: 16a60af0556d00bcac5dca4ed0ac4bc8372cb822
+    recorded_at: 2026-12-25T16:49:10Z
