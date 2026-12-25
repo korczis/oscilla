@@ -431,6 +431,85 @@ function runningTransitions() {
 }
 
 /**
+ * Hides the page for two frames and shows it for two (E079). Chromium drops the compositor layers
+ * of a page that is not displayed, with every tile drawn on the way (before the patch, the theme
+ * switch and the resize), and draws new ones from the page as it is now. Runs in the page.
+ */
+export function redrawFromNothing() {
+  const { style } = document.documentElement;
+  const twice = (fn) => requestAnimationFrame(() => requestAnimationFrame(fn));
+  return new Promise((done) => {
+    style.setProperty('display', 'none');
+    twice(() => {
+      style.removeProperty('display');
+      twice(() => done());
+    });
+  });
+}
+
+/**
+ * The box of every element the picture's layout stands on (E079): the page's scroller and header,
+ * the docked keyboard, and in the Synth view its nav, every named element, module card, plate,
+ * knob, jack and drawing. [[name, 'left top width height'], ...]; one name's elements are told
+ * apart by their order, and one that is not drawn reads 'not drawn'. Runs in the page.
+ */
+export function keyBoxes() {
+  const seen = {};
+  const at = (v) => Math.round(v * 100) / 100;
+  const nameOf = (el) => ['data-osc', 'data-module', 'data-plate', 'data-knob', 'data-jack', 'id']
+    .filter((k) => el.getAttribute(k)).map((k) => `${k}=${el.getAttribute(k)}`)[0]
+    || el.tagName.toLowerCase();
+  return [...document.querySelectorAll('.osc-main, header, #osc-keyboard, #osc-keyboard canvas, '
+    + '#osc-view-synth, #osc-view-synth :is(nav, [data-osc], [data-module], [data-plate], '
+    + '[data-knob], [data-jack], svg, canvas)')].map((el) => {
+    const name = nameOf(el);
+    seen[name] = (seen[name] || 0) + 1;
+    const r = el.getBoundingClientRect();
+    return [seen[name] > 1 ? `${name} (${seen[name]})` : name, r.width && r.height
+      ? [r.left, r.top, r.width, r.height].map(at).join(' ') : 'not drawn'];
+  });
+}
+
+/**
+ * Why the redraw may not stand in for the page (null when every box stayed): showing the page
+ * again fires the product's ResizeObservers, so a layout they had left stale would be repaired
+ * just before the picture and the gate would never see it.
+ */
+export function redrawMoved(before, after) {
+  const was = new Map(before);
+  const is = new Map(after);
+  const moved = [...new Set([...was.keys(), ...is.keys()])]
+    .filter((k) => was.get(k) !== is.get(k))
+    .map((k) => `${k} (${was.get(k) || 'absent'} -> ${is.get(k) || 'absent'})`);
+  if (!was.size) return 'the redraw had no element to measure';
+  if (!moved.length) return null;
+  return `the redraw moved ${moved.length} element(s), so the page's layout was stale: `
+    + `${moved.slice(0, 6).join(', ')}${moved.length > 6 ? `, and ${moved.length - 6} more` : ''}`;
+}
+
+/**
+ * What is in flight just before the picture, and where its knobs are (E079): every animation
+ * or transition running, the fonts and images still loading, and the box of each knob drawn,
+ * named by its data-osc (else its data-knob). A failing view prints both through whyDiffers().
+ */
+function captureState() {
+  const nameOf = (el) => el.getAttribute('data-osc') || el.getAttribute('data-knob');
+  const running = document.getAnimations().filter((a) => a.playState === 'running').map((a) => {
+    const el = a.effect && a.effect.target;
+    return `${a.transitionProperty || a.animationName || a.id || 'animation'} on `
+      + `${el ? nameOf(el) || el.tagName.toLowerCase() : '?'}`;
+  });
+  const fonts = [...document.fonts].filter((f) => f.status === 'loading').map((f) => f.family);
+  const images = [...document.images].filter((i) => !i.complete).map((i) => i.currentSrc || i.src);
+  return { flight: [...running, ...fonts.map((f) => `font ${f}`),
+    ...images.map((s) => `image ${s.slice(-60)}`)],
+  knobs: [...document.querySelectorAll('#osc-view-synth [data-knob]')].map((el) => {
+    const r = el.getBoundingClientRect();
+    return { id: nameOf(el), x: r.left, y: r.top, w: r.width, h: r.height };
+  }).filter((k) => k.w && k.h) };
+}
+
+/**
  * What a bay view shows, for its height (nextBayHeight): the lowest bottom edge of the bay's
  * card, its plates and every module card drawn with its top above the docked keyboard, and the
  * dock's top.
@@ -629,6 +708,18 @@ async function captureOn(page, view, out, target) {
     }
     await redrawn();
   }
+  // Everything up to here left tiles behind, and what they were drawn from depends on frame timing
+  // (E079). Draw the final page from nothing, so the picture depends on the page alone, then put
+  // the scrollers back: an element that was not displayed starts at its top.
+  // The redraw may repair nothing: every box is where it was, or the view fails.
+  await frames(page, id);
+  const before = await ev('measure the page before the redraw', keyBoxes);
+  await ev('redraw the page from nothing', redrawFromNothing);
+  await place();
+  await redrawn();
+  await frames(page, id);
+  const moved = redrawMoved(before, await ev('measure the page after the redraw', keyBoxes));
+  if (moved) problems.push(moved);
   // A theme switch starts colour transitions (the header's icon buttons); reduced motion does
   // not stop a CSS transition, so wait until none runs (1 in 2 light captures differed by 27 px).
   await wait('no CSS transition running', settled, null, runningTransitions);
@@ -663,6 +754,7 @@ async function captureOn(page, view, out, target) {
   if (s.parked) problems.push(`the parked pointer hovers ${s.parked}`);
   if (s.alerts) problems.push(`${s.alerts} notice(s) on screen`);
   const file = path.join(out, `current-${id}.png`);
+  const state = await ev('read what is in flight and where the knobs are', captureState);
   const shot = await namedWait(page, id, 'screenshot',
     (timeout) => page.screenshot({ path: file, timeout }));
   // A phone view must move when a knob does: turn the first knob seen whole and capture again.
@@ -692,7 +784,7 @@ async function captureOn(page, view, out, target) {
       if (!(r.n > 0)) problems.push(`turning ${knobs[0]} changed no pixel of the view`);
     }
   }
-  return { file, errors, problems, probe, fit: s.fit, height };
+  return { file, errors, problems, probe, fit: s.fit, height, state };
 }
 
 /**
@@ -716,6 +808,32 @@ export function diffPx(a, b, diffFile) {
     { threshold: 0, includeAA: true });
   if (diffFile) writeFileSync(diffFile, PNG.sync.write(diff));
   return { n, faint };
+}
+
+/**
+ * Where a failing capture differs, in a sentence (E079): the differing pixels of each knob whose
+ * box (`state.knobs`, in page px) holds them, most first, those in no knob, and what was in
+ * flight when the picture was taken. Two pictures of another size have no pixels to place.
+ */
+export function whyDiffers(a, b, state) {
+  const { PNG } = requireHere('pngjs');
+  const x = PNG.sync.read(a);
+  const y = PNG.sync.read(b);
+  if (!state || x.width !== y.width || x.height !== y.height) return null;
+  const count = new Map();
+  let elsewhere = 0;
+  for (let i = 0; i < x.data.length; i += 4) {
+    if (x.data.readUInt32BE(i) === y.data.readUInt32BE(i)) continue;
+    const px = (i / 4) % x.width;
+    const py = Math.floor(i / 4 / x.width);
+    const k = state.knobs.find((r) => px >= Math.floor(r.x) && px < Math.ceil(r.x + r.w)
+      && py >= Math.floor(r.y) && py < Math.ceil(r.y + r.h));
+    if (k) count.set(k.id, (count.get(k.id) || 0) + 1);
+    else elsewhere += 1;
+  }
+  const knobs = [...count].sort((p, q) => q[1] - p[1]).map(([id, n]) => `${id} ${n}`);
+  return `differing pixels by knob: ${knobs.join(', ') || 'none'}; outside the knobs: `
+    + `${elsewhere}; in flight at the capture: ${state.flight.join(', ') || 'nothing'}`;
 }
 
 /**
@@ -804,6 +922,7 @@ export async function runViews(opts, { captureView, version, env = ENV, refDir =
   const noiseOf = (v) => bounds(prior && prior.noise && prior.noise[v.id]);
   const staged = [];
   const counts = {};
+  const seen = {}; // --measure-noise: how many runs gave each pair of counts, per view
   const runs = mode === 'noise' ? opts.noise : 1;
   for (let run = 1; run <= runs; run += 1) {
     for (const view of opts.views) {
@@ -865,6 +984,8 @@ export async function runViews(opts, { captureView, version, env = ENV, refDir =
         const c = counts[view.id] || { runs: 0, px: 0, faint: 0 };
         counts[view.id] = { runs: c.runs + 1, px: Math.max(c.px, r.n),
           faint: Math.max(c.faint, r.faint) };
+        const kind = `${r.n} / ${r.faint}`;
+        seen[view.id] = { ...seen[view.id], [kind]: ((seen[view.id] || {})[kind] || 0) + 1 };
         continue;
       }
       const b = noiseOf(view);
@@ -874,7 +995,10 @@ export async function runViews(opts, { captureView, version, env = ENV, refDir =
         lines.push(row(view, r, b, bad ? 'fails' : 'passes'));
         continue;
       }
-      if (bad) failures.push(`${view.id}: ${bad}`);
+      if (bad) {
+        const where = whyDiffers(readFileSync(file), readFileSync(ref), shot.state);
+        failures.push(`${view.id}: ${bad}${where ? `; ${where}` : ''}`);
+      }
       lines.push(row(view, r, b, bad ? 'FAIL' : 'ok'));
     }
   }
@@ -908,6 +1032,8 @@ export async function runViews(opts, { captureView, version, env = ENV, refDir =
       lines.push(`  ${view.id.padEnd(21)} at most ${String(c.px).padStart(4)} px`
         + `${String(c.faint).padStart(6)} faint over ${c.runs} runs  (limits ${b ? `${b.px} / `
         + `${b.faint}` : `none below ${NOISE_RUNS} runs`})`);
+      lines.push(`    counts seen: ${Object.entries(seen[view.id]).map(([k, times]) => `${k} `
+        + `(${times}x)`).join(', ')}`);
     }
     writeAll([[metaFile, json(entry({ ...prior, noise: byView({ ...prior.noise, ...counts }) }))]]);
   } else if (mode === 'seed') {

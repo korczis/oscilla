@@ -1,0 +1,27 @@
+id: K262
+milestone: M064
+serves:
+  - "connected-instrument#synth-panel"
+title: "On a phone a tap on a Synth section chip scrolls the whole app under its header, and no finger brings it back"
+slug: app-frame-never-scrolls
+priority: p1
+profile: implementation
+objective: "The app's frame never scrolls, by hand or by script: only the main area does. The header stays whole at the top and the transport at the bottom after every jump to a section."
+why: "Found from the coordinator's look at the build-up pictures (2026-12-25) and measured on production the same day at 390x844: the first tap on a section chip scrolls #osc-app by 238 px with the safe-listening notice shown (182 px without it) in Chromium and WebKit, 0 in Firefox, and it stays there. The reader loses the header, the chips' row and the transport's place at once; touch drags over six places in Chromium did not move it back."
+current_state: "Filed 2026-12-25. Cause: .osc-main was not a containing block, so the visually hidden texts placed absolutely in it were laid out against .osc-app and gave it 5040 px to scroll at 390 px (Synth; 14957 px in About, over 1000 px in the Playground, 0 in the ten other workspaces); .osc-app is overflow: hidden, which still scrolls by script and by focus. Fix, on fix/syn-partial-raster: <main> is relative, so the frame has nothing to scroll in any browser, and .osc-app is overflow-clip, so it cannot scroll where clip is known (Safari 16 on); below it stays hidden."
+scope:
+  - "src/index.html"
+  - "tests/browser/iphone.cjs"
+  - "tests/unit/page-frame.test.mjs"
+  - "tests/README.md"
+depends_on: []
+acceptance_criteria:
+  - "At 320, 375 and 390 px the app's frame stands at 0 and the header is whole after a tap on every Synth section chip, the first after the load included and with the safe-listening notice shown, in Chromium, Firefox and WebKit."
+  - "In every workspace the app's frame has nothing to scroll at those widths."
+validation:
+  - "node tests/browser/iphone.cjs"
+  - "node --test tests/unit/page-frame.test.mjs"
+evidence_required:
+  - "verified"
+created_at: '2026-12-25'
+updated_at: '2026-12-25'

@@ -62,6 +62,13 @@ test('the exported list is frozen and keeps the autoplay policy', () => {
   assert.ok(LAUNCH_ARGS.includes('--autoplay-policy=no-user-gesture-required'));
 });
 
+// E079: with partial raster on, a page has two stable pictures (SYN desktop-bay-light: 34 px and
+// 800 to 807 faint ones off on CI, the knobs' markup unchanged). The flag removes the second one;
+// this test refuses the list without it, so nobody drops it as unexplained.
+test('partial raster is off in every capture (E079)', () => {
+  assert.ok(LAUNCH_ARGS.includes('--disable-partial-raster'));
+});
+
 test('every script that launches Chromium passes the exported list', () => {
   const launching = walk(SCRIPTS).filter((f) => launchCalls(readFileSync(f, 'utf8')).length > 0);
   const names = launching.map((f) => path.relative(SCRIPTS, f));
