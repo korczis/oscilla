@@ -368,7 +368,7 @@ function defineChecks() {
         ? true : null), { ms: NOTE_MS, what: `rg-keys: ${keys.join(' ')}` });
     };
     const depth = await undoDepth(page);
-    for (let i = 0; i < 16; i += 1) await page.keyboard.press('ArrowLeft'); // to the first step
+    await page.keyboard.press('Home');
     await step(['Alt+ArrowRight'], [1, 4]);
     await step(['ArrowRight', 'Enter'], [1, 2, 4]);
     await step(['Alt+Shift+ArrowRight'], [2, 3, 5]);

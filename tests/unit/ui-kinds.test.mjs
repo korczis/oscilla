@@ -144,7 +144,7 @@ test('step-grid: every pointer and touch event is reached by a key, Space is nev
   }
   // The keys of W008's objective, each mapped to one event.
   assert.deepEqual(Object.fromEntries(stepGrid.keys.map((k) => [k.chord, k.event])), {
-    ArrowLeft: 'move', ArrowRight: 'move', ArrowUp: 'move', ArrowDown: 'move',
+    Home: 'move', End: 'move', ArrowLeft: 'move', ArrowRight: 'move', ArrowUp: 'move', ArrowDown: 'move',
     'Shift+ArrowLeft': 'select', 'Shift+ArrowRight': 'select', 'Shift+ArrowUp': 'select',
     'Shift+ArrowDown': 'select', Enter: 'toggle', 'Mod+C': 'copy', 'Mod+X': 'cut',
     'Mod+V': 'paste', Delete: 'clear', PageUp: 'transpose', PageDown: 'transpose',
@@ -216,8 +216,8 @@ test('negative 1: a kind without keys for a pointer event', () => {
   refused(kindProblems(d), /pointer: událost paint nemá klávesu/);
   const t = variant((v) => { v.touch.events.push('nowhere'); });
   refused(kindProblems(t), /touch: událost nowhere není deklarována/);
-  const path = variant((v) => { v.events.find((e) => e.name === 'value').keyPath = ['Home']; });
-  refused(kindProblems(path), /keyPath Home není klávesou druhu/);
+  const path = variant((v) => { v.events.find((e) => e.name === 'value').keyPath = ['F9']; });
+  refused(kindProblems(path), /keyPath F9 není klávesou druhu/);
   throwsKind(d, /nemá klávesu/);
 });
 

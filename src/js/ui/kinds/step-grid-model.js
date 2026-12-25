@@ -449,6 +449,7 @@ export function createStepGrid(opts) {
 
   const KEYS = {
     ArrowLeft: () => move(0, -1), ArrowRight: () => move(0, 1),
+    Home: () => move(0, -steps), End: () => move(0, steps),
     ArrowUp: () => move(-1, 0), ArrowDown: () => move(1, 0),
     'Alt+ArrowLeft': () => nudge(-1), 'Alt+ArrowRight': () => nudge(1),
     'Alt+Shift+ArrowLeft': () => rotate(-1), 'Alt+Shift+ArrowRight': () => rotate(1),

@@ -160,7 +160,7 @@ const STEP_GRID_WHERE = 've zaměřené krokové mřížce nebo kruhu';
 const grid = (id, shown, label) => help(id, shown, label, STEP_GRID_WHERE,
   { shownIn: STEP_GRID_VIEWS, group: 'Kroková mřížka' });
 const STEP_GRID_DECLARATIONS = [
-  grid('step-grid-move', 'Šipky', 'Posun po krocích a řadách'),
+  grid('step-grid-move', 'Šipky, Home, End', 'Posun po krocích a řadách, na začátek a konec'),
   grid('step-grid-hit', 'Alt + ← →', 'Posun úderu o krok dřív nebo později'),
   grid('step-grid-rotate', 'Alt + Shift + ← →', 'Otočení celé řady o krok'),
   grid('step-grid-select', 'Shift + šipky', 'Rozšíření výběru kroků v řadě'),

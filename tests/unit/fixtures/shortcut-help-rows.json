@@ -718,9 +718,9 @@
       },
       {
         "id": "step-grid-move",
-        "keys": "Šipky",
+        "keys": "Šipky, Home, End",
         "where": "ve zaměřené krokové mřížce nebo kruhu",
-        "text": "Posun po krocích a řadách"
+        "text": "Posun po krocích a řadách, na začátek a konec"
       },
       {
         "id": "step-grid-hit",
@@ -823,9 +823,9 @@
     "rows": [
       {
         "id": "step-grid-move",
-        "keys": "Šipky",
+        "keys": "Šipky, Home, End",
         "where": "ve zaměřené krokové mřížce nebo kruhu",
-        "text": "Posun po krocích a řadách"
+        "text": "Posun po krocích a řadách, na začátek a konec"
       },
       {
         "id": "step-grid-hit",

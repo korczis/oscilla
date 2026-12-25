@@ -81,6 +81,12 @@ test('every key maps to exactly one action of the expected payload', () => {
   ({ grid, log } = notesGrid());
   for (const k of ['ArrowRight', 'ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp']) grid.key(k);
   assert.deepEqual(grid.focus, { lane: 0, step: 1 });
+  // Home and End: the ends of the lane, never past them.
+  for (const [k, step] of [['End', 15], ['End', 15], ['Home', 0], ['Home', 0]]) {
+    grid.key(k);
+    assert.deepEqual(grid.focus, { lane: 0, step });
+  }
+  grid.key('ArrowRight');
   assert.equal(log.actions.length, 0);
   // Shift+arrows select a range the owner keeps; Enter then switches the range on, one action.
   grid.key('Shift+ArrowRight');

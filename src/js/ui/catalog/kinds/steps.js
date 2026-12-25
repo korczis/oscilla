@@ -62,6 +62,7 @@ export const stepEvents = (edit) => [
 ];
 
 export const STEP_KEYS = [
+  key('Home', 'move', 'step-grid-move'), key('End', 'move', 'step-grid-move'),
   key('ArrowLeft', 'move', 'step-grid-move'), key('ArrowRight', 'move', 'step-grid-move'),
   key('ArrowUp', 'move', 'step-grid-move'), key('ArrowDown', 'move', 'step-grid-move'),
   key('Alt+ArrowLeft', 'move-hit', 'step-grid-hit'),
