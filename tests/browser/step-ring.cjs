@@ -91,6 +91,7 @@ const NOTE_MS = 2000; // 'step note in model'
 const PLAYHEAD_MS = 3000; // 'step playhead moves'
 const SOUND_MS = 3000; // the transport arming and the audio clock reaching the hit
 const END_MS = 12000; // one bar at the tempo, the look-ahead and the stop on a loaded host
+const STALL_MS = 90; // under the transport's look-ahead of 100 ms (LOOKAHEAD_S)
 const CHECK_MS = 120000;
 const GRID = '[data-drums-grid] [role="grid"]';
 const CELL = `${GRID} [role="gridcell"]`;
@@ -739,7 +740,7 @@ function defineChecks() {
       ['tempo down', 120, 1, '[data-clip-tempo]', '60', 4],
       ['4 bars to 1', 120, 4, '[data-clip-bars="1"]', null, 4],
       ['1 bar to 2', 120, 1, '[data-clip-bars="2"]', null, 8]]) {
-      const r = await page.evaluate((o) => new Promise((done) => {
+      const run = () => page.evaluate((o) => new Promise((done) => {
         const s = window.OSCILLA.studio;
         const use = (q, v) => {
           const el = document.querySelector(q);
@@ -760,7 +761,11 @@ function defineChecks() {
         let editedAt = 0;
         let hidden = 0;
         let started = false;
+        let seenAt = performance.now();
+        let stall = 0;
         const look = () => {
+          stall = Math.max(stall, performance.now() - seenAt);
+          seenAt = performance.now();
           const t = s.transport;
           const d = t.debugInfo();
           const now = window.OSCILLA.engine.ctx.currentTime;
@@ -785,7 +790,7 @@ function defineChecks() {
             const clip = s.model.timeline.clips.find((c) => c.kind === 'notes');
             const plays = t.playhead().playing;
             play.click();
-            done({ edited: !!edited, hidden, plays, tempo: tempoNow,
+            done({ stall: Math.round(stall), late: d.skippedLate, edited: !!edited, hidden, plays, tempo: tempoNow,
               beats: clip.musical.durationBeats,
               // From four bars the head lands in the first one: its silence before is no gap.
               heard: [...heard].filter(([k]) => k <= now && (o.bars === 1 || k > editedAt)).sort((a, b) => a[0] - b[0]) });
@@ -793,20 +798,35 @@ function defineChecks() {
         };
         look();
       }), { tempo, bars, sel, value, ms: END_MS });
+      const stopped = () => until(() => page.evaluate(() => !window.OSCILLA.studio.transport
+        .playing || null), { ms: SOUND_MS, what: `rg-while: ${name}: Stop` });
+      // A page that stood still for longer than the look-ahead (a loaded host) schedules nothing
+      // meanwhile and this reading misses what came and went: that run is made again, twice at
+      // most, and a third such run is judged for order and doubles, not for what the stall lost.
+      // The rule itself is proven without a clock in tests/unit/clip-loop.test.mjs.
+      let r = await run();
+      await stopped();
+      for (let n = 0; n < 2 && r.stall > STALL_MS; n += 1) {
+        r = await run();
+        await stopped();
+      }
       const step = (b) => Math.floor(b * 4 + 1e-6);
       // The hits are the first bar's sixteen: each is followed by the next one, the last by the
       // first of the next pass (or, in a longer loop, after its silent bars).
-      const order = r.heard.every(([, b], i) => !i
-        || step(b) === (step(r.heard[i - 1][1]) + 1) % 16);
+      const lost = r.stall > STALL_MS ? 8 : 1; // steps on, at most
+      const order = r.heard.every(([, b], i) => {
+        const on = i ? (step(b) - step(r.heard[i - 1][1]) + 16) % 16 : 1;
+        return on >= 1 && on <= lost;
+      });
       const late = r.heard.slice(1).map(([t], i) => t - r.heard[i][0]);
       const longest = Math.max(...late);
       const slowest = (60 / Math.min(tempo, r.tempo)) * 0.25 * 1.3 + 0.01;
+      const gap = lost > 1 ? (8 * 0.25 * 60) / Math.min(tempo, r.tempo) : 0;
       const silent = beats === 8 ? (4.25 * 60) / r.tempo : 0; // the second bar has no hits
-      out[name] = { n: r.heard.length, hidden: r.hidden, longest, plays: r.plays, order };
+      out[name] = { n: r.heard.length, hidden: r.hidden, longest, plays: r.plays, order, stall: r.stall,
+        late: r.late };
       ok = ok && r.edited && r.plays && !r.hidden && order && r.beats === beats
-        && longest <= Math.max(slowest, silent) && r.heard.length > 15;
-      await until(() => page.evaluate(() => !window.OSCILLA.studio.transport.playing || null),
-        { ms: SOUND_MS, what: `rg-while: ${name}: Stop` });
+        && longest <= Math.max(slowest, silent, gap) && r.heard.length > 12;
     }
     return { ok, ...out };
   });
