@@ -484,7 +484,7 @@
         "desktop-bay-dark": {
           "runs": 10,
           "px": 0,
-          "faint": 19
+          "faint": 0
         },
         "desktop-bay-light": {
           "runs": 20,
@@ -694,7 +694,7 @@
             },
             "desktop-bay-dark": {
               "px": 0,
-              "faint": 229821
+              "faint": 229802
             },
             "desktop-bay-light": {
               "px": 0,

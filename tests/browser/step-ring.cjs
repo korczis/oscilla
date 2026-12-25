@@ -1353,6 +1353,8 @@ function defineChecks() {
     };
     const parts = [{ lanes: [60], passes: 16 }, { lanes: null, passes: 1 }];
     const start = async () => {
+      // From a stop: a part takes over at the next pass, so a loop still playing would be heard.
+      await play(page, false);
       const cid = await page.evaluate(() => window.OSCILLA.studio.model.timeline.clips
         .find((c) => c.kind === 'notes').id);
       await setParts(page, cid, parts);
