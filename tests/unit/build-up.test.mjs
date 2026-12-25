@@ -15,15 +15,18 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import * as actions from '../../src/js/studio/actions.js';
 import * as schema from '../../src/js/studio/schema.js';
 import * as validate from '../../src/js/studio/validate.js';
 import { compileTimeline, createTimelineScheduler } from '../../src/js/studio/timeline-compiler.js';
-import { BUILD_UP_TEXT, changeOf, compose, createRun, derivedParts, hears, partEdit, partsOf,
-  renameLane, songOf } from '../../src/js/studio/build-up.js';
-import { BUILD_UP_LIMITS } from '../../src/js/studio/metadata.js';
+import { BUILD_UP_TEXT, changeOf, compose, createRun, derivedParts, hears, markerOf, partEdit,
+  partsOf, renameLane, songOf } from '../../src/js/studio/build-up.js';
+import { BUILD_UP_LIMITS, buildUpOf } from '../../src/js/studio/metadata.js';
+import { exportMidi } from '../../src/js/studio/midi-file.js';
 import { STARTER, drumClipOf, newDrumClip } from '../../src/js/synth/drums.js';
 
+const { readSmf } = createRequire(import.meta.url)('../browser/lib/smf.cjs');
 const [KICK, SNARE, HAT, TOM] = [60, 62, 66, 65];
 const LANES = [KICK, SNARE, HAT, TOM];
 const ROWS = [KICK, SNARE, 61, HAT, 70, TOM];
@@ -323,7 +326,7 @@ test('the song: one entry, each lane joins in its part, exactly what the auditio
   assert.equal(m.timeline.clips.length, 4);
   // The way back to it is read from the document, so a reload or an undo cannot make it stale.
   assert.deepEqual(songOf(m), { clipId: m.timeline.clips.find((c) => c.id !== l.clip.id).id,
-    start: 0, looped: true });
+    start: 0, looped: true, clipIds: m.timeline.clips.map((c) => c.id) });
   assert.equal(m.timeline.clips.find((c) => c.id === l.clip.id).start, 6,
     'the loop is the first pass that has every lane, so nothing plays twice');
   assert.ok(m.timeline.tracks.some((t) => t.name === BUILD_UP_TEXT.track && t.target === l.perc));
@@ -387,3 +390,128 @@ test('the song is refused for a silent loop and past the hour', () => {
   assert.equal(song({ ...l, model: () => ({ ...l.model(), timeline: { ...l.model().timeline,
     clips: [...l.model().timeline.clips, late] } }) }, PARTS).refused, BUILD_UP_TEXT.tooLong);
 });
+
+test('B2 a part that drops many lanes: its marker holds what fits, and the song is made', () => {
+  const l = loop();
+  const long = (n) => ({ 60: 'Kopák s dlouhým jménem', 62: 'Virbl s dlouhým jménem',
+    66: 'Hi-hat zavřený tlumený', 65: 'Tom střední hluboký' })[n];
+  const parts = [{ lanes: null, passes: 1 }, { lanes: [], passes: 1 }, { lanes: null, passes: 1 }];
+  ok(l.st.dispatch(song(l, parts, { nameOf: long }).action));
+  const [, label] = l.model().timeline.markers.map((x) => x.label);
+  assert.ok(label.length <= schema.NAME_MAX_CHARS && label.endsWith(', …'), label);
+  assert.equal(label, '2. − Kopák s dlouhým jménem, − Virbl s dlouhým jménem, …');
+  assert.equal(markerOf(PARTS, 1, LANES, nameOf), '2. + Virbl', 'a short one is whole');
+  assert.ok(markerOf(PARTS, 1, LANES, () => 'x'.repeat(90)).length <= schema.NAME_MAX_CHARS);
+});
+
+test('B3 the song as a file: one track from its first bar, every pass, and nothing else', () => {
+  const KICKS = 36; // General MIDI
+  for (const beside of [false, true]) {
+    const l = loop();
+    ok(l.set(PARTS));
+    if (beside) {
+      ok(l.st.dispatch({ type: 'CLIP_ADD', trackId: l.clip.trackId, kind: 'notes', startBeats: 4,
+        durationBeats: 4, payload: { notes: [{ at: 0, note: 64, len: 1, vel: 0.8 }] } }));
+    }
+    ok(l.st.dispatch(song(l, PARTS).action));
+    for (const moved of [false, true]) { // the loop region left the song: the markers place it
+      if (moved) ok(l.st.dispatch({ type: 'LOOP_SET', start: 0, end: 2 }));
+      const s = songOf(l.model());
+      assert.equal(s.clipIds.length, 4, `beside ${beside}, moved ${moved}`);
+      const file = exportMidi(l.model(), { song: s });
+      const smf = readSmf(Buffer.from(file.bytes));
+      assert.deepEqual([smf.format, smf.tracks, file.name], [0, 1, 'gradace.mid']);
+      const bar = (note) => Math.min(...smf.ons.filter((o) => o[2] === note).map((o) => o[0])) / 4;
+      assert.equal(Math.floor(bar(KICKS)), 0, 'the kick from the first bar');
+      assert.equal(Math.floor(bar(38)), 1, 'the snare from the second');
+      assert.equal(Math.floor(bar(42)), 3, 'the hat from the fourth');
+      assert.ok(Math.max(...smf.ons.map((o) => o[0])) < 16, 'and nothing after the song');
+    }
+  }
+  // Begins with every lane, or ends without: the loop's own clip is a pass of it, or is not.
+  const l = loop();
+  ok(l.st.dispatch(song(l, [{ lanes: null, passes: 1 }, { lanes: [KICK], passes: 1 }]).action));
+  ok(l.st.dispatch({ type: 'LOOP_SET', start: 0, end: 1 }));
+  assert.deepEqual([songOf(l.model()).start, songOf(l.model()).clipIds.length], [0, 2]);
+  const none = loop();
+  ok(none.st.dispatch(song(none, [{ lanes: [KICK], passes: 2 }]).action));
+  assert.equal(songOf(none.model()).clipIds.length, 2, 'the loop after it is no pass of it');
+  ok(none.st.dispatch({ type: 'LOOP_SET', start: 0, end: 1 }));
+  assert.equal(songOf(none.model()).clipIds.length, 2);
+});
+
+test('B4 a note with a probability is drawn in every bar of the song as in every loop', () => {
+  for (const grid of [undefined, { stepBeats: 0.25, swing: 0.2, seed: 7 }]) {
+    const l = loop();
+    ok(l.st.dispatch({ type: 'CLIP_UPDATE', clipId: l.clip.id, payload: { ...(grid ? { grid } : {}),
+      notes: [{ at: 0, note: KICK, len: 0.1, vel: 0.8, p: 0.5 },
+        { at: 1, note: SNARE, len: 0.1, vel: 0.8 }] } }));
+    const PASSES = 16;
+    const count = (w) => w.items.filter((it) => it.type === 'note' && it.note === KICK)
+      .map((it) => Math.round((it.startTime) / 2));
+    const looped = count(compileTimeline(l.model(), { sampleRate: 48000, passes: PASSES + 1 }));
+    ok(l.st.dispatch(song(l, [{ lanes: null, passes: PASSES }]).action));
+    const own = l.model().timeline.clips.filter((c) => c.id !== l.clip.id);
+    assert.equal(own.length, PASSES - 1);
+    assert.ok(own.every((c) => c.payload.notes[0].p === 0.5), 'the probability stays a note\'s own');
+    const got = count(compileTimeline(l.model(), { sampleRate: 48000, passes: 1 }));
+    // The loop's clip is pass 0; bar k of the song draws as pass k + 1 of the loop.
+    assert.deepEqual(got.filter((b) => b > 0), looped.filter((k) => k > 1).map((k) => k - 1));
+    assert.ok(got.length > 3 && got.length < 13, `${got}`);
+  }
+});
+
+test('B5 a clip whose id is a name of Object has no build-up but its own', () => {
+  for (const id of ['constructor', 'toString', '__proto__']) {
+    const l = loop();
+    ok(l.set(PARTS)); // the document has a build-up, of another clip
+    const model = JSON.parse(schema.serializeStudio(l.model()).replaceAll(`"${l.clip.id}"`,
+      JSON.stringify(id)).replace(`${JSON.stringify(id)}:[`, '"clip-other":['));
+    const clip = { ...l.clip, id };
+    assert.equal(buildUpOf(model, id), null, id);
+    assert.equal(buildUpOf(l.model(), id), null, id);
+    assert.equal(partsOf(l.model(), clip, LANES, ROWS, 1).own, false, id);
+    assert.equal(partsOf({ metadata: {} }, clip, LANES, ROWS, 1).own, false, id);
+  }
+  const l = loop();
+  const file = JSON.parse(schema.serializeStudio(l.model()));
+  file.timeline.clips[0].id = 'constructor';
+  const read = validate.validateStudioImport(JSON.stringify(file));
+  assert.ok(read.ok, JSON.stringify(read.errors));
+  const st = actions.createStudioStore(read.model,
+    { idGenerator: actions.createIdGenerator(read.model) });
+  // The document takes no such key: an edit is refused with a way out, and nothing is written.
+  const before = st.getModel();
+  const no = st.dispatch({ type: 'METADATA_SET', buildUps: { constructor: PARTS } });
+  assert.equal(no.ok, false);
+  assert.match(no.reason || JSON.stringify(no.errors), /nejde uložit.*Duplikujte klip/);
+  assert.equal(st.getModel(), before);
+  ok(st.dispatch({ type: 'DUPLICATE', clipIds: ['constructor'] }));
+  assert.equal(st.getModel().metadata.buildUps, undefined);
+});
+
+test('B7 a part tapped just before the loop ends begins whole: in the pass still to be changed',
+  () => {
+    for (const before of [0.2, 0.03, 0.02, 0.01, 0.001]) {
+      const { model, clip } = loop();
+      const run = createRun();
+      run.set([{ lanes: [KICK], passes: 16 }, { lanes: [SNARE, TOM, HAT], passes: 16 }]);
+      const parts = [[KICK], [SNARE, TOM, HAT]];
+      run.begin();
+      const audible = (id, note, turn) => id !== clip.id || parts[run.at(turn).index].includes(note);
+      const s = createTimelineScheduler(model(), { sampleRate: 48000, baseTime: 1, hears: audible });
+      for (let t = 0.9; t < 3 - before; t += 0.02) s.advance(t);
+      const now = 3 - before;
+      const due = s.turnDue(now);
+      assert.equal(due, before > 0.1 ? 0 : due, 'well before the end it is the pass that plays');
+      run.jump(1, due);
+      s.audition(audible, now);
+      const notes = new Map();
+      for (const it of s.getState().active) notes.set(it.key, it);
+      for (let t = now; t < 6.9; t += 0.02) s.advance(t).items.forEach((it) => notes.set(it.key, it));
+      const passes = [0, 1, 2].map((k) => new Set([...notes.values()].filter((it) => it.type === 'note'
+        && Math.floor((it.startTime - 1) / 2 + 1e-6) === k).map((it) => it.note)));
+      assert.ok(!(passes[1].has(KICK) && passes[1].has(SNARE)), `${before}: one part in a pass`);
+      assert.ok(passes[2].has(SNARE) && !passes[2].has(KICK), `${before}: then the tapped one`);
+    }
+  });

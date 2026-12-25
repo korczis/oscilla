@@ -34,7 +34,8 @@
 //                                with `turn`, the loop passes since PLAY
 //   transport.audition(hears | null)   W022: only the notes hears(clipId, note, turn) is true for
 //                                sound, from the next safe instant and in every later PLAY; the
-//                                document, its hash and an offline render are not touched
+//                                document, its hash and an offline render are not touched.
+//                                transport.turnDue() -> the turn an edit made now still changes
 //   transport.arm() -> result                  K104: play the Synth panel live (live-notes.js
 //                                                liveModel: no timeline, no end); edits are
 //                                                admitted as while playing; PLAY promotes it
@@ -1776,9 +1777,10 @@ export function createStudioTransport({
     startPosition = pos;
     if (!playing) return playhead();
     clearTimer();
+    const { turn } = playhead();
     applyStop(scheduler.stop(ctxNow()));
     scheduler = createTimelineScheduler(model, { sampleRate: hooks.ctx.sampleRate,
-      baseTime: hooks.soon(), startPosition: pos, registry, lookAheadS, hears });
+      baseTime: hooks.soon(), startPosition: pos, registry, lookAheadS, hears, turn });
     record({ key: null, decision: 'locate', position: pos });
     tick();
     return playhead();
@@ -1944,6 +1946,7 @@ export function createStudioTransport({
     playhead,
     playheadInto,
     audition,
+    turnDue: () => (playing && scheduler ? scheduler.turnDue(ctxNow()) : 0),
     clockAnchor,
     debugInfo,
     debugRefuseNextPlay() {

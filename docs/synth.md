@@ -151,7 +151,8 @@ plays, a new tempo or length goes on from the same beat. Keys: arrows, Home, End
 hit, Alt+Shift+arrow turns the lane. The header holds tempo, swing and 1, 2 or 4 bars; a
 shortening that would lose notes is refused with its reason. Every edit is one undo. An empty tab
 offers an original pattern in one tap. The docked keyboard folds here; unfolded, it is found
-unfolded the next time. "Exportovat MIDI" downloads the loop
+unfolded the next time. "Exportovat MIDI smyčky" downloads the loop, and
+"Exportovat MIDI skladby" the song once there is one
 ([what a MIDI file holds](v31/user-guide.md#midi-files)).
 
 ### The build-up
@@ -169,6 +170,8 @@ a part, Alt+arrows move it, + and - set its loops, Delete removes it. Every edit
 - It is an audition: an export of sound from the Studio holds the whole loop. "Udělat z toho
   skladbu" writes the parts as clips on a new timeline track, from the bar line after whatever is
   there, and says where, with a link; that song is exported as it sounds, after what was there.
+- A lane with a probability is drawn anew in every bar of the song, as in every loop.
+- A seek while it plays stays in the part that plays.
 - Whether it is on, and the part that plays, are not saved. Leaving the tab plays the whole loop.
 
 ## Presets and links

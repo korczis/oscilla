@@ -19,6 +19,8 @@ export const BUILD_UP_LIMITS = Object.freeze({ parts: 16, passes: 16, lanes: 16,
 const isInt = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const L = BUILD_UP_LIMITS;
+// A clip of a file may carry a name the document refuses as a key (schema.js FORBIDDEN_KEYS).
+const isKey = (id) => !['__proto__', 'constructor', 'prototype'].includes(id);
 
 function partProblem(p) {
   if (!isObj(p) || Object.keys(p).some((k) => k !== 'lanes' && k !== 'passes')) {
@@ -64,15 +66,26 @@ export function clipsKept(model) {
   return kept.length === entries.length ? model : withBuildUps(model, kept);
 }
 
+/** The build-up of clip `id`, or null: its own entry only (an id may be `constructor`). */
+export function buildUpOf(model, id) {
+  const ups = model.metadata.buildUps;
+  return ups && Object.hasOwn(ups, id) ? ups[id] : null;
+}
+
 /** `model` with the build-up of clip `from`, when it has one, also on its copy `to`. */
 export function buildUpCopied(model, from, to) {
-  const ups = model.metadata.buildUps || {};
-  return ups[from] ? withBuildUps(model, [...Object.entries(ups), [to, ups[from]]]) : model;
+  const own = buildUpOf(model, from);
+  return own ? withBuildUps(model, [...Object.entries(model.metadata.buildUps), [to, own]]) : model;
 }
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export function metadataSet(model, a, { nodeOf, plays, reject }) {
+  const bad = Object.keys(a.buildUps || {}).find((id) => !isKey(id));
+  if (bad) {
+    reject(`Gradaci klipu „${bad}“ nejde uložit: takové jméno klipu dokument nepřijme jako klíč. `
+      + 'Duplikujte klip a upravte gradaci kopie. Smyčka zůstává beze změny.');
+  }
   const cur = model.metadata;
   const { noteTarget: was, buildUps, ...rest } = cur;
   const target = a.noteTarget === undefined ? was : a.noteTarget || undefined;

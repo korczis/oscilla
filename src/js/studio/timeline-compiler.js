@@ -426,12 +426,13 @@ export { holdEvents } from './automation.js';
  *                        (clipId, note, turn) is true for are scheduled, null for every note (W022).
  *                        The model is not touched. `turn` is the loop pass counted since PLAY; it
  *                        goes on through a loop or tempo edit, which starts `pass` anew
+ *   turnDue(now)      -> the `turn` whose notes an edit made now can still change
  *   stop(now)         -> stop plan (STOP_POLICY)
  *   playhead(now)     -> positionAt(anchor, now) (§94); playheadInto(now, out) into `out`
  *   getState()        -> { anchor, scheduledUntil, active, stopped, decisions }
  *                        playheadInto also writes `turn`
  * opts: { sampleRate, baseTime, startPosition = 0, lookAheadS = TIMELINE_LOOKAHEAD_S, registry,
- *         hears }
+ *         hears, turn = 0: the first pass's `turn` (a seek goes on in the pass it left) }
  */
 export function createTimelineScheduler(initialModel, opts = {}) {
   const sr = rateOf(opts.sampleRate);
@@ -451,7 +452,7 @@ export function createTimelineScheduler(initialModel, opts = {}) {
   const decisions = [];
   let cache = new Map();
   let audible = opts.hears || null;
-  let turns = 0; // passes of the anchors before this one
+  let turns = opts.turn || 0; // passes of the anchors before this one, and of a run before a seek
   const hears = (clipId, note, pass) => audible(clipId, note, turns + pass);
 
   const passCache = (k) => {
@@ -711,6 +712,11 @@ export function createTimelineScheduler(initialModel, opts = {}) {
     return plan;
   }
 
+  function turnDue(now) {
+    const pos = positionAt(anchor, safeHorizon(now, sr));
+    return turns + (pos ? pos.pass : 0);
+  }
+
   function audition(next, now) {
     audible = next;
     return edit(model, now);
@@ -744,6 +750,7 @@ export function createTimelineScheduler(initialModel, opts = {}) {
     nextWakeMs,
     edit,
     audition,
+    turnDue,
     stop,
     playhead: (now) => positionAt(anchor, now),
     playheadInto: (now, out) => {

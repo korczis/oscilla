@@ -11,9 +11,11 @@
 //
 //   buildUpHtml() -> markup
 //   bindBuildUp(root, { model(), clip(), lanes() -> [{ note, name, tone }] every row,
+//     state (buildUpState(), the page's part, kept over a redraw of the card),
 //     dispatch(action), say(text, assertive), transport() (may set audio up: on a press only),
 //     liveTransport() (never), playhead(), onQuiet(notes), openStudio(clipId) })
-//     -> { sync(), tick(playhead), arm(transport), wholeLoop(), destroy() }
+//     -> { sync(), tick(playhead), arm(transport), wholeLoop(),
+//        destroy(keep) }   keep: the card is drawn again, so the build-up goes on
 //     wholeLoop(): the page went elsewhere: nothing stops, and the whole loop sounds, as the app
 //     shows it everywhere else
 //     sync() after a store change; arm() before a Play, so a new transport has the filter
@@ -72,8 +74,8 @@ export const BUILD_UP_VIEW_TEXT = Object.freeze({
   exportNote: 'Export zvuku i MIDI obsahuje celou smyčku. Gradaci v něm uslyšíte, až z ní '
     + 'uděláte skladbu.',
   made: (bar, looped) => `Skladba je na časové ose Studia: stopa Gradace, od taktu ${bar}.`
-    + (looped ? ' Smyčka Studia hraje ji.' : '')
-    + (bar > 1 ? ' Co bylo na ose před ní, zůstalo a je i v exportu.' : ''),
+    + (looped ? ' Smyčka Studia ji hraje.' : '')
+    + (bar > 1 ? ' Co bylo na ose před ní, zůstalo a je i v exportu zvuku.' : ''),
   open: 'Otevřít skladbu ve Studiu',
 });
 const TEXT = BUILD_UP_VIEW_TEXT;
@@ -90,19 +92,21 @@ export function buildUpHtml() {
 const button = (act, text, more = '') => `<button type="button" class="${BUTTON}" `
   + `data-build="${act}"${more}>${esc(text)}</button>`;
 
+/** The page's part of a build-up: what a redraw of the card (a theme, a knob let go) keeps. */
+export const buildUpState = () => ({ clipId: null, run: createRun(), on: false, parts: [],
+  chosen: 0, editing: false, // editing: the editor of the parts is open
+  live: null, // { turn, index, pass } while the build-up plays
+  armed: null }); // the transport that has the filter
+
 export function bindBuildUp(root, svc) {
   const { model, dispatch, say } = svc;
   const get = (name) => root.querySelector(`[data-build-${name}]`);
   const act = (name) => root.querySelector(`[data-build="${name}"]`);
   const partEl = (i) => root.querySelector(`[data-build-part="${i}"]`);
-  const run = createRun();
-  let on = false;
-  let parts = [];
+  const s = svc.state;
+  if (s.clipId !== svc.clip().id) Object.assign(s, buildUpState(), { clipId: svc.clip().id });
+  const { run } = s;
   let own = false;
-  let chosen = 0;
-  let editing = false; // the editor of the parts is open
-  let live = null; // { turn, index, pass } while the build-up plays
-  let armed = null; // the transport that has the filter
   let map = (i) => i; // where an edit of this view puts each part
   const written = new Map();
 
@@ -112,27 +116,27 @@ export function bindBuildUp(root, svc) {
   };
   const nameOf = (note) => (svc.lanes().find((l) => l.note === note) || { name: note }).name;
   const usable = () => loopIsClip(model(), svc.clip()) && loud().length > 0;
-  const active = () => on && usable();
+  const active = () => s.on && usable();
 
   function read() {
     const clip = svc.clip();
     const r = partsOf(model(), clip, loud().map((l) => l.note), svc.lanes().map((l) => l.note),
       barsOf(model(), clip));
-    parts = r.parts;
+    s.parts = r.parts;
     own = r.own;
-    chosen = Math.min(chosen, parts.length - 1);
+    s.chosen = Math.min(s.chosen, s.parts.length - 1);
   }
 
   const filter = (clipId, note, turn) => {
     const clip = svc.clip();
-    return !clip || clipId !== clip.id || hears(parts[run.at(turn).index], note);
+    return !clip || clipId !== clip.id || hears(s.parts[run.at(turn).index], note);
   };
   /** The transport plays by the parts as they are now, or the whole loop. */
   function arm(t = svc.liveTransport()) {
     if (!t || typeof t.audition !== 'function') return;
     const want = active();
-    if (!want && armed !== t) return;
-    armed = want ? t : null;
+    if (!want && s.armed !== t) return;
+    s.armed = want ? t : null;
     t.audition(want ? filter : null);
   }
 
@@ -145,16 +149,16 @@ export function bindBuildUp(root, svc) {
     const key = a && box.contains(a) ? a.dataset.build || `lane:${a.dataset.buildLane}` : null;
     const part = a && box.contains(a) ? a.dataset.buildPart : null;
     box.innerHTML = html;
-    const again = part != null ? partEl(chosen) : key && (act(key)
+    const again = part != null ? partEl(s.chosen) : key && (act(key)
       || box.querySelector(`[data-build-lane="${key.slice(5)}"]`));
     if (again && !again.disabled) again.focus({ preventScroll: true });
-    else if (key || part != null) (partEl(chosen) || act('on')).focus({ preventScroll: true });
+    else if (key || part != null) (partEl(s.chosen) || act('on')).focus({ preventScroll: true });
   }
 
   function partsHtml(lanes) {
     const notes = lanes.map((l) => l.note);
-    return parts.map((p, i) => {
-      const change = changeOf(parts, i, notes, nameOf);
+    return s.parts.map((p, i) => {
+      const change = changeOf(s.parts, i, notes, nameOf);
       return `<button type="button" class="${PART}" data-build-part="${i}">`
         + `<span>${i + 1}. ${esc(change)}</span><span class="flex items-center gap-1">`
         + lanes.map((l) => (hears(p, l.note) ? '<span aria-hidden="true" class="h-3 w-3 '
@@ -164,10 +168,10 @@ export function bindBuildUp(root, svc) {
   }
 
   function editHtml(lanes) {
-    const p = parts[chosen];
+    const p = s.parts[s.chosen];
     const off = (no) => (no ? ' disabled=""' : '');
-    return `<h4 class="${TITLE}">${TEXT.part(chosen + 1)}</h4>`
-      + `<div class="${ROW}" role="group" aria-label="${TEXT.lanes(chosen + 1)}">`
+    return `<h4 class="${TITLE}">${TEXT.part(s.chosen + 1)}</h4>`
+      + `<div class="${ROW}" role="group" aria-label="${TEXT.lanes(s.chosen + 1)}">`
       + lanes.map((l) => `<button type="button" class="${BUTTON}" data-build-lane="${l.note}" `
         + `aria-pressed="${hears(p, l.note)}"><span aria-hidden="true" class="h-3 w-3 `
         + `rounded-full ${l.tone}"></span>${esc(l.name)}</button>`).join('') + '</div>'
@@ -178,11 +182,11 @@ export function bindBuildUp(root, svc) {
       + `dark:text-white">${TEXT.loops(p.passes)}</output>`
       + button('more', '+', ` aria-label="${TEXT.more}"${off(p.passes >= BUILD_UP_LIMITS.passes)}`)
       + '</div>'
-      + button('earlier', '←', ` aria-label="${TEXT.earlier}"${off(chosen === 0)}`)
-      + button('later', '→', ` aria-label="${TEXT.later}"${off(chosen === parts.length - 1)}`)
-      + button('add', `+ ${TEXT.add}`, off(parts.length >= BUILD_UP_LIMITS.parts))
-      + button('copy', TEXT.copy, off(parts.length >= BUILD_UP_LIMITS.parts))
-      + button('remove', TEXT.remove, off(parts.length < 2))
+      + button('earlier', '←', ` aria-label="${TEXT.earlier}"${off(s.chosen === 0)}`)
+      + button('later', '→', ` aria-label="${TEXT.later}"${off(s.chosen === s.parts.length - 1)}`)
+      + button('add', `+ ${TEXT.add}`, off(s.parts.length >= BUILD_UP_LIMITS.parts))
+      + button('copy', TEXT.copy, off(s.parts.length >= BUILD_UP_LIMITS.parts))
+      + button('remove', TEXT.remove, off(s.parts.length < 2))
       + (own ? button('reset', TEXT.reset) : '') + '</div>';
   }
 
@@ -193,18 +197,18 @@ export function bindBuildUp(root, svc) {
     const lanes = loud();
     const some = lanes.length > 0;
     const loops = loopIsClip(model(), svc.clip());
-    const shown = on && some;
-    write('bar', !shown ? some ? `<span class="${COUNT}">${TEXT.count(parts.length)}`
+    const shown = s.on && some;
+    write('bar', !shown ? some ? `<span class="${COUNT}">${TEXT.count(s.parts.length)}`
       + '</span>' : ''
       : button('restart', TEXT.restart, loops ? '' : ' disabled=""')
-        + button('edit', TEXT.edit, ` aria-expanded="${editing}"`));
-    write('loop', on && !some ? `<p class="${NOTE}">${TEXT.empty}</p>` : loops || !(on || song)
+        + button('edit', TEXT.edit, ` aria-expanded="${s.editing}"`));
+    write('loop', s.on && !some ? `<p class="${NOTE}">${TEXT.empty}</p>` : loops || !(s.on || song)
       ? '' : `${song && song.looped ? '' : `<p class="${NOTE}">${TEXT.elsewhere}</p>`}`
         + `<div class="${ROW}">${button('back', TEXT.back)}</div>`);
     write('parts', shown ? partsHtml(lanes) : '');
-    write('edit', shown && editing ? editHtml(lanes) + `<div class="${ROW}">`
+    write('edit', shown && s.editing ? editHtml(lanes) + `<div class="${ROW}">`
       + `${button('song', TEXT.song, loops ? '' : ' disabled=""')}</div>`
-      + `<p class="${NOTE}">${TEXT.exportNote}</p>` : '');
+      + (song ? '' : `<p class="${NOTE}">${TEXT.exportNote}</p>`) : '');
     write('song', song ? `<p class="${NOTE}">${madeOf(song)}</p><div class="${ROW}">`
       + `${button('open', TEXT.open)}</div>` : '');
     paint();
@@ -212,37 +216,43 @@ export function bindBuildUp(root, svc) {
 
   /** What changes as the parts play: marks and words on the parts, never their markup. */
   function paint() {
-    act('on').setAttribute('aria-checked', String(on));
-    const queued = !on ? null : live ? run.queued(live.turn) : run.cued;
-    parts.forEach((p, i) => {
+    act('on').setAttribute('aria-checked', String(s.on));
+    const queued = !s.on ? null : s.live ? run.queued(s.live.turn) : run.cued;
+    s.parts.forEach((p, i) => {
       const el = partEl(i);
       if (!el) return;
-      const plays = !!live && live.index === i;
-      el.setAttribute('aria-pressed', String(i === chosen));
-      el.tabIndex = i === chosen ? 0 : -1;
+      const plays = !!s.live && s.live.index === i;
+      el.setAttribute('aria-pressed', String(i === s.chosen));
+      el.tabIndex = i === s.chosen ? 0 : -1;
       if (plays) el.setAttribute('aria-current', 'step');
       else el.removeAttribute('aria-current');
       el.toggleAttribute('data-queued', queued === i);
-      const last = i === parts.length - 1;
+      const last = i === s.parts.length - 1;
       el.querySelector('[data-build-state]').textContent = plays
-        ? last ? TEXT.last : TEXT.playing(live.pass + 1, p.passes)
+        ? last ? TEXT.last : TEXT.playing(s.live.pass + 1, p.passes)
         : queued === i ? `${TEXT.loops(p.passes)}, ${TEXT.queued}` : TEXT.loops(p.passes);
     });
-    const at = live ? live.index : run.cued;
-    svc.onQuiet(active() ? loud().map((l) => l.note).filter((n) => !hears(parts[at], n)) : []);
+    const at = s.live ? s.live.index : run.cued;
+    svc.onQuiet(active() ? loud().map((l) => l.note).filter((n) => !hears(s.parts[at], n)) : []);
   }
 
   function place(turn) {
     const { index, pass } = run.at(turn);
-    live = { turn, index, pass };
+    s.live = { turn, index, pass };
   }
+  /** The timeline runs: also in the moment before its first frame, which a seek has too. */
+  const going = () => {
+    const t = svc.liveTransport();
+    return !!t && t.playing && !t.armed;
+  };
   function tick(ph) {
-    if (!on || !ph || !ph.playing || !active()) {
-      if (!live) return;
-      live = null; // stopped: the next run begins at the cued part again
+    if (going() && ph && !ph.playing && active()) return; // about to begin, or a seek's gap
+    if (!s.on || !ph || !ph.playing || !active()) {
+      if (!s.live) return;
+      s.live = null; // stopped: the next run begins at the cued part again
       run.begin();
       paint();
-    } else if (!live || live.turn !== ph.turn) {
+    } else if (!s.live || s.live.turn !== ph.turn) {
       place(ph.turn);
       paint();
     }
@@ -250,49 +260,51 @@ export function bindBuildUp(root, svc) {
 
   function sync() {
     if (!svc.clip()) return;
-    const was = JSON.stringify(parts);
+    const was = JSON.stringify(s.parts);
     read();
-    if (JSON.stringify(parts) !== was) {
-      if (live) {
-        run.follow(parts, live.turn, map);
-        place(live.turn);
+    if (JSON.stringify(s.parts) !== was) {
+      if (s.live) {
+        run.follow(s.parts, s.live.turn, map);
+        place(s.live.turn);
       } else {
         const cue = map(run.cued);
-        run.set(parts);
+        run.set(s.parts);
         run.cue(cue);
         run.begin();
       }
       arm();
-    } else if (on) arm(); // the loop left the clip, or came back
+    } else if (s.on) arm(); // the loop left the clip, or came back
     render();
   }
 
   function edit(kind, arg) {
-    const r = partEdit(parts, chosen, kind, arg, loud().map((l) => l.note));
+    const r = partEdit(s.parts, s.chosen, kind, arg, loud().map((l) => l.note));
     if (!r) return;
-    const before = parts;
+    const before = s.parts;
     map = (i) => {
       const at = r.parts.indexOf(before[i]);
       return at < 0 ? Math.min(i, r.parts.length - 1) : at;
     };
     const d = dispatch({ type: 'METADATA_SET', buildUps: { [svc.clip().id]: r.parts } });
-    if (d.ok) chosen = r.index;
+    if (d.ok) s.chosen = r.index;
     else if (d.reason) say(d.reason, true);
     sync();
     map = (i) => i;
   }
 
   function choose(i, start) {
-    chosen = i;
+    s.chosen = i;
     if (!start) return;
-    if (live) {
-      run.jump(i, live.turn);
+    if (s.live) {
+      // The pass a tap still changes: just before the loop's end the next one has begun to be
+      // scheduled, and a part that started there would lack its first hit.
+      run.jump(i, Math.max(s.live.turn, svc.liveTransport().turnDue()));
       arm();
-      if (run.queued(live.turn) !== null) say(TEXT.queuedSay(i + 1));
+      if (run.queued(s.live.turn) !== null) say(TEXT.queuedSay(i + 1));
     } else {
       run.cue(i);
       run.begin();
-      if (on) say(TEXT.cued(i + 1));
+      if (s.on) say(TEXT.cued(i + 1));
     }
   }
 
@@ -301,14 +313,14 @@ export function bindBuildUp(root, svc) {
   function makeSong() {
     const m = model();
     const clip = svc.clip();
-    const r = compose(m, clip, parts, { target: effectiveTarget(m, clip),
+    const r = compose(m, clip, s.parts, { target: effectiveTarget(m, clip),
       lanes: loud().map((l) => l.note), nameOf });
     const d = r.refused ? { ok: false, reason: r.refused } : dispatch(r.action);
     if (!d.ok) {
       if (d.reason) say(d.reason, true);
       return;
     }
-    on = false;
+    s.on = false;
     sync();
     arm();
     say(madeOf(songOf(model())));
@@ -316,23 +328,23 @@ export function bindBuildUp(root, svc) {
 
   const ACTS = {
     on() {
-      on = !on;
+      s.on = !s.on;
       const t = svc.transport();
       const ph = svc.playhead();
-      run.begin(ph && ph.playing ? ph.turn : 0);
-      live = null;
-      if (on && ph && ph.playing) place(ph.turn);
+      run.begin(ph && ph.playing ? Math.max(ph.turn, t.turnDue()) : 0);
+      s.live = null;
+      if (s.on && ph && ph.playing) place(ph.turn);
       arm(t || undefined);
     },
-    edit() { editing = !editing; },
+    edit() { s.editing = !s.editing; },
     restart: () => choose(0, true),
     add: () => edit('add'),
     copy: () => edit('copy'),
     remove: () => edit('remove'),
     earlier: () => edit('move', -1),
     later: () => edit('move', 1),
-    fewer: () => edit('passes', parts[chosen].passes - 1),
-    more: () => edit('passes', parts[chosen].passes + 1),
+    fewer: () => edit('passes', s.parts[s.chosen].passes - 1),
+    more: () => edit('passes', s.parts[s.chosen].passes + 1),
     reset() {
       dispatch({ type: 'METADATA_SET', buildUps: { [svc.clip().id]: null } });
       sync();
@@ -363,33 +375,32 @@ export function bindBuildUp(root, svc) {
     if (!e.target.dataset || e.target.dataset.buildPart == null) return;
     const chord = chordOf(e);
     if (Object.hasOwn(KEYS, chord)) {
-      choose(Math.max(0, Math.min(parts.length - 1, chosen + KEYS[chord])), false);
+      choose(Math.max(0, Math.min(s.parts.length - 1, s.chosen + KEYS[chord])), false);
       render();
     } else if (Object.hasOwn(EDITS, chord)) EDITS[chord]();
     else return;
     e.preventDefault();
     e.stopPropagation();
-    partEl(chosen).focus({ preventScroll: true });
+    partEl(s.chosen).focus({ preventScroll: true });
   };
   const events = [['click', onClick], ['keydown', onKey]];
   for (const [type, fn] of events) root.addEventListener(type, fn);
-  read();
-  run.set(parts);
-  render();
+  sync();
   return {
     sync,
     tick,
     arm,
     wholeLoop() {
-      if (!on) return;
+      if (!s.on) return;
       ACTS.on();
       render();
     },
-    destroy() {
+    destroy(keep = false) {
       for (const [type, fn] of events) root.removeEventListener(type, fn);
-      on = false;
-      if (armed) armed.audition(null);
-      armed = null;
+      if (keep) return;
+      s.on = false;
+      if (s.armed) s.armed.audition(null);
+      s.armed = null;
     },
   };
 }

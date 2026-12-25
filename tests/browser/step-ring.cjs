@@ -53,7 +53,7 @@
 //   rg-calm     prefers-reduced-motion: the hand stands on whole steps and no hit flashes
 //   rg-dock     the keyboard unfolded by the user is found unfolded on the way back to the tab,
 //               and leaving the tab gives back the state from before
-//   rg-midi     "Exportovat MIDI" downloads the clip as a type 0 file: the ring's hits at their
+//   rg-midi     "Exportovat MIDI smyčky" downloads the clip as a type 0 file: the ring's hits at their
 //               beats, on channel 10 with the General MIDI drum numbers, at the document's tempo;
 //               the document and its history stay as they were (K118)
 //   bu-play     W022: the build-up on, each lane first sounds in the loop pass of its part and none
@@ -66,6 +66,8 @@
 //   bu-keys     arrows choose, Alt+arrow moves, + and - set the loops, Delete removes; the focus stays
 //   bu-voice    a row given another voice keeps its place in the parts, in one entry
 //   bu-leave    leaving the tab plays the whole loop again
+//   bu-redraw   a theme, and a sound knob let go, draw the card again and the part plays on; after a
+//               jump and a seek the same part sounds, and no lane of another
 //   bu-song     'Udělat z toho skladbu': one entry; the Studio opens on it; the rendered WAV has the
 //               lanes joining (a kick alone, then the hats' band rises), and undo takes it all back
 //   rg-axe      axe finds nothing in the Drums card, the build-up's editor open, in both themes
@@ -1264,6 +1266,57 @@ function defineChecks() {
     return { ok: alone === '60' && off === 'false', alone, whole: whole2, off };
   });
 
+  def('bu-redraw', async ({ page, size }) => {
+    const id = await ready(page, KIT);
+    await setParts(page, id, [{ lanes: [60], passes: 16 }, { lanes: [60, 62], passes: 16 },
+      { lanes: null, passes: 1 }]);
+    await mode(page, size, true);
+    await press(page, size, '[data-build="restart"]');
+    await listen(page);
+    await play(page, true);
+    const at = async (i, what) => until(async () => ((await partsNow(page))[i].plays ? true : null),
+      { ms: END_MS, what });
+    await at(0, 'bu-redraw: the first part plays');
+    // B1: the theme and a sound knob let go draw the whole card again.
+    const card = () => page.evaluate(() => {
+      const c = document.querySelector('[data-build-up]');
+      const drawn = !!c && c !== window.buCard;
+      window.buCard = c;
+      return drawn;
+    });
+    await card();
+    await page.evaluate(() => { const a = window.OSCILLA.app; a.setTheme
+      ? a.setTheme(a.theme === 'dark' ? 'light' : 'dark')
+      : (a.theme = a.theme === 'dark' ? 'light' : 'dark'); });
+    await until(async () => ((await card()) ? true : null),
+      { ms: UI_MS, what: 'bu-redraw: the theme draws the card again' });
+    const theme = { plays: (await partsNow(page))[0].plays, on: await page
+      .locator('[data-build="on"]').getAttribute('aria-checked') };
+    const knob = page.locator('[data-drums-knobs] [data-knob]').first();
+    await knob.scrollIntoViewIfNeeded();
+    const k = await knob.boundingBox();
+    await page.mouse.move(k.x + k.width / 2, k.y + k.height / 3);
+    await page.mouse.down();
+    await page.mouse.move(k.x + k.width / 2, k.y + k.height / 3 - 30, { steps: 5 });
+    await page.mouse.up();
+    await until(async () => ((await card()) ? true : null),
+      { ms: UI_MS, what: 'bu-redraw: the knob let go draws the card again' });
+    const heard = Object.keys(await first(page)).join();
+    // B6: a jump, then a seek: the part goes on, no lane of another is heard.
+    await press(page, size, '[data-build-part="1"]');
+    await at(1, 'bu-redraw: the tapped part plays');
+    await listen(page);
+    await page.evaluate(() => window.OSCILLA.studio.transport.locate(0.5));
+    const seek = await until(async () => {
+      const f = await first(page);
+      return f[60] !== undefined && f[62] !== undefined && (await playing(page))
+        ? { heard: Object.keys(f).join(), plays: (await partsNow(page))[1].plays } : null;
+    }, { ms: END_MS, what: 'bu-redraw: the part sounds after the seek' });
+    await play(page, false);
+    return { ok: theme.plays && theme.on === 'true' && heard === '60' && seek.plays
+      && seek.heard === '60,62', theme, heard, seek };
+  });
+
   def('bu-song', async ({ page, size }) => {
     const id = await ready(page, [0, 4, 8, 12].flatMap((s) => [hit(s), hit(s + 2, 66)]));
     await setParts(page, id, [{ lanes: [60], passes: 2 }, { lanes: null, passes: 1 }]);
@@ -1272,6 +1325,7 @@ function defineChecks() {
       await press(page, size, '[data-build="edit"]');
     }
     const note = await page.locator('[data-build-edit]').textContent();
+    const loopSays = await page.locator('[data-osc="synth.drums.midi"]').textContent();
     // Opening the Studio fits its graph's view, which is no history entry.
     const withoutView = async () => JSON.stringify({ ...JSON.parse(await model(page)), view: null });
     const before = await withoutView();
@@ -1285,6 +1339,11 @@ function defineChecks() {
     const [file] = await Promise.all([page.waitForEvent('download', { timeout: CHECK_MS }),
       page.evaluate(() => { window.OSCILLA.app.studioRenderWav(); })]);
     const wav = fs.readFileSync(await file.path());
+    const midi = page.locator('[data-osc="synth.drums.midi"]');
+    const says = [loopSays, await midi.textContent()];
+    const [mid] = await Promise.all([page.waitForEvent('download', { timeout: UI_MS }),
+      midi[size.touch ? 'tap' : 'click']()]);
+    const ons = readSmf(fs.readFileSync(await mid.path())).ons;
     const bright = hatBand(wav, m.loop.start, (m.loop.end - m.loop.start) / 3);
     await press(page, size, '[data-build="open"]');
     const opened = await until(() => page.evaluate(() => {
@@ -1306,7 +1365,11 @@ function defineChecks() {
       kept: was.every((c) => m.clips.some((x) => same(x, c))),
       after: added.every((c) => c.start >= m.loop.start), onBar: Math.abs(inBars - Math.round(inBars)) < 1e-6,
       note: /obsahuje celou smyčku/.test(note),
-      told: /stopa Gradace, od taktu \d+\. Smyčka Studia hraje ji/.test(said2),
+      told: /stopa Gradace, od taktu \d+\. Smyčka Studia ji hraje/.test(said2),
+      // The file is the song (B3): three bars, the hats (42) from the third.
+      midi: says.join() === 'Exportovat MIDI smyčky,Exportovat MIDI skladby'
+        && ons.filter((o) => o[2] === 36).length === 12
+        && Math.min(...ons.filter((o) => o[2] === 42).map((o) => o[0])) === 8.5,
       render: Math.max(bright[0], bright[1]) < bright[2] / 10,
       opened: !!mine && opened.shown === mine.id, undone: !!gone && (await withoutView()) === before };
     return { ok: Object.values(facts).every(Boolean), facts, said2, bright, opened };

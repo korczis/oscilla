@@ -25,7 +25,7 @@
 // one history entry. It is drawn again on every store update; a drag redraws only its knob.
 //
 //   createDrumsTab({ nodes, model, dispatch, say, transport, liveTransport, playhead, sink,
-//                    openStudio, exportMidi(clipId), tab,
+//                    openStudio, exportMidi({ clipId } | { song }), tab,
 //     knob(cid) -> html }) -> { html(), mount(), update() -> updated in place, destroy(),
 //     wholeLoop() when the workspace is left: nothing stops, every lane sounds }
 
@@ -35,9 +35,10 @@ import { DRUM_ROWS, DRUM_VOICES, STARTER, drumClipOf, lanesOf, namesOf, newDrumC
 import { PERC_VOICE_PARAMS, percParamKey } from '../perc-recipes.js';
 import { mountStepEditor } from '../../ui/kinds/step-editor.js';
 import { bindRecordSwitch, recordSwitchHtml } from '../../ui/kinds/record-switch.js';
-import { renameLane } from '../../studio/build-up.js';
+import { renameLane, songOf } from '../../studio/build-up.js';
+import { buildUpOf } from '../../studio/metadata.js';
 import { laneTone } from '../../ui/kinds/step-lanes.js';
-import { bindBuildUp, buildUpHtml } from './build-up.js';
+import { bindBuildUp, buildUpHtml, buildUpState } from './build-up.js';
 import { bindClipHeader, clipHeaderHtml } from './clip-header.js';
 import {
   PLAY_BUTTON, RECORD_BUTTON, bindTimelinePlay, timelinePlayHtml,
@@ -64,7 +65,7 @@ const LOOP = 'flex flex-col gap-2 px-2 sm:px-0 2xl:flex-row 2xl:flex-wrap 2xl:it
 const NARROW = '(max-width: 767.98px)';
 const TEXT = Object.freeze({
   title: 'BICÍ', grid: 'Bicí kroky', ring: 'Bicí kroky v kruhu', open: 'Otevřít ve Studiu',
-  midi: 'Exportovat MIDI',
+  midi: 'Exportovat MIDI smyčky', midiSong: 'Exportovat MIDI skladby',
   pads: 'Pady', voice: (name) => `Zvuk řady ${name}`, sound: 'ZVUK ŘADY',
   soundPick: 'Upravit zvuk řady', voiceSet: 'Změnit zvuk řady',
   noKit: 'Tento dokument Studia nemá '
@@ -80,6 +81,7 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, liveTra
   let sound = null; // the row voice the sound editor shows: the focused lane's
   const owner = { selection: [], page: 0 };
   const held = new Map(); // pad index -> note sounding
+  let building = buildUpState(); // the build-up of the shown clip: a redraw of the card keeps it
 
   const perc = () => nodes().get('perc') || null;
   const clipNow = () => (perc() ? drumClipOf(model(), perc().id) : null);
@@ -113,7 +115,9 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, liveTra
   const openHtml = () => `<button type="button" class="${BUTTON}" data-drums-open="" `
     + `data-osc="synth.drums.studio" data-osc-link="open-in">${TEXT.open}</button>`
     + `<button type="button" class="${BUTTON}" data-drums-midi="" `
-    + `data-osc="synth.drums.midi">${TEXT.midi}</button>`;
+    + `data-osc="synth.drums.midi">${midiText()}</button>`;
+  // The file holds the song once there is one, and the button says which.
+  const midiText = () => (songOf(model()) ? TEXT.midiSong : TEXT.midi);
 
   function padsHtml() {
     return `<h4 class="mt-3 text-xs font-bold tracking-widest text-gray-900 dark:text-white">`
@@ -221,6 +225,7 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, liveTra
     m = { root: body, editor, clipId: clip.id, view, playing: isPlaying() };
     // W022: the loop played part by part, its lanes joining one after another.
     m.build = bindBuildUp(body.querySelector('[data-drums-build]'), { model, clip: clipNow,
+      state: building,
       lanes: () => lanesOf(rows).map((note, i) => ({ note, name: namesOf(rows)[i],
         tone: laneTone(i).cell })),
       dispatch, say, transport, liveTransport, playhead, openStudio,
@@ -274,7 +279,9 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, liveTra
     // Play and Stop are timeline-play.js's (bound in mount).
     head.addEventListener('click', (e) => {
       if (e.target.closest('[data-drums-open]') && m) openStudio(m.clipId);
-      if (e.target.closest('[data-drums-midi]') && m) exportMidi(m.clipId);
+      if (!e.target.closest('[data-drums-midi]') || !m) return;
+      const song = songOf(model());
+      exportMidi(song ? { song } : { clipId: m.clipId });
     });
     body.addEventListener('change', (e) => {
       const pick = e.target.closest('[data-drums-sound]');
@@ -295,7 +302,7 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, liveTra
       const i = Number(sel.dataset.drumVoice);
       const from = lanesOf(rows)[i];
       rows = r.rows;
-      const ups = (model().metadata.buildUps || {})[clip.id];
+      const ups = buildUpOf(model(), clip.id);
       if (r.action) {
         const to = lanesOf(rows)[i];
         dispatch(!ups ? r.action : { type: 'BATCH', label: TEXT.voiceSet, steps: [r.action,
@@ -348,7 +355,7 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, liveTra
   }
 
   function mount() {
-    destroy();
+    destroy(tab() === 'drums'); // drawn again: a theme, a knob let go, another plate
     if (tab() !== 'drums') return;
     const body = typeof document !== 'undefined' && document.querySelector('[data-drums-body]');
     if (!body) return;
@@ -372,13 +379,15 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, liveTra
       steps: m.view.steps, stepBeats: m.view.stepBeats, beatsPerBar: m.view.beatsPerBar,
       selection: owner.selection, page: owner.page });
     m.build.sync();
+    const midi = document.querySelector('[data-drums-midi]');
+    if (midi && midi.textContent !== midiText()) midi.textContent = midiText();
     m.header.sync();
     syncBar();
     syncSound(); // undo, redo and the Studio's edits of the row's parameters
     return true;
   }
 
-  function destroy() {
+  function destroy(keep = false) {
     for (const i of [...held.keys()]) {
       sink().noteOff(held.get(i));
       held.delete(i);
@@ -386,7 +395,8 @@ export function createDrumsTab({ nodes, model, dispatch, say, transport, liveTra
     if (m) {
       m.offLane();
       m.claim.destroy();
-      m.build.destroy();
+      m.build.destroy(keep);
+      if (!keep) building = buildUpState();
       m.header.destroy();
       m.editor.destroy();
       m.record.destroy();

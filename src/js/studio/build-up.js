@@ -18,6 +18,7 @@
 //     kinds: add (after it, with the next lane), copy, remove, move by, passes n, lane note
 //   renameLane(parts, from, to) -> parts   a row took another voice
 //   changeOf(parts, i, lanes, nameOf) -> text   '+ Virbl' against the part before it
+//   markerOf(...the same) -> text   its number and as much of that as a marker's name holds
 //   compose(model, clip, parts, { target, lanes, nameOf }) -> { action, start, clips }
 //                                         | { refused }
 //
@@ -30,10 +31,14 @@
 //     run.at(turn) -> { index, pass }     pass counts from 0 inside the part; the last part goes
 //                                         on until the run stops
 //     run.queued(turn) -> index | null
+//     `turn` of begin and jump is the pass that can still be changed (transport.js turnDue)
 
 import { beatsPerBar } from './clip-loop.js';
-import { BUILD_UP_LIMITS } from './metadata.js';
-import { TIMELINE_MAX_S } from './schema.js';
+import { BUILD_UP_LIMITS, buildUpOf } from './metadata.js';
+import { DRAW_PASS_MUL } from './notes.js';
+import { NEW_STEP_GRID } from './notes-grid.js';
+import { NAME_MAX_CHARS, TIMELINE_MAX_S } from './schema.js';
+import { effectiveTarget } from './timeline.js';
 
 export const BUILD_UP_TEXT = Object.freeze({
   all: 'všechny řady',
@@ -53,7 +58,7 @@ export function derivedParts(lanes, bars) {
 }
 
 export function partsOf(model, clip, lanes, rows, bars) {
-  const own = (model.metadata.buildUps || {})[clip.id];
+  const own = buildUpOf(model, clip.id);
   if (!own) return { parts: derivedParts(lanes, bars), own: false };
   return { own: true, parts: own.map((p) => (p.lanes && p.lanes.some((n) => !rows.includes(n))
     ? { ...p, lanes: p.lanes.filter((n) => rows.includes(n)) } : p)) };
@@ -110,21 +115,42 @@ export function changeOf(parts, i, lanes, nameOf) {
     || BUILD_UP_TEXT.same;
 }
 
+/** The name of part `i` for its marker: the changes that fit a name, then "…". */
+export function markerOf(parts, i, lanes, nameOf) {
+  const whole = `${i + 1}. ${changeOf(parts, i, lanes, nameOf)}`;
+  if (whole.length <= NAME_MAX_CHARS) return whole;
+  const cut = whole.lastIndexOf(', ', NAME_MAX_CHARS - 3);
+  return `${whole.slice(0, cut > 0 ? cut : NAME_MAX_CHARS - 3)}, …`;
+}
+
 const SONG = /^track-build-up-\d+$/;
+const PART_MARK = /^\d+\. /;
+const NEAR = 1e-6;
 /**
  * The song on the timeline, read from the document (the last one, when there are more):
- * { clipId, start, looped } | null. looped: the loop region is the song's.
+ * { clipId, start, looped, clipIds } | null. looped: the loop region is the song's. clipIds: every
+ * clip of the song, with the loop's own clip where it is one of its passes.
  */
 export function songOf(model) {
-  const { tracks, clips, loop } = model.timeline;
+  const { tracks, clips, loop, markers } = model.timeline;
   const own = tracks.filter((t) => SONG.test(t.id))
     .map((t) => clips.filter((c) => c.trackId === t.id).sort((a, b) => a.start - b.start))
     .filter((list) => list.length).at(-1);
   if (!own) return null;
   const end = Math.max(...own.map((c) => c.start + c.duration));
-  const looped = loop.enabled && own.length > 1 && loop.start <= own[0].start + 1e-6
-    && loop.end >= end - 1e-6;
-  return { clipId: own[0].id, start: looped ? loop.start : own[0].start, looped };
+  const looped = loop.enabled && own.length > 1 && loop.start <= own[0].start + NEAR
+    && loop.end >= end - NEAR;
+  const marks = markers.filter((m) => PART_MARK.test(m.label));
+  const first = marks.filter((m) => m.label.startsWith('1. ') && m.time <= own[0].start + NEAR)
+    .map((m) => m.time);
+  const start = looped ? loop.start : first.length ? Math.max(...first) : own[0].start;
+  const target = effectiveTarget(model, own[0]);
+  // The loop's clip can be the last pass, with a part's marker on it, or follow the song.
+  const inSong = (c) => c.start < (looped ? loop.end : end) - NEAR
+    || (!looped && marks.some((m) => Math.abs(m.time - c.start) < NEAR));
+  return { clipId: own[0].id, start, looped, clipIds: clips.filter((c) => c.kind === 'notes'
+    && effectiveTarget(model, c) === target && c.start >= start - NEAR && inSong(c))
+    .map((c) => c.id) };
 }
 
 /**
@@ -132,7 +158,9 @@ export function songOf(model) {
  * marker per part and the loop region over them. Nothing on the timeline is written over: with
  * other clips there the song starts after the last of them and the loop's clip stays where it
  * is. Alone, the loop's clip becomes the first pass that has every note, or follows the last
- * part when none has, so the timeline, played or exported from its start, is the song.
+ * part when none has, so the timeline, played or exported from its start, is the song. A note with
+ * a probability is drawn anew in every bar, as in every loop: each clip has its own seed, which
+ * gives its first pass the draws of another pass of the loop.
  */
 export function compose(model, clip, parts, { target, lanes, nameOf }) {
   const all = clip.payload.notes;
@@ -147,6 +175,11 @@ export function compose(model, clip, parts, { target, lanes, nameOf }) {
   while (ids.has(`track-build-up-${k}`)) k += 1;
   const trackId = `track-build-up-${k}`;
   const at = (turn) => start + turn * clip.duration;
+  const grid = clip.payload.grid || { stepBeats: NEW_STEP_GRID.stepBeats, swing: 0, seed: 0 };
+  // noteDraw(seed, 0, i) is then the loop's draw in pass turn + 1; the loop's clip keeps pass 0.
+  const payloadOf = (turn, notes) => (notes.some((n) => n.p < 1) ? { ...clip.payload, notes,
+    grid: { ...grid, seed: (grid.seed ^ Math.imul(turn + 2, DRAW_PASS_MUL) ^ DRAW_PASS_MUL) >>> 0 } }
+    : { ...clip.payload, notes });
   const steps = [{ type: 'TRACK_ADD', id: trackId, kind: 'event', target,
     name: BUILD_UP_TEXT.track }];
   let turn = 0;
@@ -154,7 +187,7 @@ export function compose(model, clip, parts, { target, lanes, nameOf }) {
   let placed = !alone;
   parts.forEach((part, i) => {
     steps.push({ type: 'MARKER_ADD', time: at(turn),
-      label: `${i + 1}. ${changeOf(parts, i, lanes, nameOf)}` });
+      label: markerOf(parts, i, lanes, nameOf) });
     const notes = all.filter((n) => hears(part, n.note));
     for (let pass = 0; pass < part.passes; pass += 1, turn += 1) {
       if (notes.length) clips += 1;
@@ -163,7 +196,7 @@ export function compose(model, clip, parts, { target, lanes, nameOf }) {
         steps.push({ type: 'CLIP_MOVE', clipId: clip.id, start: at(turn) });
       } else if (notes.length) {
         steps.push({ type: 'CLIP_ADD', trackId, kind: 'notes', timeBase: 'tempo',
-          start: at(turn), duration: clip.duration, payload: { ...clip.payload, notes } });
+          start: at(turn), duration: clip.duration, payload: payloadOf(turn, notes) });
       }
     }
   });
