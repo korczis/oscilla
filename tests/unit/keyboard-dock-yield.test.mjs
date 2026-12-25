@@ -28,8 +28,10 @@ const SYNTH = () => routes.KEY_ROUTES.synth;
 
 test('the rule: a pad owning the notes folds the dock at every size and pointer', () => {
   assert.equal(typeof routes.dockState, 'function', 'routes.js exports dockState');
-  assert.equal(SYNTH().yieldsTo, 'xy-pad', "the Synth's route yields to its XY pad");
-  const owners = ['xy-pad', null, 'keys', 'landing-pad'];
+  assert.deepEqual([...SYNTH().yieldsTo], ['xy-pad', 'drums'],
+    "the Synth's route yields to its XY pad and its Drums tab");
+  const owners = ['xy-pad', 'drums', null, 'keys', 'landing-pad'];
+  const yielding = new Set(['xy-pad', 'drums']);
   const widths = [0, 320, 375, 390, 767, 767.98, 768, 820, 1024, 1280, 1536, 2560, NaN];
   let n = 0;
   for (const ws of ['synth', 'studio', 'playground', 'measure']) {
@@ -40,11 +42,11 @@ test('the rule: a pad owning the notes folds the dock at every size and pointer'
           for (const userExpanded of [false, true]) {
             // Neither the pointer nor the width enters the rule: the dock never covers the pad.
             // A page that is not an instrument (Measure) starts folded (route.folded, K247).
-            const folds = (ws === 'synth' && owner === 'xy-pad') || ws === 'measure';
+            const folds = (ws === 'synth' && yielding.has(owner)) || ws === 'measure';
             const want = folds && !userExpanded ? 'collapsed' : 'docked';
             const input = { route, owner, coarse, width, userExpanded };
             assert.equal(routes.dockState(input), want, JSON.stringify(input));
-            assert.equal(routes.dockYields(input), ws === 'synth' && owner === 'xy-pad',
+            assert.equal(routes.dockYields(input), ws === 'synth' && yielding.has(owner),
               JSON.stringify(input));
             n += 1;
           }
@@ -52,7 +54,7 @@ test('the rule: a pad owning the notes folds the dock at every size and pointer'
       }
     }
   }
-  assert.equal(n, 4 * 4 * 3 * 13 * 2);
+  assert.equal(n, 4 * 5 * 3 * 13 * 2);
 });
 
 test('the rule: the keys owning the notes dock it; the desktop and the phone fold alike', () => {
@@ -478,11 +480,45 @@ test('each applied dock state is sent to onDockChange subscribers; unsubscribing
     assert.equal(typeof yieldMod.onDockChange(null, () => {}), 'function');
   });
 
+test('W021: a surface that keeps the choice finds the keys as the user left them; the surface '
+  + 'left gives back the state from before, and the XY pad keeps no choice', async () => {
+  let workspace = 'synth';
+  const applied = [];
+  const d = yieldMod.createDockYield({ read: () => ({ workspace }), apply: (s) => applied.push(s) });
+  const settle = () => new Promise((r) => { queueMicrotask(() => queueMicrotask(r)); });
+  const own = async (id, owner, more = {}) => {
+    d.claim({ id, owner, home: 'synth', ...more });
+    await settle();
+  };
+  const drums = (on) => own('d', on ? 'drums' : null, { keepsChoice: true });
+  await own('nobody', null);
+  assert.equal(d.state, 'docked');
+  await drums(true);
+  assert.equal(d.state, 'collapsed', 'the Drums tab folds the keys');
+  assert.equal(d.toggle(), true);
+  assert.equal(d.state, 'docked', 'unfolded by the user');
+  await drums(false);
+  assert.equal(d.state, 'docked', 'left: the state from before');
+  await own('x', 'xy-pad');
+  assert.equal(d.state, 'collapsed', "the Drums tab's choice is not the XY pad's");
+  d.toggle();
+  await own('x', null);
+  await own('x', 'xy-pad');
+  assert.equal(d.state, 'collapsed', 'the XY pad folds them each time');
+  await own('x', null);
+  await drums(true);
+  assert.equal(d.state, 'docked', 'the choice is found again');
+  d.toggle();
+  await drums(false);
+  await drums(true);
+  assert.equal(d.state, 'collapsed', 'and folding is a choice too');
+});
+
 test('what the status line says of each state', () => {
   assert.match(yieldMod.dockSentence('collapsed', { yields: true, owner: 'xy-pad' }),
     /složí do úchytu, zatímco noty hraje XY pad: Alt\+K nebo úchyt ji zobrazí/);
   assert.match(yieldMod.dockSentence('docked', { yields: true, owner: 'xy-pad' }),
-    /zobrazená pod padem/);
+    /zobrazená: Alt\+K/);
   assert.equal(yieldMod.dockSentence('docked', { yields: false, why: 'viewport' }), '');
 });
 
@@ -629,8 +665,9 @@ test('no surface sets the dock state: dock-yield.js alone applies the rule', () 
   assert.match(src['src/js/midi/keyboard-ui.js'],
     /const kbdReleaseKeys = \(\) => \(kb \? kb\.releaseAll\(\) : 0\);/,
     'the keys-only release lets go of the keys\' own inputs only');
-  assert.deepEqual(having(/\bclaimNotes\s*\(/), [own, 'src/js/synth/view/xy-wiring.js'],
-    'the XY mount is the one surface that claims the notes');
+  assert.deepEqual(having(/\bclaimNotes\s*\(/), [own], 'a surface claims through the one helper');
+  assert.deepEqual(having(/\bclaimWhileShown\s*\(/), [own, 'src/js/synth/view/drums-tab.js',
+    'src/js/synth/view/xy-wiring.js'], 'the XY mount and the Drums tab claim the notes');
   // The catalogue declares the hook (src/js/ui/catalog/decl/keyboard.js, G001) and makes none.
   assert.deepEqual(having(/keyboard\.handle/).filter((f) => !f.startsWith('src/js/ui/catalog/')),
     [own], 'the handle is made in dock-yield.js');

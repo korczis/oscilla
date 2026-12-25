@@ -254,7 +254,7 @@ key range is not played and warned once per clip (`key-range`), as the live keys
 pitch records are re-played in time order from any earlier one (`handle.holdPitch(t)` holds the
 pitch and the velocity there), so an edit, an onset scheduled before a later one, or STOP leaves
 exactly the notes still due. Because each onset is an item of its own, an edit while playing,
-a tempo change included, re-plans the onsets after the edit's horizon (`EDIT_POLICY`
+a tempo change included (the same beat goes on), re-plans the onsets after the edit's horizon (`EDIT_POLICY`
 `futureItem`); a sounding onset plays as scheduled (`keep-until-end`). STOP cancels every onset
 not started (a ratchet's later onsets with it), releases the sounding gate at the stop time and
 holds the Keys pitch there; the census is 0 once the stop resolves. Tempo is
@@ -358,10 +358,12 @@ SCHEDULE_LEAD_S)`: nothing closer to now than the engine's scheduling lead is ch
 | …anything else (payload, start, a longer pattern clip) | `keep-until-end` | the current event stays; the edited clip plays from its next trigger (next loop pass or next play) |
 | Clip now covering `h` that never started | `next-trigger` | waits for its next trigger |
 | Automation lane changed | hold and continue | `cancelFrom: h`, a ramp in progress re-ended at `h` with its exact value, value pinned, then the new lane's events after `h` (a ramp that began before `h` now starts from the held value); where the new lane is elsewhere at `h` (a point removed, moved or re-valued, the lane's last event already behind `h`) a linear glide over `LANE_GLIDE_S` (the runtime crossfade, 20 ms) to the new lane's value, then its events after the glide. A removed lane leaves no scheduler record, and a lane added or restored (undo) while playing starts from the value its parameter has at `h` |
-| Loop region changed | re-anchor | a new pass grid from `h`; the position at `h` is continuous |
+| Loop region changed | re-anchor | a new pass grid from `h`; the position at `h` is continuous, and one past the end of a loop that was playing is wrapped into the new region (`timeline.js resumeAt`), so the run never falls out of its loop. A notes clip under `h` plays its later onsets: exactly those whose nearest frame is at or after `h` |
+| Tempo changed | re-anchor | the beat at `h` is kept, so no hit is played twice or left out; a document with nothing placed in beats (no tempo-linked clip, no Clock) stays where it is in seconds |
 
 Every decision is recorded (`plan.decisions`, `getState().decisions`) so the behaviour is
-inspectable and testable. A tempo change is an ordinary clip change (tempo-linked clips move).
+inspectable and testable. Otherwise a tempo change is an ordinary clip change (tempo-linked
+clips move).
 
 ## STOP (§184) and Escape (§185)
 

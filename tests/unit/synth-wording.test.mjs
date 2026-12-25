@@ -26,7 +26,17 @@ const SOURCES = [...walk('src/js/synth'), ...LAYER, 'src/js/studio/nodes/instrum
   'src/js/studio/adapters/instrument.js', 'src/js/studio/live-notes.js',
   // PR B: the engines' definitions, adapters and voice host (K090-K092, K121-K123).
   'src/js/studio/nodes/engines.js', 'src/js/studio/adapters/engines.js',
-  'src/js/studio/adapters/voices.js']
+  'src/js/studio/adapters/voices.js',
+  // The notes clip on the audio clock (K068), its steps in the Inspector (W008) and Record (K223).
+  'src/js/studio/notes.js', 'src/js/studio/notes-grid.js', 'src/js/studio/notes-record.js',
+  'src/js/studio/note-player.js', 'src/js/studio/timeline-compiler.js',
+  'src/js/studio/clip-targets.js', 'src/js/studio/transport.js',
+  'src/js/ui/studio/transport-bar.js', 'src/js/ui/studio/transport-commands.js',
+  'src/js/ui/studio/transport-view.js', 'src/js/ui/studio/timeline-view.js',
+  'src/js/ui/studio/inspector-steps.js',
+  // K118: the MIDI file's codec, drum table and sentences.
+  'src/js/midi/smf.js', 'src/js/midi/gm-drums.js', 'src/js/studio/midi-file.js',
+  ...walk('src/js/ui/kinds').filter((p) => /\/(step-|record-switch)/.test(p))]
   .map((p) => [p, readFileSync(join(ROOT, p), 'utf8')]);
 
 const BANNED = /\b(ms-?20|korg|arturia|moog|roland|kaoss\w*|ableton|elektron|dx-?7|tb-?303|tr-?808|minimoog|prophet|behringer)\b/i;

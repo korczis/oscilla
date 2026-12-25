@@ -20,7 +20,7 @@ test('one table: each workspace names its sink and its first arm state', () => {
   assert.deepEqual(Object.keys(mod.KEY_ROUTES).sort(), ['playground', 'studio', 'synth']);
   // U100: the Synth keeps its chips and three rows below the page header on a short phone.
   assert.deepEqual(JSON.parse(JSON.stringify(mod.KEY_ROUTES.synth)),
-    { plays: 'synthSink', armed: true, editors: null, yieldsTo: 'xy-pad',
+    { plays: 'synthSink', armed: true, editors: null, yieldsTo: ['xy-pad', 'drums'],
       keepsRoom: { toolbar: '[data-osc="page.header"]', editorMin: mod.SYNTH_CONTENT_MIN_PX,
         stackedBelow: 0, keptBy: '[data-osc="synth.panel"][data-keeps-dock]' } });
   assert.equal(mod.SYNTH_CONTENT_MIN_PX, 192);

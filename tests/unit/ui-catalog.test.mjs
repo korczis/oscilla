@@ -125,6 +125,7 @@ const CONTRACT = [
   ['studio.inspector.connect', 'open', 'button'], ['studio.inspector.savePatch', 'open', 'button'],
   ['studio.inspector.allowMic', 'action', 'button'],
   ['studio.inspector.svsStep', 'action', 'button'], // K226
+  ['studio.inspector.midi', 'action', 'button'], ['export.midi', 'action', 'button'], // K118
   ['studio.inspector.limitNote', 'readout', 'p'],
   ['studio.inspector.presetsBox', 'panel', 'div'], ['studio.inspector.presets', 'open', 'button'],
   ['studio.inspector.presets.menu', 'choice', 'ul'],
@@ -137,7 +138,7 @@ const CONTRACT = [
   ['synth-view', 'workspace', 'section'], ['synth.preset', 'choice', 'select'],
   ['synth.arm', 'switch', 'button'], ['synth.studio', 'open', 'button'],
   ['synth.steps', 'panel', 'section'],
-  ['synth.drums.studio', 'open', 'button'],
+  ['synth.drums.studio', 'open', 'button'], ['synth.drums.midi', 'action', 'button'],
   ['synth.copy-link', 'action', 'button'], ['synth.tab', 'choice', 'button'],
   ['synth.status', 'readout', 'p'], ['synth.notice', 'readout', 'div'],
   ['synth.notice.close', 'action', 'button'], ['synth.notice.short', 'readout', 'p'],

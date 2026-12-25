@@ -20,14 +20,14 @@ const finite = (v) => typeof v === 'number' && Number.isFinite(v);
  *         duration, division, period, truncated: false, order }]
  */
 export function clockTicks(model, info, toAudio, { pass = 0, generation = 0, tolerance = 1e-6,
-  registry = NODE_REGISTRY } = {}) {
+  from = info.posStart - tolerance, registry = NODE_REGISTRY } = {}) {
   const out = [];
   const tempo = model.transport && finite(model.transport.tempo) ? model.transport.tempo : 120;
   model.graph.nodes.forEach((node, order) => {
     if (node.type !== 'clock' || !registry.get(node.type)) return;
     const period = divisionSeconds(node.params.division, tempo);
     if (!(period > 0)) return;
-    for (let m = Math.max(0, Math.ceil((info.posStart - tolerance) / period));
+    for (let m = Math.max(0, Math.ceil(from / period));
       m * period < info.posEnd - tolerance; m++) {
       const position = m * period;
       const startTime = toAudio(position);

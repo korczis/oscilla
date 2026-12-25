@@ -14,16 +14,21 @@
 //                 of the clip that is a drum voice (so no note is ever hidden), at most 8
 //   lanesOf(rows) -> note numbers;  namesOf(rows) -> Czech names
 //   drumClipOf(model, percId) -> clip | null  the first notes clip on a track of the engine
-//   newDrumClip(model, percId) -> BATCH action  a track on the engine and an empty one-bar
-//                 notes clip on the new step grid, one history entry
+//   STARTER       an original one-bar pattern, voice -> { steps, accents }: the first tap of an
+//                 empty tab sounds (W021)
+//   newDrumClip(model, percId, pattern = {}) -> BATCH action  a track on the engine and a
+//                 one-bar notes clip on the new step grid, empty or with the pattern's hits,
+//                 looped when no loop is on, one history entry
 //   voiceChange(clip, rows, row, voice) -> { action, rows } | { refused }
 
+import { newLoopSteps } from '../studio/clip-loop.js';
 import { NEW_STEP_GRID } from '../studio/notes-grid.js';
+import { STEP_VEL } from '../ui/kinds/step-grid-model.js';
 
 /** The Synth's Drums tab (Q019: a Pro tab of the one Synth workspace). */
 export const DRUMS_TAB = Object.freeze({ id: 'drums', label: 'Bicí', title: 'Bicí',
-  description: 'Bicí kroky jednoho taktu na perkusním enginu panelu: řada je zvuk sady, krok '
-    + 'jeho úder. Pady pod mřížkou zahrají řadu hned; Přehrát spustí transport Studia.' });
+  description: 'Bicí smyčka na perkusním enginu panelu jako kruh a jako mřížka: řada je zvuk '
+    + 'sady, krok jeho úder. Pady zahrají řadu hned; Přehrát spustí transport Studia.' });
 
 /** Every voice of the kit at its untransposed note (perc-recipes.js PERC_KEYMAP, octave 5). */
 export const DRUM_VOICES = Object.freeze([
@@ -41,6 +46,13 @@ export const DRUM_ROWS = Object.freeze(['kick', 'snare', 'clap', 'hatClosed', 'h
   'tomMid']);
 const MAX_ROWS = 8;
 const TRACK_NAME = 'Bicí';
+
+export const STARTER = Object.freeze({
+  kick: { steps: [0, 3, 10], accents: [0] },
+  snare: { steps: [4, 12, 15], accents: [4, 12] },
+  hatClosed: { steps: [2, 5, 8, 11, 14], accents: [] },
+  tomMid: { steps: [7], accents: [] },
+});
 
 export const DRUM_TEXT = Object.freeze({
   taken: (label) => `${label} už má jiná řada; každý zvuk sady hraje jedna řada.`,
@@ -68,15 +80,22 @@ export function drumClipOf(model, percId) {
     && (c.target === percId || (!c.target && tracks.has(c.trackId)))) || null;
 }
 
-export function newDrumClip(model, percId) {
+const patternNotes = (pattern, len) => Object.entries(pattern)
+  .flatMap(([voice, { steps, accents }]) => steps.map((step) => ({ at: step * len,
+    note: byVoice.get(voice).note, len, vel: accents.includes(step) ? 1 : STEP_VEL })))
+  .sort((a, b) => a.at - b.at || a.note - b.note);
+
+export function newDrumClip(model, percId, pattern = {}) {
   const ids = new Set(model.timeline.tracks.map((t) => t.id));
   let k = 1;
   while (ids.has(`track-drums-${k}`)) k += 1;
   const trackId = `track-drums-${k}`;
+  const beats = NEW_STEP_GRID.steps * NEW_STEP_GRID.stepBeats;
   return { type: 'BATCH', label: 'Bicí klip', steps: [
     { type: 'TRACK_ADD', id: trackId, kind: 'event', target: percId, name: TRACK_NAME },
-    { type: 'CLIP_ADD', trackId, kind: 'notes', startBeats: 0,
-      durationBeats: NEW_STEP_GRID.steps * NEW_STEP_GRID.stepBeats, payload: { notes: [] } },
+    { type: 'CLIP_ADD', trackId, kind: 'notes', startBeats: 0, durationBeats: beats,
+      payload: { notes: patternNotes(pattern, NEW_STEP_GRID.stepBeats) } },
+    ...newLoopSteps(model, beats),
   ] };
 }
 

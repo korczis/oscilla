@@ -11,7 +11,7 @@
 
 export const KINDS = Object.freeze(['param', 'switch', 'choice', 'transport', 'action',
   'readout', 'empty', 'open', 'fullscreen', 'panel', 'workspace', 'node-face', 'edge', 'clip',
-  'step-grid']);
+  'step-grid', 'step-ring']);
 
 export const STATE_NONE_KINDS = Object.freeze(['action', 'open', 'readout', 'panel',
   'workspace']);

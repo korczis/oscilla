@@ -6,5 +6,6 @@
 //   KIND_DECLARATIONS   [frozen kind declaration], one per kind, in kind order
 
 import stepGrid from './step-grid.js';
+import stepRing from './step-ring.js';
 
-export const KIND_DECLARATIONS = Object.freeze([stepGrid]);
+export const KIND_DECLARATIONS = Object.freeze([stepGrid, stepRing]);

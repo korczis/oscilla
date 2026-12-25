@@ -119,7 +119,7 @@ import {
 } from '../xy.js';
 import { limitBoundText } from '../../studio/compiler.js';
 import { esc } from './face.js';
-import { claimNotes, hasBox } from '../../midi/dock-yield.js';
+import { claimWhileShown } from '../../midi/dock-yield.js';
 import { knobModel } from './knob.js';
 import { padTakeId } from '../../studio/notes-record.js';
 import {
@@ -603,27 +603,12 @@ export function mountSynthXy(host, { store, transport = null, panel, owner = XY_
   // below xl (`max-xl:hidden`) or a closed tab; its ResizeObserver follows it shown and hidden.
   // Pad R under the Panel face (K220) plays beside the docked keyboard: it claims nothing.
   const surface = owns && claim ? box.querySelector('[data-xy-surface]') || box : null;
-  let claimed = false;
-  const shown = () => typeof surface.getBoundingClientRect !== 'function'
-    || hasBox(surface.getBoundingClientRect());
-  const sync = () => {
-    if (destroyed || !surface || shown() === claimed) return;
-    claimed = !claimed;
-    claimNotes(win, claimed ? { id: uid, owner: owns, home: HOME[owner] || owner, el: surface }
-      : { id: uid, owner: null });
-  };
-  if (surface) {
-    sync();
-    if (win && typeof win.ResizeObserver === 'function') {
-      const ro = new win.ResizeObserver(sync);
-      ro.observe(surface);
-      offs.push(() => ro.disconnect());
-    }
-  }
+  const notesClaim = surface ? claimWhileShown(win, { id: uid, owner: owns,
+    home: HOME[owner] || owner, el: surface }) : null;
 
   return {
     get view() { return view; },
-    get notes() { return claimed ? owns : null; },
+    get notes() { return notesClaim && notesClaim.claimed ? owns : null; },
     owner,
     release,
     destroy() {
@@ -636,8 +621,7 @@ export function mountSynthXy(host, { store, transport = null, panel, owner = XY_
       while (offs.length) offs.pop()();
       if (input && typeof input.off === 'function') input.off();
       target.unwire();
-      if (claimed) claimNotes(win, { id: uid, owner: null });
-      claimed = false;
+      if (notesClaim) notesClaim.destroy();
     },
   };
 }

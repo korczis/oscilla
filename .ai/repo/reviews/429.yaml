@@ -1,0 +1,25 @@
+# Review of U016 (Play from the start draws the Studio's skip-back glyph), the commit f7dca980 of
+# pull request #429, landed through train #437 (437.yaml, which names #429 but not U016).
+# Written after the merge, on 2026-12-25, because U016's criterion asks for a verdict that names
+# it. Reviewer: the rhythm-issues agent of session 0787745d. Disclosure: this session built none
+# of f7dca980, #429 or #437; it also proposes the stamp of U016, which the merger judges.
+#
+# Scope: f7dca980 only. The other members of #429, U013 and U022, are judged in 437.yaml and were
+# not read here. Its neighbours, named by U016's objective, are untouched by it: C005, K017, K047,
+# W005, V411, G009, F003, F008, F009.
+#
+# Read: src/index.html changes one <use> of [data-osc=seq.start] from #i-skip to #s-return and
+# removes the symbol #i-skip, whose only user it was; id, data-osc, aria-label, class and handler
+# stay. On main c2c9a57b9 #i-skip is absent from src/ and both controls draw #s-return.
+# Run: tests/unit/transport-glyphs.test.mjs 0/2 on f7dca980^, 2/2 on c2c9a57b9;
+# tests/browser/sequencer.cjs on c2c9a57b9 255/255, its U016 check passing in chromium, firefox
+# and webkit and its play-from-the-start step after it; ui-flowbite-pro-record --check equal.
+#
+# The digest is scripts/review-verdict.mjs --content --list --head cc804e8c --base 2195a7a3: #429
+# changed no guarded path, so it is the digest of the empty list.
+schema: review-verdict/v1
+pr: 429
+verdict: merge
+reviewer: rhythm-issues agent (claude-code 0787745d)
+content: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+findings: []

@@ -684,14 +684,16 @@ export function createSynthUi({ get, setupAudio = () => {}, announce = () => {},
   const { noteOn, noteOff, legato, allOff, disarm, armedText } = createSynthNotes({ get,
     transport, cmp: () => cmp, say, played, playedModule, present, nodes, panel,
     ENGINE_IDS, syncArmed });
+  const head = {}; // the playhead a frame reads, filled in place (W020)
   // K222 Drums tab: the step grid on the percussion engine's notes clip
   const drums = createDrumsTab({ nodes, model, dispatch, say, transport, tab,
     knob: (cid) => {
       const x = controlOf(cid);
       return x && x.node ? knobHtml(cid, x.c, valueOf(x), null, panelTokens(host())) : '';
     },
-    playhead: () => (get().transport ? get().transport.playhead() : null),
-    sink: () => ({ noteOn, noteOff }), openStudio: (id) => {
+    playhead: () => (get().transport ? get().transport.playheadInto(head) : null),
+    sink: () => ({ noteOn, noteOff }), exportMidi: (id) => cmp.studioExportMidi({ clipId: id }),
+    openStudio: (id) => {
       handle().dispatch({ type: 'SELECTION_CHANGE', selection: { clips: [id] } });
       cmp.setWorkspace('studio');
     } });

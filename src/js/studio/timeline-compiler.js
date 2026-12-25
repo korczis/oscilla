@@ -60,7 +60,7 @@ import {
 } from './automation.js';
 import {
   CONTIGUITY_TOLERANCE_S, anchorEndTime, audioTimeOf, clipEnd, createAnchor,
-  effectiveTarget, passInfo, positionAt, rateOf, timelineEnd,
+  effectiveTarget, passInfo, positionAt, positionInto, rateOf, resumeAt, timelineEnd,
 } from './timeline.js';
 import { STUDIO_XFADE_S } from './compiler.js';
 import { clipTarget } from './clip-targets.js';
@@ -103,7 +103,10 @@ export const EDIT_POLICY = Object.freeze({
   newUnderPlayhead: 'next-trigger', // a clip now covering the horizon that never started
   automation: 'hold-and-continue', // exact value held at the horizon, new events after it;
   //                                   where the new lane is elsewhere there, a LANE_GLIDE_S glide
-  loopChange: 're-anchor', // a new pass grid from the horizon; the position stays continuous
+  // a new pass grid from the horizon; the position stays continuous, wrapped into a loop that
+  // now ends before it, and a notes clip under it plays its later onsets
+  loopChange: 're-anchor',
+  tempoChange: 're-anchor', // the same beat at the horizon (timeline.js resumeAt)
 });
 
 /** STOP policy (§184), as data; scheduler.stop() implements it. */
@@ -271,8 +274,16 @@ export function compilePass(model, anchor, k, { registry = NODE_REGISTRY } = {})
   const warnings = [];
   const looping = !!anchor.loop;
   const gen = anchor.generation;
+  // The pass an edit resumed: what was due from its first frame on, never earlier than it.
+  const resumed = k === 0 && anchor.resumed > 0;
+  const from = info.posStart - (resumed ? anchor.resumed : CONTIGUITY_TOLERANCE_S);
+  const toAudio = (pos) => (resumed ? Math.max(info.startTime, audioTimeOf(anchor, k, pos))
+    : audioTimeOf(anchor, k, pos));
   model.timeline.clips.forEach((clip, order) => {
-    if (clip.start < info.posStart - CONTIGUITY_TOLERANCE_S
+    const target = effectiveTarget(model, clip);
+    const onsets = clip.kind === 'notes' && playsNotesClip(model, target, registry);
+    const under = resumed && onsets && clipEnd(clip) > info.posStart; // its later onsets play on
+    if ((clip.start < from && !under)
       || clip.start >= info.posEnd - CONTIGUITY_TOLERANCE_S) return;
     let duration = clip.duration;
     let truncated = false;
@@ -290,8 +301,7 @@ export function compilePass(model, anchor, k, { registry = NODE_REGISTRY } = {})
         + 'than its minimum; it does not play in loop passes.');
       return;
     }
-    const target = effectiveTarget(model, clip);
-    const startTime = audioTimeOf(anchor, k, clip.start);
+    const startTime = toAudio(clip.start);
     const base = { key: `${clip.id}#${gen}.${k}`, clipId: clip.id, trackId: clip.trackId, target,
       pass: k, position: clip.start, startTime, truncated, order,
       clip: clipSnapshot(model, clip) };
@@ -305,19 +315,19 @@ export function compilePass(model, anchor, k, { registry = NODE_REGISTRY } = {})
       items.push({ ...base, type: 'pattern', duration: tl.duration,
         endTime: startTime + tl.duration, sequence, events,
         level: node && finite(node.params.level) ? node.params.level : 1 });
-    } else if (clip.kind === 'notes' && playsNotesClip(model, target, registry)) {
+    } else if (onsets) {
       // K068: one item per onset, so an edit or a tempo change re-plans those after its horizon.
       items.push(...noteItems(clip, base, { pass: k, tempo: model.transport.tempo,
-        cutS: truncated ? duration : null, toAudio: (pos) => audioTimeOf(anchor, k, pos) }));
+        cutS: truncated ? duration : null, toAudio }).filter((it) => it.position >= from));
     } else {
-      const endTime = audioTimeOf(anchor, k, clip.start + duration);
+      const endTime = toAudio(clip.start + duration);
       const action = clip.kind === 'event' ? (clip.payload.action || 'gate')
         : clip.payload.action;
       items.push({ ...base, type: clip.kind, action, duration: endTime - startTime, endTime });
     }
   });
-  items.push(...clockTicks(model, info, (pos) => audioTimeOf(anchor, k, pos), {
-    pass: k, generation: gen, tolerance: CONTIGUITY_TOLERANCE_S, registry }));
+  items.push(...clockTicks(model, info, toAudio, { pass: k, generation: gen, from,
+    tolerance: CONTIGUITY_TOLERANCE_S, registry }));
   if (looping && k > 0 && model.timeline.clips.some((c) => c.kind === 'measurement'
     && c.start >= info.posStart - CONTIGUITY_TOLERANCE_S && c.start < info.posEnd)) {
     warnings.push('Measurement clips inside the loop region repeat on every pass.');
@@ -410,7 +420,7 @@ export { holdEvents } from './automation.js';
  *   nextWakeMs(now)   -> ms until the next advance (null when done or stopped)
  *   edit(model, now)  -> rebuild plan (EDIT_POLICY)
  *   stop(now)         -> stop plan (STOP_POLICY)
- *   playhead(now)     -> positionAt(anchor, now) (§94)
+ *   playhead(now)     -> positionAt(anchor, now) (§94); playheadInto(now, out) into `out`
  *   getState()        -> { anchor, scheduledUntil, active, stopped, decisions }
  * opts: { sampleRate, baseTime, startPosition = 0, lookAheadS = TIMELINE_LOOKAHEAD_S, registry }
  */
@@ -560,14 +570,16 @@ export function createTimelineScheduler(initialModel, opts = {}) {
     const l0 = prevModel.timeline.loop;
     const l1 = nextModel.timeline.loop;
     model = nextModel;
-    if (!sameJson(l0, l1) && pos) {
-      anchor = createAnchor(model, { baseTime: horizon, startPosition: pos.position,
-        sampleRate: sr, generation: anchor.generation + 1, freeRun });
+    const go = pos && resumeAt(prevModel, model, anchor, pos);
+    if (go && (!sameJson(l0, l1) || go.scale !== 1)) {
+      anchor = createAnchor(model, { baseTime: pos.playing ? horizon : anchor.baseTime,
+        startPosition: go.position, sampleRate: sr, generation: anchor.generation + 1, freeRun,
+        resumed: pos.playing ? (0.5 * go.scale) / sr : 0 });
       plan.reanchored = true;
     } else {
       anchor = { ...createAnchor(model, { baseTime: anchor.baseTime,
         startPosition: anchor.startPosition, sampleRate: sr, generation: anchor.generation,
-        freeRun }),
+        freeRun, resumed: anchor.resumed }),
       baseFrame: anchor.baseFrame, baseTime: anchor.baseTime };
     }
     cache = new Map();
@@ -646,7 +658,7 @@ export function createTimelineScheduler(initialModel, opts = {}) {
       if (fresh) {
         const node = nodeOf(model, target.node);
         fallback = node && finite(node.params[target.param]) ? node.params[target.param]
-          : lane && pos ? laneValueAt(lane.points, pos.position) : null;
+          : lane && go ? laneValueAt(lane.points, go.position) : null;
       }
       const held = holdEvents(scheduled, horizon, fallback);
       let events = [...held.events];
@@ -713,6 +725,7 @@ export function createTimelineScheduler(initialModel, opts = {}) {
     edit,
     stop,
     playhead: (now) => positionAt(anchor, now),
+    playheadInto: (now, out) => positionInto(anchor, now, out),
     getState: () => ({ anchor, scheduledUntil, active: [...active.values()], stopped,
       decisions: [...decisions], model }),
   });

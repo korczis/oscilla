@@ -17,18 +17,20 @@
 //               horizontal page scroll
 //   sg-drag     a drag along the lane (the mouse at 1536 px, touch pointers at 390 px) switches
 //               steps 1-4 on in one CLIP_UPDATE: the notes reach the clip's notes array within
-//               'step note in model' (2 s), one undo entry, and one undo gives the empty clip
+//               'step note in model' (2 s), one undo entry; the Studio timeline shows the same
+//               clip, selected, at the same revision; and one undo gives the empty clip
 //   sg-keys     arrows and Enter: ArrowRight then Enter puts a note at step 2 (at 0.25 beats),
 //               ] keeps the focus on the same column of the next page and [ brings it back
-//               (review R2-W8-2), Delete takes it off, each edit one undo entry; Space builds
-//               nothing in the grid
+//               (review R2-W8-2), Delete takes it off, each edit one undo entry that one undo
+//               takes back; Space builds nothing in the grid
 //   sg-playhead with a note in the clip, Studio's Play: aria-current=step appears on a step and
 //               moves to another within 'step playhead moves' (3 s); Stop clears it
 //   sg-list     K221: a selected Step Modulator's steps are the kind's param-list lane in the
 //               Inspector (no comma-separated text field): a vertical drag up step 3 (mouse;
 //               touch pointers on the phone) raises it near the maximum in one undo entry;
 //               PageUp at the maximum adds nothing and says no spliced English; Delete on
-//               step 4 switches it off to 0, the bipolar range's neutral value, never -1
+//               step 4 switches it off to 0, the bipolar range's neutral value, never -1; one
+//               undo takes back the Delete and one the drag
 //   no-console-errors
 'use strict';
 
@@ -212,11 +214,21 @@ function defineChecks() {
         + `${JSON.stringify(page.lastDragHits || null)}; selection ${sel}`);
     });
     const one = (await undoDepth(page)) === depth + 1;
+    // Interlinked: the Studio timeline shows the grid's clip, selected, at the same revision.
+    const revision = () => page.evaluate(() => window.OSCILLA.studio.store.getRevision());
+    const edited = await revision();
+    const lane = page.locator('[data-osc="studio.subview"][data-value="timeline"]');
+    if (await lane.isVisible()) await lane.click();
+    await until(() => page.evaluate((cid) => {
+      const el = document.querySelector(`[data-osc="studio.timeline"] [data-clip="${cid}"]`);
+      return !!(el && el.getClientRects().length && el.dataset.selected === 'true');
+    }, id), { ms: UI_MS, what: 'sg-drag: the timeline shows the grid\'s clip, selected' });
+    const linked = (await revision()) === edited;
     await page.evaluate(() => window.OSCILLA.studio.store.undo());
     const undone = await until(async () => ((await notesOf(page, id)).length === 0 ? true
       : null), { ms: UI_MS, what: 'sg-drag: one undo gives the empty clip' });
     return { ok: JSON.stringify(notes) === JSON.stringify([[0, 60], [0.25, 60], [0.5, 60],
-      [0.75, 60]]) && one && undone, notes, one };
+      [0.75, 60]]) && one && linked && undone, notes, one, linked };
   });
 
   def('sg-keys', async ({ page }) => {
@@ -248,12 +260,20 @@ function defineChecks() {
     const off = await until(async () => ((await notesOf(page, id)).length === 0 ? true : null),
       { ms: NOTE_MS, what: 'sg-keys: Delete takes the step off' });
     const steps = (await undoDepth(page)) - depth;
+    // One undo per gesture: the Delete's gives the note back, the Enter's the empty clip.
+    const undo = () => page.evaluate(() => window.OSCILLA.studio.store.undo());
+    await undo();
+    const unDelete = await until(async () => (JSON.stringify(await notesOf(page, id))
+      === JSON.stringify(on) ? true : null), { ms: UI_MS, what: 'sg-keys: one undo takes back Delete' });
+    await undo();
+    const unEnter = await until(async () => ((await notesOf(page, id)).length === 0 ? true : null),
+      { ms: UI_MS, what: 'sg-keys: one undo takes back Enter' });
     if (await page.evaluate(() => window.OSCILLA.studio.transport.playing)) {
       await page.evaluate(() => window.OSCILLA.app.studioStop());
     }
     return { ok: spaceNotes.length === 0 && JSON.stringify(on) === '[[0.25,60]]'
-      && focused === 'C4, krok 2, zapnuto' && paged > 1 && off && steps === 2, on, focused,
-    paged, steps };
+      && focused === 'C4, krok 2, zapnuto' && paged > 1 && off && steps === 2
+      && unDelete && unEnter && (await undoDepth(page)) === depth, on, focused, paged, steps };
   });
 
   def('sg-playhead', async ({ page }) => {
@@ -351,7 +371,15 @@ function defineChecks() {
     const live = await page.evaluate(() => [...document.querySelectorAll('[aria-live]')]
       .map((el) => el.textContent).join(' '));
     const spliced = /values must be numbers/.test(live);
+    // One undo per gesture here too: Delete's gives step 4 back, the drag's the first list.
+    const undone = [];
+    for (const [want, what] of [[a, 'Delete'], [before, 'the drag']]) {
+      await page.evaluate(() => window.OSCILLA.studio.store.undo());
+      undone.push(await until(async () => (JSON.stringify(await steps()) === JSON.stringify(want)
+        ? true : null), { ms: UI_MS, what: `sg-list: one undo takes back ${what}` }));
+    }
     return { ok: text === 0 && one && two && b[3] === 0 && b[0] === 1 && !spliced
+      && undone.length === 2 && (await undoDepth(page)) === d0
       && b.length === before.length
       && b.every((v, i) => (i === 2 || i === 3 ? true : v === before[i])), before, a, b, text,
     spliced };

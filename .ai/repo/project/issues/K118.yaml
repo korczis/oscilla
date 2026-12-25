@@ -11,16 +11,16 @@ objective: "Lands as feat(midi). A pure Standard MIDI File codec (types 0 and 1,
 why: "Owner direction of 2026-10-29, relayed by the coordinator in English from the owner's Czech: a proper sequencer, a semi-modular synth of the genre the owner named with everything, dragging patch cables, maximally friendly; then every kind of synthesis, a beat machine, an XY performance pad, clip-based MIDI arrangement, a piano keyboard, all interlinked, connected to the LFO, the labs and the visualizations, linked, real-time, interactive and covered by tests. Rotary knobs (D11) and a new Synth workspace on the Studio model were answered by the owner through AskUserQuestion (Q018). Design: the connected-instrument spec of this plan change (synth-design.md), facts checked against the head of plan pull request #269 (a655cb1c) and the branches of #266, #267 and #268."
 scope:
   - "src/js/midi"
-  - "src/js/studio/sequence-import.js"
-  - "src/js/studio/validate.js"
-  - "src/js/ui/synth"
+  - "src/js/studio/midi-file.js"
+  - "src/js/ui/studio"
+  - "src/index.html"
   - "tests/unit/smf-codec.test.mjs"
   - "tests/browser/session.cjs"
   - "tests/README.md"
   - "dist"
 depends_on:
   - "K099"
-  - "K112"
+current_state: "Built on feat/midi-file from c2c9a57b (2026-12-25). Dependencies re-read on main. K099: what this slice needs is there (the notes clip, its validation and its playback, K068); its piano roll is not, and is not used. K112 (tempo and meter map) was removed from depends_on: it is not built and a correct slice does not need it. The Studio has one tempo and one meter, so export writes one tempo and one meter event, and import takes the file's first of each and says in its notice that later changes are missing; when K112 lands, both sides read the map (K112's work, not a debt of this file format). Not in this slice: controller (CC) events, because a notes clip has no controller lane; a reader skips them, and its notice names and counts them. Size: criterion 7's cap of 3 KB is raised to 3,600 B by the coordinating session on 2026-12-25, after the independent review of #746, because correct files and told losses are worth 0.5 KB of the 78 KB left; measured +3,387 B (1,121,668 -> 1,125,055 B gzip). The arrangement of the acceptance criterion is the Studio timeline: no second arrangement surface exists."
 acceptance_criteria:
   - "tests/unit/smf-codec.test.mjs, failing on the merge base: export then import of a fixture project deep-equals its notes, tempo and meter; a truncated, oversized or malformed file is refused with a sentence and changes nothing; running status and variable-length quantities decode exactly."
   - "Negative cases, each asserted by a test that fails on the merge base where the behaviour is new: a truncated or oversized file (refused)."
@@ -28,7 +28,7 @@ acceptance_criteria:
   - "Every edit is one undoable dispatch through the one Studio store (a continuous gesture is one history entry, undo and redo restore the exact serialized model) and the model holds plain data only (project.studio-model-is-canonical); every connection goes through canConnect and full-model validation, and a refusal shows the validator's sentence and leaves model, history and runtime unchanged (project.typed-ports, project.no-silent-feedback)."
   - "Every string it adds passes tests/unit/synth-wording.test.mjs (added by K059): no product, brand or model name, no analog-modelling or vintage claim, and every approximation it makes labelled where it is shown (project.no-fake-science)."
   - "The pull request carries a reviewer's verdict (src/js/studio is guarded; project.review-verdict) and, as a feat or fix change, a unit test that fails on the merge base (project.fail-first)."
-  - "scripts/size-report.mjs shows at most 3 KB gzip added, compiled CSS included, with the base and head figures in the pull request body; the sum of the line's figures stays within the cap Q023 records, under the gzip budget of scripts/build-config.mjs (1.2 MB by the owner's decision of 2026-10-29) (project.single-file-deliverable)."
+  - "scripts/size-report.mjs shows at most 3,600 B gzip added (3 KB until 2026-12-25; the reason is in current_state), compiled CSS included, with the base and head figures in the pull request body; the sum of the line's figures stays within the cap Q023 records, under the gzip budget of scripts/build-config.mjs (1.2 MB by the owner's decision of 2026-10-29) (project.single-file-deliverable)."
   - "tests/README.md has a row for each new test; dist is rebuilt and npm run build:check passes."
 validation:
   - "node --test tests/unit/smf-codec.test.mjs"
@@ -37,4 +37,4 @@ validation:
 evidence_required:
   - "verified"
 created_at: 2026-10-29
-updated_at: 2026-10-29
+updated_at: 2026-12-25

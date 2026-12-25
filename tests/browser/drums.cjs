@@ -27,7 +27,7 @@
 //               the step to its page ('step playhead follows to its page', 3 s) and a page the
 //               user turns back holds while the playhead advances two steps (R2-K222-1); Stop
 //               clears it
-//   dr-end      the transport stops by itself after the bar and the Play button says Přehrát
+//   dr-end      with the loop off the transport stops by itself after the bar and Play says Přehrát
 //               again with aria-pressed false (review R2-K222-2)
 //   dr-pad      a pad pressed (pointer, or Enter on it) sounds its row within 'drum pad sounds'
 //               (2 s) and the hit ends with no voice left
@@ -47,6 +47,22 @@
 //               one Undo removes all three; Stop says the take ('Záznam zapsán: 3 údery, ...',
 //               R2-K223-1/2); the switch off again (the R key on the desktop) says
 //               'Nahrávání vypnuto.'
+// Hits below are read from the percussion engine's own record (its runtime handle,
+// info.hits(): each hit's note and its audio-clock onset).
+//   dr-live     K222, real-time: the looped bar plays with no note; a step switched on by a click
+//               (a finger's pointer events at 390 px) is one undo entry, and the engine plays it
+//               when the transport next reaches it: a hit of the row's note whose onset is the
+//               step's own time in a coming pass, within 1 ms, and which then sounds ('toggled
+//               step sounds on its next pass', two passes and the look-ahead); switched off
+//               again, a whole pass starts no new hit ('a pass without the step'). After Stop the
+//               engine's node and source census and the runtime's are 0 ('census 0 after stop')
+//   dr-voices   K072: the clap and the three toms, each on a pad (the last pad's voice select
+//               picks the two no default row plays; the FM blip has no row in the tab's picker
+//               yet, drums.js DRUM_VOICES): a press of the pad starts a hit of that voice's note
+//               ('drum pad sounds', 3 s) and turns the sound editor to its four knobs named in
+//               Czech; its decay, level and choke group by a key and its tune by a pointer drag
+//               each change that voice's own parameter in the one store, one undo entry each
+//               ('sound knob in model', 2 s), and no other voice's
 //   no-console-errors
 'use strict';
 
@@ -90,9 +106,8 @@ const GRID = '[data-drums-grid] [role="grid"]';
 const CELL = `${GRID} [role="gridcell"]`;
 
 // ------------------------------------------------------------------------------ page helpers
-async function openDrums(context, base) {
-  const page = await context.newPage();
-  await page.goto(`${base}#m=synth&yt=drums`);
+/** The Synth is up on its Drums tab, the alerts gone. */
+async function drumsReady(page) {
   await until(() => page.evaluate(() => {
     const a = window.OSCILLA && window.OSCILLA.app;
     return !!(a && a.workspace === 'synth' && document.querySelector('[data-drums-body]'));
@@ -102,6 +117,16 @@ async function openDrums(context, base) {
     a.alerts = [];
     if (!a.safetyCollapsed && typeof a.collapseSafety === 'function') a.collapseSafety();
   });
+}
+/** The page loaded again: no clip and the default rows, whatever the checks before left. */
+async function fresh(page) {
+  await page.reload();
+  await drumsReady(page);
+}
+async function openDrums(context, base) {
+  const page = await context.newPage();
+  await page.goto(`${base}#m=synth&yt=drums`);
+  await drumsReady(page);
   return page;
 }
 /** The Drums clip: made by its button when the document has none; its id. */
@@ -176,6 +201,24 @@ async function stroke(page, points, touch) {
 }
 
 // ------------------------------------------------------------------------------ checks
+/** The percussion engine's hits [{ note, start }] with the audio clock and the playhead. */
+const readKit = (page) => page.evaluate(() => {
+  const s = window.OSCILLA.studio;
+  const perc = s.model.graph.nodes.find((n) => n.type === 'perc-voice');
+  const h = perc && s.runtime && s.runtime.nodes && s.runtime.nodes.get(perc.id);
+  const ctx = window.OSCILLA.engine.ctx;
+  const ph = s.transport.playhead();
+  return { now: ctx ? ctx.currentTime : 0, position: ph.position, playing: ph.playing,
+    hits: h && h.info && h.info.hits ? h.info.hits().map((x) => ({ note: x.note,
+      start: x.start })) : [] };
+});
+const percParams = (page) => page.evaluate(() => ({ ...window.OSCILLA.studio.model.graph.nodes
+  .find((n) => n.type === 'perc-voice').params }));
+
+/** [voice id, its note (perc-recipes.js PERC_KEYMAP), its Czech name, the pad it is struck on]. */
+const VOICES = [['clap', 61, 'Tlesk', 2], ['tomMid', 65, 'Tom střední', 5],
+  ['tomLow', 64, 'Tom nízký', 5], ['tomHigh', 67, 'Tom vysoký', 5]];
+
 function defineChecks() {
   const checks = [];
   const def = (name, fn) => checks.push({ name, fn });
@@ -327,7 +370,12 @@ function defineChecks() {
 
   def('dr-end', async ({ page }) => {
     // Review R2-K222-2: the transport stops by itself after the bar; the Play button says so.
+    // A new drum clip loops (W021), so the loop is off first, as the Studio's Loop button does.
     await drumClip(page);
+    await page.evaluate(() => {
+      const st = window.OSCILLA.studio;
+      st.store.dispatch({ ...st.model.timeline.loop, type: 'LOOP_SET', enabled: false });
+    });
     const btn = '[data-drums-play]';
     await page.locator(btn).click();
     await until(() => page.evaluate(() => window.OSCILLA.studio.transport.playing),
@@ -538,6 +586,132 @@ function defineChecks() {
     { ms: UI_MS, what: 'dr-record: the Record switch is off and says so, counting nothing' });
     return { ok: role === 'switch' && !!(armed && take && said && one && undone && off),
       notes: take, one };
+  });
+
+  def('dr-live', async ({ page, size }) => {
+    await fresh(page);
+    const id = await drumClip(page);
+    await clearClip(page, id);
+    const loop = await page.evaluate((cid) => {
+      const s = window.OSCILLA.studio;
+      const c = s.model.timeline.clips.find((x) => x.id === cid);
+      const r = s.store.dispatch({ type: 'LOOP_SET', enabled: true, start: c.start,
+        end: c.start + c.duration });
+      if (!r.ok) throw new Error(r.reason);
+      return { start: c.start, length: c.duration, step: 0.25 * 60 / s.model.transport.tempo };
+    }, id);
+    await page.locator('[data-drums-play]').click();
+    await until(async () => (await readKit(page)).playing, { ms: SOUND_MS,
+      what: 'dr-live: Play plays the bar' });
+    if (size.touch) {
+      // At 390 px the page follows the playing step: turned back, page 1 holds (R2-K222-1).
+      await until(() => page.evaluate(() => /^Stránka 2 /.test(document.querySelector(
+        '[data-drums-grid] [data-step-page-label]').textContent)), { ms: SOUND_MS,
+        what: 'dr-live: the grid follows to its second page' });
+      await page.locator('[data-drums-grid] [data-step-page="-1"]').click();
+    }
+    const cell = `${CELL}[data-lane="0"][data-step="4"]`;
+    await settle(page, cell);
+    const depth = await undoDepth(page);
+    const quiet = (await readKit(page)).hits.length;
+    await stroke(page, [await centre(page, cell)], size.touch);
+    await until(async () => JSON.stringify(await notesOf(page, id)) === '[[1,60]]' || null,
+      { ms: NOTE_MS, what: 'dr-live: step note in model' });
+    const one = (await undoDepth(page)) === depth + 1;
+    const passMs = loop.length * 1000;
+    // Where the step falls in the pass, against each hit's onset on the same clock.
+    const phaseOf = (r, start) => {
+      const at = r.position + (start - r.now) - (loop.start + 4 * loop.step);
+      return at - loop.length * Math.round(at / loop.length);
+    };
+    const hit = await until(async () => {
+      const r = await readKit(page);
+      const h = r.hits.find((x) => x.note === 60 && x.start <= r.now);
+      return h ? { off: phaseOf(r, h.start), start: h.start } : null;
+    }, { ms: 2 * passMs + SOUND_MS, what: 'toggled step sounds on its next pass' });
+    // Off again: what was scheduled is dropped, and a whole pass starts nothing.
+    if (size.touch) await settle(page, cell);
+    await stroke(page, [await centre(page, cell)], size.touch);
+    await until(async () => (await notesOf(page, id)).length === 0 || null,
+      { ms: NOTE_MS, what: 'dr-live: the step is off in the model' });
+    const offAt = (await readKit(page)).now;
+    let late = null;
+    await until(async () => {
+      const r = await readKit(page);
+      // A hit within the transport's look-ahead of the edit may still play; none after it.
+      late = r.hits.find((x) => x.start > offAt + loop.length / 2) || late;
+      return r.now > offAt + 1.5 * loop.length ? true : null;
+    }, { ms: 2 * passMs + SOUND_MS, what: 'a pass without the step' });
+    await page.locator('[data-drums-play]').click(); // Stop
+    const census = await until(() => page.evaluate(() => {
+      const c = window.OSCILLA.studio.counts();
+      const e = window.OSCILLA.engine;
+      return !c.playing && c.runtimeNodes === 0 && c.engineNodes === 0
+        && e.activeNodeCount === 0 && e.activeSourceCount === 0 ? { ...c } : null;
+    }), { ms: SOUND_MS, what: 'census 0 after stop' });
+    await page.evaluate(() => window.OSCILLA.studio.store.dispatch({ type: 'LOOP_SET',
+      enabled: false }));
+    return { ok: quiet === 0 && one && Math.abs(hit.off) < 1e-3 && late === null && !!census,
+      quiet, one, offMs: Number((hit.off * 1000).toFixed(4)), late, census };
+  });
+
+  def('dr-voices', async ({ page, size }) => {
+    await fresh(page);
+    await drumClip(page);
+    const seen = [];
+    for (const [voice, note, name, pad] of VOICES) {
+      const select = page.locator(`[data-drum-voice="${pad}"]`);
+      if ((await select.inputValue()) !== voice) {
+        await select.selectOption(voice);
+        await until(async () => (await select.inputValue()) === voice, { ms: NOTE_MS,
+          what: `dr-voices: pad ${pad + 1} plays ${name}` });
+      }
+      const sel = `[data-drum-pad="${pad}"]`;
+      await page.locator(sel).scrollIntoViewIfNeeded();
+      const from = (await readKit(page)).now;
+      if (size.touch) await page.locator(sel).tap(); else await page.locator(sel).click();
+      await until(async () => {
+        const r = await readKit(page);
+        return r.hits.some((x) => x.note === note && x.start >= from && x.start <= r.now) || null;
+      }, { ms: SOUND_MS, what: `drum pad sounds (${name})` });
+      const labels = await until(async () => {
+        const k = await page.evaluate(() => [...document.querySelectorAll(
+          '[data-drums-knobs] [data-knob]')].map((x) => [x.dataset.knob,
+          document.getElementById(`${x.dataset.knob}-label`).textContent.trim()]));
+        return k.length === 4 && k.every(([cid]) => cid.startsWith(`perc.${voice}`)) ? k : null;
+      }, { ms: NOTE_MS, what: `the editor follows the pad (${name})` });
+      const named = JSON.stringify(labels.map((x) => x[1])) === JSON.stringify(['doznění',
+        'ladění', 'hlasitost', 'skupina dusení'].map((x) => `${name}: ${x}`));
+      const before = await percParams(page);
+      const depth = await undoDepth(page);
+      // Each of the four parameters: three by a key, the tune by a pointer drag.
+      for (const [param, key] of [['Decay', 'ArrowUp'], ['Level', 'ArrowDown'],
+        ['Choke', 'ArrowUp'], ['Tune', null]]) {
+        const k = `[data-knob="perc.${voice}${param}"]`;
+        await page.locator(k).scrollIntoViewIfNeeded();
+        if (key) {
+          await page.locator(k).focus();
+          await page.keyboard.press(key);
+        } else {
+          const p = await centre(page, k);
+          await page.mouse.move(p.x, p.y);
+          await page.mouse.down();
+          for (let i = 1; i <= 6; i += 1) await page.mouse.move(p.x, p.y - 8 * i);
+          await page.mouse.up();
+        }
+        await until(async () => (await percParams(page))[`${voice}${param}`]
+          !== before[`${voice}${param}`] || null, { ms: NOTE_MS,
+          what: `sound knob in model (${name}: ${param})` });
+      }
+      const after = await percParams(page);
+      const entries = (await undoDepth(page)) - depth;
+      const others = Object.keys(after).filter((x) => after[x] !== before[x]
+        && !x.startsWith(voice));
+      seen.push({ voice, named, entries, others,
+        set: ['Decay', 'Level', 'Choke', 'Tune'].map((x) => after[`${voice}${x}`]) });
+    }
+    return { ok: seen.length === VOICES.length && seen.every((x) => x.named && x.entries === 4
+      && x.others.length === 0), seen };
   });
 
   def('no-console-errors', async ({ errors }) => ({ ok: errors.length === 0,
