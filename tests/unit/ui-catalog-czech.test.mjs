@@ -28,7 +28,7 @@ const NAMES = new Set(['oscilla', 'studio', 'synth', 'q', 'bay', 'pad', 'l', 'r'
 
 /** Czech words of the labels that carry no diacritic, so the letter test cannot see them. */
 const CZECH_PLAIN = new Set(`
-  akce banka enginy exportovat filtru hledat hodiny hraje kabely knihovna knihovny krok
+  akce banka enginy exportovat filtru hledat hodiny hraje kabely klip knihovna knihovny krok
   mikrofon monitor na nahradit noty odkaz panel parametr patche podrobnosti popis poslech pady
   pohled povolit propojit smazat sonda sondy stav studia synthu transport transportu typ vymazat vzoru zastavit
 `.split(/\s+/).filter(Boolean));

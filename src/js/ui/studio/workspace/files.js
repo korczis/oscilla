@@ -1,6 +1,6 @@
 // STUDIO workspace (src/js/ui/studio/workspace.js), file I/O: the library Studio saves to,
-// Save, export and import of project, patch and sequence files, the Sequencer's pattern, and
-// Render WAV.
+// Save, export and import of project, patch, sequence and MIDI files, the Sequencer's pattern,
+// and Render WAV.
 //
 // Render WAV (§105; plan V427): src/js/studio/offline.js renderStudioOffline on an
 // OfflineAudioContext at the render format of the plan (a Recorder node's, else 48 kHz stereo,
@@ -14,7 +14,10 @@ import { DEFAULT_RENDER } from '../../../audio/offline-renderer.js';
 import {
   createStudioLibrary, exportProjectFile, exportSequenceFile, fileSlug, importStudioFile,
 } from '../../../studio/library.js';
+import { SMF_LIMITS } from '../../../midi/smf.js';
 import { importSequence } from '../../../studio/sequence-import.js';
+import { exportMidi, importMidi } from '../../../studio/midi-file.js';
+import { insertAction } from '../../../synth/insert.js';
 import { announceAction } from '../../../studio/a11y.js';
 import { observeMemoryStore, openExperimentStoreOrMemory } from '../../../experiments/store.js';
 import { pageIndexedDb } from '../../experiments.js';
@@ -292,6 +295,10 @@ export function createWorkspaceFiles(ctx, svc, ops) {
       if (input) input.value = '';
       if (!file) return null;
       try {
+        if (/\.midi?$/i.test(file.name)) { // K118
+          return this.studioImportMidi(new Uint8Array(await file.slice(0, SMF_LIMITS.bytes + 1)
+            .arrayBuffer()));
+        }
         const text = await readFileText(file, { maxBytes: STUDIO_FILE_MAX_BYTES,
           what: 'The Studio file' });
         return this.studioImportText(text);
@@ -299,6 +306,32 @@ export function createWorkspaceFiles(ctx, svc, ops) {
         ops.announce(`Not imported: ${(e && e.message) || e}`, { assertive: true });
         return null;
       }
+    },
+
+    /**
+     * K118: the notes of the timeline as a Standard MIDI File, or of one notes clip (`clipId`:
+     * the Inspector's button; the Drums tab may call it with its clip). The notice says what the
+     * file could not hold (studio/midi-file.js). -> exportMidi's result
+     */
+    studioExportMidi(opts) {
+      const r = exportMidi(ctx.handle.getModel(), opts);
+      if (r.ok) downloadBlob(new Blob([r.bytes], { type: 'audio/midi' }), r.name);
+      return this.studioMidiSay(r);
+    },
+
+    /** K118: a Standard MIDI File onto new tracks, one undo entry; a refusal changes nothing. */
+    studioImportMidi(bytes) {
+      const r = importMidi(ctx.handle.getModel(), bytes, { insert: insertAction });
+      const done = r.ok ? ctx.handle.dispatch(r.action) : r;
+      if (done.ok) {
+        ctx.handle.dispatch({ type: 'SELECTION_CHANGE', selection: {
+          clips: [done.model.timeline.clips.at(-1).id] } });
+      }
+      return this.studioMidiSay(done.ok ? r : done);
+    },
+    studioMidiSay(r) {
+      this.notify(r.ok ? 'success' : 'warning', r.name || 'MIDI', r.reason || r.notes.join(' '));
+      return r;
     },
 
     /**

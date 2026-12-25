@@ -80,6 +80,15 @@ export default [
     docs: 'Říká, jakou mez Studio uplatní na parametr, který hraje pod uloženou hodnotou.',
     state: 'studio.model',
   }),
+  defineComponent({
+    id: 'studio.inspector.midi',
+    kind: 'action',
+    label: 'Exportovat klip (MIDI)',
+    docs: 'Stáhne noty vybraného klipu jako soubor MIDI, který začíná prvním tikem klipu.',
+    state: { none: 'čte vybraný klip a nic v něm nemění' },
+    effect: { command: 'stáhnout vybraný klip jako soubor MIDI' },
+    related: ['export.midi'],
+  }),
   // ---- the node preset dropdown (ui/studio/node-preset-menu.js, K020)
   defineComponent({
     id: 'studio.inspector.presetsBox',
