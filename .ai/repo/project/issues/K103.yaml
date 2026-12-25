@@ -42,7 +42,7 @@ validation:
 evidence_required:
   - "verified"
 created_at: 2026-10-29
-updated_at: 2026-12-25T17:11:34Z
+updated_at: 2026-12-25T19:34:52Z
 started_at: 2026-12-25T16:59:44Z
 started_event: sha256:e272f747a2316a32cce7842f32849bb9f1f06bc43fab6a8f3a92fa397d4cbddd
 verified_at: 2026-12-25T17:05:00Z
@@ -57,3 +57,10 @@ evidence:
     artifact: "tests/unit/studio-trigger-fanout.test.mjs"
     commit: 16a60af0556d00bcac5dca4ed0ac4bc8372cb822
     recorded_at: 2026-12-25T17:09:23Z
+  - covers: "verified"
+    type: artifact
+    command: "cat .ai/repo/reviews/515.yaml"
+    result: "verdict: merge; it names K103 (the work is on main in 81faf07a0)"
+    artifact: ".ai/repo/reviews/515.yaml"
+    commit: 16a60af0556d00bcac5dca4ed0ac4bc8372cb822
+    recorded_at: 2026-12-25T19:34:52Z

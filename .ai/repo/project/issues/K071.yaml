@@ -49,7 +49,7 @@ validation:
 evidence_required:
   - "verified"
 created_at: 2026-10-29
-updated_at: 2026-12-25T17:24:19Z
+updated_at: 2026-12-25T19:33:10Z
 started_at: 2026-12-25T17:16:25Z
 started_event: sha256:51581882532474988532bf569615f839e08e910153d088f7987fea87fc3052f9
 verified_at: 2026-12-25T17:20:34Z
@@ -64,3 +64,10 @@ evidence:
     artifact: "tests/unit/drum-voices.test.mjs"
     commit: 16a60af0556d00bcac5dca4ed0ac4bc8372cb822
     recorded_at: 2026-12-25T17:23:20Z
+  - covers: "verified"
+    type: artifact
+    command: "cat .ai/repo/reviews/522.yaml"
+    result: "verdict: merge; it names K071 (the work is on main in 7e77c8cd2)"
+    artifact: ".ai/repo/reviews/522.yaml"
+    commit: 16a60af0556d00bcac5dca4ed0ac4bc8372cb822
+    recorded_at: 2026-12-25T19:33:10Z

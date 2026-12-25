@@ -44,7 +44,7 @@ validation:
 evidence_required:
   - "verified"
 created_at: 2026-10-29
-updated_at: 2026-12-25T16:36:58Z
+updated_at: 2026-12-25T19:37:22Z
 started_at: 2026-12-25T16:27:22Z
 started_event: sha256:84aa26fc3a77f34c2e672f24ef136804104251cc0533bce10df0d5f4fb04260b
 verified_at: 2026-12-25T16:33:15Z
@@ -59,3 +59,10 @@ evidence:
     artifact: "tests/unit/studio-steps-playback.test.mjs"
     commit: 16a60af0556d00bcac5dca4ed0ac4bc8372cb822
     recorded_at: 2026-12-25T16:35:32Z
+  - covers: "verified"
+    type: artifact
+    command: "cat .ai/repo/reviews/507.yaml"
+    result: "verdict: merge; it names K068 (the work is on main in 7637039e0)"
+    artifact: ".ai/repo/reviews/507.yaml"
+    commit: 16a60af0556d00bcac5dca4ed0ac4bc8372cb822
+    recorded_at: 2026-12-25T19:37:22Z
