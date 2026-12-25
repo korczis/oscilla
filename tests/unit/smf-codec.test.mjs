@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PPQ, SMF_LIMITS, decodeSmf, encodeSmf, vlq } from '../../src/js/midi/smf.js';
 import { GM_DRUMS, fromGm, toGm } from '../../src/js/midi/gm-drums.js';
-import { exportMidi, importMidi } from '../../src/js/studio/midi-file.js';
+import { exportMidi, importMidi, importRefusal } from '../../src/js/studio/midi-file.js';
 import { createIdGenerator, createStudioStore } from '../../src/js/studio/actions.js';
 import { notePlan } from '../../src/js/studio/notes.js';
 import { serializeStudio } from '../../src/js/studio/schema.js';
@@ -34,6 +34,7 @@ const BROKEN = 'Soubor MIDI je poškozený, neúplný nebo typu, který se nečt
 const TOO_BIG = 'Soubor MIDI je příliš velký.';
 const EMPTY = 'Nejsou tu žádné noty.';
 const CHANCE = 'Pravděpodobnost: platí první průchod.';
+const MERGED = 'Souběžné údery téže noty splynuly.';
 const inexact = (note) => `Bicí ${note} nemají přesnou obdobu.`;
 const n = (tick, len, note, velocity) => ({ tick, len, note, velocity });
 
@@ -127,7 +128,8 @@ test('variable-length quantities are the specification\'s table', () => {
 });
 
 test('the specification\'s example files decode exactly, running status included', () => {
-  const music = { division: 96, tempos: [500000], meters: [[4, 4]] };
+  const music = { division: 96, tempos: [500000], meters: [[4, 4]],
+    skipped: { nástroje: 3 } };
   const parts = { 0: [n(192, 192, 76, 32)], 1: [n(96, 288, 67, 64)],
     2: [n(0, 384, 48, 96), n(0, 384, 60, 96)] };
   for (const bytes of [SPEC_0, SPEC_1]) {
@@ -201,7 +203,18 @@ test('a truncated, oversized or malformed file is refused with a sentence, store
   const long = importMidi(store.getModel(), many(4097, [1, 0x90, 60, 64]));
   const d = store.dispatch(long.action);
   assert.equal(d.ok, false, 'too many notes for one clip');
-  assert.match(d.reason, /4096/);
+  // The document's limits answer in Czech, by number; the running graph's refusal as it is.
+  const limits = 'Do dokumentu se nevejde: nejvýš 4096 not v klipu, 65536 celkem, 64 stop, '
+    + '3600 s a 4 MB.';
+  assert.deepEqual(importRefusal(d), { ok: false, reason: limits });
+  const slow = importMidi(store.getModel(), encodeSmf({ format: 0, tempoUs: 500000,
+    meter: [4, 4], tracks: [{ name: 'A', channel: 0, endTick: 7300 * PPQ,
+      notes: [n(0, PPQ, 60, 64), n(7250 * PPQ, PPQ, 60, 64)] }] }));
+  const late = store.dispatch(slow.action);
+  assert.equal(late.ok, false, 'past 3600 s');
+  assert.equal(importRefusal(late).reason, limits);
+  const gate = { ok: false, refused: true, phase: 'edit', reason: 'x' };
+  assert.equal(importRefusal(gate), gate);
   assert.equal(serializeStudio(store.getModel()), before);
   assert.equal(store.getRevision(), rev);
 });
@@ -340,11 +353,14 @@ test('the drum table: both directions, and what has no equivalent keeps its numb
   assert.equal(new Set(GM_DRUMS.map((p) => p[0])).size, GM_DRUMS.length, 'a number, one voice');
   for (const [gm, own] of GM_DRUMS) {
     assert.equal(own, 60 + PERC_KEYMAP.indexOf(voiceOf(own)), 'the voice\'s own note');
-    assert.equal(fromGm(gm)[1], own);
-    for (const octave of [-24, 0, 12]) assert.equal(toGm(own + octave)[0], written.get(voiceOf(own)));
+    assert.equal(fromGm(gm), own);
+    for (const octave of [-24, 0, 12]) assert.equal(toGm(own + octave), written.get(voiceOf(own)));
   }
-  assert.equal(toGm(63)[0], 39, 'the second clap key');
-  for (const own of [69, 71]) assert.equal(toGm(own), undefined, 'noise and blip');
+  assert.equal(toGm(63), 39, 'the second clap key');
+  for (const own of [69, 71]) { // noise and blip: 45, 47 and 35 are General MIDI's toms and kick
+    assert.equal(fromGm(own), undefined);
+    for (const octave of [-36, -24, -12, 0, 12]) assert.equal(toGm(own + octave), own);
+  }
   assert.equal(fromGm(49), undefined, 'a crash cymbal');
   const src = project([{ type: 'perc-voice', name: 'B', clips: [{ at: 0, beats: 4,
     payload: { notes: [note(0, 69, 0.25), note(1, 48, 0.25), note(2, 60, 0.25)] } }] }]);
@@ -357,7 +373,58 @@ test('the drum table: both directions, and what has no equivalent keeps its numb
     00 23 00 00 FF 2F 00`)));
   assert.deepEqual(clipsOf(dst.getModel())[0].notes, [note(0, 49, 0.25, 0.5),
     note(0, 60, 0.25, 0.5)]);
-  assert.equal(r.notes.at(-1), inexact(49));
+  assert.deepEqual(r.notes.slice(1), [inexact(49), MERGED]);
+  // Noise and blip below C4 come back as themselves, not as a tom and a kick.
+  const low = project([{ type: 'perc-voice', name: 'B', clips: [{ at: 0, beats: 4,
+    payload: { notes: [note(0, 45, 1), note(1, 47, 1), note(2, 35, 1)] } }] }]);
+  const back = fresh();
+  load(back, exportMidi(low.getModel()).bytes);
+  assert.deepEqual(clipsOf(back.getModel())[0].notes.map((x) => voiceOf(x.note)),
+    ['noise', 'blip', 'blip']);
+  // Two keys of one voice on one tick are one file note, and the export says so.
+  const claps = project([{ type: 'perc-voice', name: 'B', clips: [{ at: 0, beats: 4,
+    payload: { notes: [note(0, 61, 1), note(0, 63, 1)] } }] }]);
+  assert.deepEqual(exportMidi(claps.getModel()).notes, [MERGED]);
+});
+
+test('a note at the end of a clip or a track: the file stays valid and reads back', () => {
+  // Beat 3.9999 of a clip of 4 rounds to its end: it is the last tick, inside the track.
+  const src = project([{ type: 'keys', name: 'A', clips: [{ at: 0, beats: 4,
+    payload: { notes: [note(0, 60, 1), note(3.9999, 62, 0.0001)] } }] }]);
+  for (const opts of [{}, { clipId: src.getModel().timeline.clips.at(-1).id }]) {
+    const x = exportMidi(src.getModel(), opts);
+    const last = parse(x.bytes).tracks.at(-1);
+    assert.deepEqual(ons(last), [[0, 1, 60], [3839, 1, 62]]);
+    assert.equal(last.at(-1)[0], 3840, 'the end of the track');
+    assert.equal(decodeSmf(x.bytes).ok, true);
+    const dst = fresh();
+    load(dst, x.bytes);
+    assert.equal(clipsOf(dst.getModel())[0].musical.durationBeats, 4);
+  }
+  // The shortest clip at the slowest tempo a file holds, in 32nds: still one tick.
+  const tiny = project([{ type: 'keys', name: 'A', clips: [{ at: 0, beats: 0.0048,
+    payload: { notes: [note(0, 60, 0.004)] } }] }], { tempo: 28.7, timeSignature: [4, 32] });
+  assert.deepEqual(decodeSmf(exportMidi(tiny.getModel()).bytes).tracks[0].notes,
+    [n(0, 1, 60, 102)]);
+  // On a bar line at the track's end: a note without a note-off, and one of no length.
+  for (const body of ['83 00 90 3C 40 00 FF 2F 00', '83 00 90 3C 40 00 3C 00 00 FF 2F 00',
+    '00 90 40 40 60 40 00 82 20 3C 40 00 FF 2F 00']) {
+    const dst = fresh();
+    const r = load(dst, hex(HEAD(0, 1) + TRK(body)));
+    assert.equal(r.ok, true);
+    const { notes, musical } = clipsOf(dst.getModel())[0];
+    assert.equal(notes.at(-1).note, 60);
+    assert.ok(Math.abs(notes.at(-1).len - 1 / 96) < 1e-9, 'one tick');
+    assert.ok(notes.at(-1).at < musical.durationBeats);
+  }
+});
+
+test('what an import skips is named and counted', () => {
+  const r = decodeSmf(hex(HEAD(0, 1) + TRK(`00 C0 05 00 B0 01 40 00 01 41 00 E0 00 40 00 A0 3C 10
+    00 D0 10 00 F0 01 F7 00 90 3C 40 60 3C 00 00 FF 2F 00`)));
+  assert.deepEqual(r.skipped, { nástroje: 1, ovladače: 2, ohyb: 1, aftertouch: 2, SysEx: 1 });
+  const told = load(fresh(), hex(SPEC_1)).notes;
+  assert.deepEqual(told.slice(1), ['Vynecháno: nástroje 3×.']);
 });
 
 test('import is one undoable action onto an instrument, and tells what it did not take', () => {
@@ -370,8 +437,8 @@ test('import is one undoable action onto an instrument, and tells what it did no
   assert.deepEqual(got[0].notes, [note(2, 76, 2, 0.25)]);
   assert.deepEqual(got[0].musical, { startBeats: 0, durationBeats: 4 });
   assert.equal(store.getModel().transport.tempo, 120);
-  assert.equal(r.notes[0], 'Noty načteny, tempo 120, takt 4/4.');
-  assert.match(r.notes[1], /^Panel .* je vložen/, 'and says what the panel took');
+  assert.match(r.notes[0], /^Noty načteny, tempo 120, takt 4\/4\. Panel .* je vložen/,
+    'and says what the panel took');
   const after = serializeStudio(store.getModel());
   store.undo();
   assert.equal(serializeStudio(store.getModel()), before);

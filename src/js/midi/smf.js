@@ -13,11 +13,12 @@
 //     notes: [{ tick, len, note, velocity }] }] }) -> Uint8Array   format 0 (one track) or 1
 //     (a tempo track first); every status byte is written, note-offs before note-ons
 //   decodeSmf(bytes) -> { ok: true, division, tempos: [microseconds a quarter], meters: [[n, d]],
-//     tracks: [{ name, channel, notes, endTick }] } | { ok: false, reason }
-//     types 0 and 1; one entry per track and channel that holds notes; controllers, programs and
-//     pitch bend are skipped; a name is its first 64 bytes. A note-on of velocity 0 is a
+//     tracks: [{ name, channel, notes, endTick }], skipped: { kind: count } }
+//     | { ok: false, reason }
+//     types 0 and 1; one entry per track and channel that holds notes; controllers, programs,
+//     pitch bend, aftertouch and SysEx are skipped and counted in `skipped` by their Czech name; a name is its first 64 bytes. A note-on of velocity 0 is a
 //     note-off; equal notes close first in, first out; a note lasts at least one tick, and one
-//     without a note-off (a fault of the file) just that. Running status is read as the specification
+//     without a note-off (a fault of the file) just that, which may be past endTick. Running status is read as the specification
 //     has it: a meta or SysEx event ends it. A chunk of another type is skipped.
 
 export const PPQ = 960;
@@ -26,6 +27,9 @@ export const SMF_LIMITS = Object.freeze({ bytes: 2 ** 21, tracks: 64, events: 20
 const TOO_BIG = 'Soubor MIDI je příliš velký.';
 const MTHD = 0x4d546864;
 const MTRK = 0x4d54726b;
+
+/** What a notes clip has no place for, by the event's kind from 10 (key aftertouch) on. */
+const SKIPPED = ['aftertouch', 'ovladače', 'nástroje', 'aftertouch', 'ohyb', 'SysEx'];
 
 /** `n` as `size` bytes, the highest first. */
 const uint = (n, size) => (size ? [...uint(n >> 8, size - 1), n & 255] : []);
@@ -101,7 +105,10 @@ function read(bytes) {
   check(format < 2 && division < 32768 && division && left && pos <= body);
   check(left <= SMF_LIMITS.tracks, TOO_BIG);
   pos = body;
-  const out = { ok: true, division, tempos: [], meters: [], tracks: [] };
+  const out = { ok: true, division, tempos: [], meters: [], tracks: [], skipped: {} };
+  const skip = (kind) => {
+    out.skipped[SKIPPED[kind - 10]] = (out.skipped[SKIPPED[kind - 10]] || 0) + 1;
+  };
   while (left) {
     end = bytes.length;
     const id = num(4);
@@ -119,7 +126,7 @@ function read(bytes) {
       if (bytes[pos] > 239) {
         status = num(1);
         check([240, 247, 255].includes(status));
-        type = status > 247 ? num(1) : 0;
+        type = status > 247 ? num(1) : skip(15);
         status = 0;
         const to = span(quantity());
         if (type === 81) out.tempos.push(num(3) || check());
@@ -143,7 +150,7 @@ function read(bytes) {
         } else if (kind < 10) {
           const x = open[key]?.shift();
           if (x) x.len = tick - x.tick || 1;
-        }
+        } else skip(kind);
       }
     }
     parts.forEach((list, channel) => out.tracks.push({ name, channel, notes: list,

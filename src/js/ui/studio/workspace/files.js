@@ -16,7 +16,7 @@ import {
 } from '../../../studio/library.js';
 import { SMF_LIMITS } from '../../../midi/smf.js';
 import { importSequence } from '../../../studio/sequence-import.js';
-import { exportMidi, importMidi } from '../../../studio/midi-file.js';
+import { exportMidi, importMidi, importRefusal } from '../../../studio/midi-file.js';
 import { insertAction } from '../../../synth/insert.js';
 import { announceAction } from '../../../studio/a11y.js';
 import { observeMemoryStore, openExperimentStoreOrMemory } from '../../../experiments/store.js';
@@ -327,10 +327,11 @@ export function createWorkspaceFiles(ctx, svc, ops) {
         ctx.handle.dispatch({ type: 'SELECTION_CHANGE', selection: {
           clips: [done.model.timeline.clips.at(-1).id] } });
       }
-      return this.studioMidiSay(done.ok ? r : done);
+      return this.studioMidiSay(done.ok || !r.ok ? r : importRefusal(done));
     },
+    /** A notice that tells a loss is a warning: it stays until the reader closes it. */
     studioMidiSay(r) {
-      this.notify(r.ok ? 'success' : 'warning', r.name || 'MIDI', r.reason || r.notes.join(' '));
+      this.notify(r.ok && r.notes.length < (r.action ? 2 : 1) ? 'success' : 'warning', r.name || 'MIDI', r.reason || r.notes.join(' '));
       return r;
     },
 

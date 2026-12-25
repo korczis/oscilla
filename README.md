@@ -760,8 +760,8 @@ release and deployment are evidenced is the [final report](docs/v31/studio-repor
   [patches and provenance](docs/v31/patches-and-provenance.md).
 - **MIDI files, offline.** Import reads a Standard MIDI File (types 0 and 1) onto new tracks as one
   undoable edit; the Export menu writes every notes clip and the Inspector one clip. What a file
-  cannot hold (chance, slides, drums without a General MIDI number) is told in the notice; the
-  rules are in the [Studio user guide](docs/v31/user-guide.md#midi-files).
+  cannot hold (chance, slides, drums without a General MIDI number) and what an import skips
+  (controllers, programs, pitch bend) is told in a notice that stays until closed; the rules are in the [Studio user guide](docs/v31/user-guide.md#midi-files).
 - **Graph editor.** Nodes look like the Signal Path boxes, joined by cables drawn in one SVG
   layer. Port glyphs show the signal type, and only compatible ports connect. A rejected
   connection, including a feedback loop without a delay, says why in words. The editor offers:

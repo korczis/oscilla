@@ -24,10 +24,13 @@
 //               the keyboard alone; both files hold the clip's notes, tempo and meter, and the
 //               written timeline imports back to the same notes
 //   se-refuse   a truncated file, one over 2 MB and one that is not MIDI are refused with a
-//               sentence; the document and its history stay as they were
+//               sentence while the Studio plays; the document, its history and the running
+//               graph (the runtime, its nodes, the transport) stay as they were
+//   se-notice   a notice that tells a loss (skipped program changes) is still there when a later
+//               notice without one has closed on its own, and its button closes it
 //   se-targets  the three controls are at least 44 px high on the phone and inside the page
 //   no-console-errors
-// On c2c9a57b (chromium) se-import, se-play, se-export, se-refuse and se-targets fail: a .mid
+// On c2c9a57b (chromium) se-import, se-play, se-export, se-refuse, se-notice and se-targets fail: a .mid
 // file is refused as JSON and neither export control exists.
 'use strict';
 
@@ -316,6 +319,19 @@ function defineChecks() {
       ['velky.midi', Buffer.concat([SONG, Buffer.alloc(2 ** 21)]), /příliš velký/],
       ['neni.mid', Buffer.from('{"kind":"oscilla-studio"}'), /poškozený/]];
     const wrong = [];
+    const depth = (await state(page)).undo;
+    await page.evaluate(() => window.OSCILLA.studio.store.dispatch({ type: 'LOOP_SET',
+      enabled: true, start: 0, end: 2 }));
+    await press(page, '[data-osc="studio.play"]', how);
+    await until(() => page.evaluate(() => window.OSCILLA.studio.transport.playhead().playing),
+      { ms: SOUND_MS, what: 'se-refuse: the loop plays' });
+    await page.evaluate(() => { window.seRuntime = window.OSCILLA.studio.runtime; });
+    const live = () => page.evaluate(() => {
+      const { runtime, transport } = window.OSCILLA.studio;
+      return JSON.stringify({ same: !!runtime && runtime === window.seRuntime,
+        playing: transport.playing, nodes: runtime ? [...runtime.nodes.keys()] : [] });
+    });
+    const running = await live();
     for (const [file, bytes, why] of files) {
       const before = await state(page);
       const r = await importFile(page, how, bytes, file);
@@ -323,8 +339,38 @@ function defineChecks() {
       if (r.doc !== before.doc || r.undo !== before.undo || r.redo !== before.redo) {
         wrong.push(`${file}: the document or its history changed`);
       }
+      const now = await live();
+      if (now !== running) wrong.push(`${file}: the runtime changed, ${running} -> ${now}`);
     }
-    return { ok: wrong.length === 0, wrong };
+    const { same, playing, nodes } = JSON.parse(running);
+    await page.evaluate(() => window.OSCILLA.app.studioStop());
+    await undoAll(page, depth);
+    return { ok: wrong.length === 0 && same && playing && nodes.length > 0, wrong,
+      nodes: nodes.length };
+  });
+
+  def('se-notice', async ({ page, how }) => {
+    const depth = (await state(page)).undo;
+    const at = SONG.indexOf(Buffer.from([0, 0x90, 60, 100]));
+    const lossy = Buffer.concat([SONG.subarray(0, at), Buffer.from([0, 0xc0, 5]),
+      SONG.subarray(at)]);
+    // The melody's chunk is three bytes longer now.
+    lossy[SONG.lastIndexOf('MTrk', at) + 7] += 3;
+    const r = await importFile(page, how, lossy);
+    const texts = () => page.evaluate(() => window.OSCILLA.app.alerts.map((a) => a.message));
+    await page.evaluate(() => window.OSCILLA.app.notify('success', 'se-notice', 'plain'));
+    const left = await until(async () => {
+      const t = await texts();
+      return t.includes('plain') ? null : t;
+    }, { ms: SOUND_MS, what: 'se-notice: a plain notice closes on its own' });
+    const close = page.locator('[data-osc="alerts"] button').first();
+    if (how === 'touch') await close.tap();
+    else await close.click();
+    const closed = await until(async () => (await texts()).length === 0,
+      { ms: UI_MS, what: 'se-notice: its button closes the notice' });
+    await undoAll(page, depth);
+    return { ok: /Vynecháno: nástroje 1×\./.test(r.alert) && left.length === 1
+      && /Vynecháno/.test(left[0]) && closed, left };
   });
 
   def('se-targets', async ({ page, how, size }) => {
