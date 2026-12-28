@@ -41,8 +41,8 @@ a named wall-clock deadline through `tests/browser/lib/wait.cjs`; no new fixed s
 or assumed sample rate, and the recorded debt in `tests/browser/timing-baseline.json` only shrinks) and `project.suite-harness` (every suite runs through
 `tests/browser/lib/suite.cjs`). Read them before adding or changing a browser check. Outside CI
 each suite waits for the 1-minute load to fall below `OSC_LOAD_MAX` and then
-fails without running, so `release-gate` and `release:prepare` need a quiet machine or a stated
-limit (`OSC_LOAD_MAX`, `OSC_LOAD_WAIT_MS`; see `tests/README.md`).
+fails without running, so `release-gate` and `release:prepare -- --local-gate` need a quiet
+machine or a stated limit (`OSC_LOAD_MAX`, `OSC_LOAD_WAIT_MS`; see `tests/README.md`).
 
 How a change reaches `main` is ruled too: `project.ci-bounded` (every workflow job and
 network step bounded, pinned, retried), `project.fail-first` (a `feat`/`fix` PR's unit tests
