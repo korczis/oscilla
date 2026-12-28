@@ -1,0 +1,168 @@
+{
+  "rule": "project.rules-name-their-enforcement",
+  "about": "The rule-to-proof table of tests/unit/knowledge-integrity.test.mjs (E049). Every active blocking project rule either has a `proofs` entry, naming a test file CI runs and a test title in it, each of kind `mutation` (the test mutates the input or the tree and sees the check refuse) or `fixture` (the test feeds the check a constructed input), or sits in `allowance` with its reason and the proof it owes. A test that only asserts on the live tree is neither. The allowance only shrinks: no entry may be added, and none may return after it was removed, against the git history of this file; an entry whose rule gained a proof is deleted. Entries are removed by adding the proof in the same change.",
+  "allowance": [
+    {
+      "rule": "project.a-phone-sounds",
+      "reason": "The only unit test, tests/unit/rule-a-phone-sounds.test.mjs, is a regex over the live source files; no fixture or mutation shows it refusing a wrong unlock or a removed gate suite. Owed: a fixture that feeds the scan a source with a bare click unlock."
+    },
+    {
+      "rule": "project.about-names-current-release",
+      "reason": "The checks of tests/unit/about.test.mjs (core, at lines 124 and 204) read the live tree; no fixture proves the check refuses an About station naming another release. Owed: a fixture station and a mutation of its release line."
+    },
+    {
+      "rule": "project.audio-engine-discipline",
+      "reason": "Only a one-off freeze run and a browser suite hold it; no static scan keeps node creation inside the engine, so no mutation of a stray createGain refuses. Owed: a scan with a fixture that creates a node outside src/js/audio/."
+    },
+    {
+      "rule": "project.no-silent-feedback",
+      "reason": "tests/unit/v31-studio-model.test.mjs and the compiler test feed negative input only (a refusal returns a message); no mutation removes the message and sees the check fail. Owed: a mutation that drops a refusal reason."
+    },
+    {
+      "rule": "project.typed-ports",
+      "reason": "The Studio model tests give negative input only (canConnect rejects); no mutation of the port-type table is shown refused. Owed: a mutation that widens a port type and a test that fails on it."
+    }
+  ],
+  "proofs": {
+    "project.bounded-test-timing": [
+      {
+        "kind": "mutation",
+        "file": "tests/unit/browser-timing.test.mjs",
+        "title": "mutation: each forbidden wait added to dsp.cjs is reported with its line"
+      }
+    ],
+    "project.ci-bounded": [
+      {
+        "kind": "mutation",
+        "file": "tests/unit/ci-workflows.test.mjs",
+        "title": "mutation: a job without timeout-minutes"
+      }
+    ],
+    "project.czech-prose": [
+      {
+        "kind": "mutation",
+        "file": "tests/unit/czech-prose.test.mjs",
+        "title": "mutation: a new English sentence in a file is named"
+      }
+    ],
+    "project.deploy-often": [
+      {
+        "kind": "fixture",
+        "file": "tests/unit/release-cadence.test.mjs",
+        "title": "a feat that has sat for 48 h is overdue, and the commit is named"
+      }
+    ],
+    "project.fail-first": [
+      {
+        "kind": "fixture",
+        "file": "tests/unit/fail-first.test.mjs",
+        "title": "a fix whose new test also passes on the merge base is refused"
+      }
+    ],
+    "project.majordomus-layer-current": [
+      {
+        "kind": "fixture",
+        "file": "tests/unit/majordomus-pin.test.mjs",
+        "title": "equal versions pass; a difference names both versions and the procedure"
+      }
+    ],
+    "project.midi-profiles-derived": [
+      {
+        "kind": "fixture",
+        "file": "tests/unit/midi/devices.test.mjs",
+        "title": "deriving a fixture keeps facts and drops key, updater and image fields"
+      }
+    ],
+    "project.no-conflict-markers": [
+      {
+        "kind": "mutation",
+        "file": "tests/unit/repo-hygiene.test.mjs",
+        "title": "mutation: a committed marker is found with its file and line, and only a real one"
+      }
+    ],
+    "project.no-fake-science": [
+      {
+        "kind": "fixture",
+        "file": "tests/unit/no-fake-science.test.mjs",
+        "title": "the matcher catches each kind of claim and lets a disclaimer through"
+      }
+    ],
+    "project.no-inert-surfaces": [
+      {
+        "kind": "mutation",
+        "file": "tests/unit/no-inert-surfaces.test.mjs",
+        "title": "mutation (a): placeholder copy added to the shell, a module or a stylesheet is refused"
+      }
+    ],
+    "project.release-flow-complete": [
+      {
+        "kind": "fixture",
+        "file": "tests/unit/release-analyze.test.mjs",
+        "title": "fixture none -> none"
+      }
+    ],
+    "project.release-receipt-binds-gate": [
+      {
+        "kind": "fixture",
+        "file": "tests/unit/release-ci-receipt.test.mjs",
+        "title": "main holds more than CI tested: another tree refuses"
+      }
+    ],
+    "project.review-verdict": [
+      {
+        "kind": "fixture",
+        "file": "tests/unit/review-verdict.test.mjs",
+        "title": "a PR changing the audio engine with no verdict file is refused"
+      }
+    ],
+    "project.rules-name-their-enforcement": [
+      {
+        "kind": "mutation",
+        "file": "tests/unit/knowledge-integrity.test.mjs",
+        "title": "mutation: a rule naming a missing test, an unrun file or no mechanism is refused"
+      }
+    ],
+    "project.single-file-deliverable": [
+      {
+        "kind": "fixture",
+        "file": "tests/unit/verify-dist.test.mjs",
+        "title": "module, importmap and external scripts fail"
+      }
+    ],
+    "project.studio-model-is-canonical": [
+      {
+        "kind": "fixture",
+        "file": "tests/unit/v4-one-studio-store.test.mjs",
+        "title": "the scan reads code, not comments or strings, and skips a definition"
+      }
+    ],
+    "project.suite-harness": [
+      {
+        "kind": "mutation",
+        "file": "tests/unit/browser-suite-contract.test.mjs",
+        "title": "mutation: a suite that parses OSC_BROWSERS itself is out of the contract"
+      }
+    ],
+    "project.ui-uses-flowbite-pro": [
+      {
+        "kind": "mutation",
+        "file": "tests/unit/ui-flowbite-pro.test.mjs",
+        "title": "mutation M2: a div-based surface or a new class family fails"
+      }
+    ],
+    "project.visual-identity-lock": [
+      {
+        "kind": "mutation",
+        "file": "tests/unit/visual-identity-lock-v4.test.mjs",
+        "title": "mutation: brand names and foreign logos are caught"
+      }
+    ],
+    "project.worktree-topology": [
+      {
+        "kind": "mutation",
+        "file": "tests/unit/repo-hygiene.test.mjs",
+        "title": "mutation: a policy without the guard entry, or with a weaker one, is refused"
+      }
+    ]
+  }
+}

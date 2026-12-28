@@ -51,6 +51,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { ALGORITHMS, isKnownAlgorithm } from '../../src/js/measurement/algorithms.js';
@@ -1362,4 +1363,160 @@ test('V272 D9 mutation: "skipped where tags are not fetched (CI)" is refused', (
   assert.deepEqual(skipProblems([claim('a shallow clone skips it; it fails under GitHub Actions')]),
     []);
   assert.deepEqual(skipProblems([{ ...claim('skipped in CI'), status: 'planned' }]), []);
+});
+
+// ---------------------------------------------------------------- rules name their proof
+// E049. ruleEnforcementProblems checks that a rule's enforcement exists and runs, never that
+// a test would FAIL if the rule were broken. Every active blocking rule is therefore either
+// in `proofs` of tests/unit/rule-mutation-allowance.json (a test file CI runs and a test
+// title in it, of kind mutation or fixture) or in its `allowance`, which only shrinks along
+// the git history of the file. A test that only asserts on the live tree is neither.
+
+const PROOF_REL = 'tests/unit/rule-mutation-allowance.json';
+const PROOF_KINDS = ['mutation', 'fixture'];
+const ALLOWANCE_REASON_MIN = 60;
+
+/**
+ * What is wrong with the rule-to-proof record; an empty list when it is sound. `rules` is
+ * [{ id, class }] of the rules in force, `record` the parsed JSON, `env` the repository:
+ * exists(rel), runs(rel) (CI executes it) and text(rel).
+ */
+export function ruleProofProblems(rules, record, env) {
+  const problems = [];
+  const blocking = new Set(rules.filter((r) => r.class === 'blocking').map((r) => r.id));
+  const proofs = record.proofs || {};
+  const allowed = new Map();
+  for (const a of record.allowance || []) {
+    if (allowed.has(a.rule)) problems.push(`allowance lists ${a.rule} twice`);
+    allowed.set(a.rule, a);
+    if (!blocking.has(a.rule)) problems.push(`allowance names ${a.rule}, not a blocking rule in force`);
+    if (typeof a.reason !== 'string' || a.reason.trim().length < ALLOWANCE_REASON_MIN) {
+      problems.push(`allowance entry ${a.rule} states no reason of its own (the proof it owes)`);
+    }
+  }
+  for (const id of Object.keys(proofs)) {
+    if (!blocking.has(id)) problems.push(`proofs names ${id}, not a blocking rule in force`);
+  }
+  for (const id of [...blocking].sort()) {
+    const list = proofs[id] || [];
+    if (!list.length && !allowed.has(id)) {
+      problems.push(`${id}: a blocking rule names no mutation or fixture test in ${PROOF_REL}`
+        + ' and is not in its allowance, which only shrinks');
+    }
+    if (list.length && allowed.has(id)) {
+      problems.push(`${id}: has a proof and is still in the allowance; delete the entry`);
+    }
+    for (const p of list) {
+      const at = `${id}: proof ${p.file} "${p.title}"`;
+      if (!PROOF_KINDS.includes(p.kind)) {
+        problems.push(`${at}: kind ${p.kind} is not mutation or fixture (a test asserting `
+          + 'on the live tree proves nothing about a broken one)');
+      }
+      if (!env.exists(p.file)) problems.push(`${at}: the file does not exist`);
+      else if (!/\.test\.mjs$/.test(p.file)) problems.push(`${at}: not a unit test file`);
+      else if (!env.runs(p.file)) problems.push(`${at}: CI does not run the file`);
+      else if (!p.title || !env.text(p.file).includes(p.title)) {
+        problems.push(`${at}: no test of that title in the file`);
+      }
+    }
+  }
+  return problems;
+}
+
+/**
+ * Rule ids that an allowance holds although an older version of it did not. `versions` is
+ * newest first (the working tree, then each commit that touched the file); the newest
+ * allowance is a subset of the one before it, and so on down the chain.
+ */
+export function allowanceGrowth(versions) {
+  const grown = [];
+  for (let i = 0; i + 1 < versions.length; i += 1) {
+    for (const id of versions[i]) {
+      if (!versions[i + 1].includes(id)) grown.push(`${id} (version ${i})`);
+    }
+  }
+  return grown;
+}
+
+const proofEnv = { exists, runs: runByCi, text: read };
+const proofRecord = () => JSON.parse(read(PROOF_REL));
+const allowanceIds = (rec) => (rec.allowance || []).map((a) => a.rule);
+
+test('every blocking rule names a mutation or fixture test, or sits in the shrinking allowance', () => {
+  const rules = activeRules();
+  assert.ok(rules.length > 5, 'the rules in force are read');
+  assert.deepEqual(ruleProofProblems(rules, proofRecord(), proofEnv), []);
+});
+
+test('rules-name-their-enforcement names the allowance file in its enforcement, and it exists', () => {
+  const rule = read('.ai/repo/rules/project/rules-name-their-enforcement.v1.md');
+  assert.ok(exists(PROOF_REL));
+  assert.ok(backticked(section(rule, ['Enforcement'])).includes(PROOF_REL),
+    `the Enforcement section of the rule names ${PROOF_REL}`);
+});
+
+test('mutation: a blocking rule with no proof, a live-tree proof or a missing title is refused', () => {
+  const rules = [{ id: 'project.fixture-rule', class: 'blocking' },
+    { id: 'project.fixture-advice', class: 'advisory' }];
+  const proof = { kind: 'mutation', file: 'tests/unit/a.test.mjs', title: 'mutation: refuses' };
+  const env = { exists: () => true, runs: () => true, text: () => 'test(\'mutation: refuses\')' };
+  const ok = { allowance: [], proofs: { 'project.fixture-rule': [proof] } };
+  assert.deepEqual(ruleProofProblems(rules, ok, env), []);
+  // the fail-first case: a fixture rule whose only test asserts on the live tree
+  const bare = ruleProofProblems(rules, { allowance: [], proofs: {} }, env);
+  assert.equal(bare.length, 1);
+  assert.match(bare[0], /project\.fixture-rule: a blocking rule names no mutation or fixture test/);
+  const live = { allowance: [], proofs: { 'project.fixture-rule': [{ ...proof, kind: 'live' }] } };
+  assert.match(ruleProofProblems(rules, live, env).join('\n'), /kind live is not mutation or fixture/);
+  const gone = { allowance: [], proofs: { 'project.fixture-rule': [{ ...proof, title: 'other' }] } };
+  assert.match(ruleProofProblems(rules, gone, env).join('\n'), /no test of that title/);
+  assert.match(ruleProofProblems(rules, ok, { ...env, exists: () => false }).join('\n'),
+    /file does not exist/);
+  assert.match(ruleProofProblems(rules, ok, { ...env, runs: () => false }).join('\n'),
+    /CI does not run the file/);
+  const stray = { allowance: [], proofs: { ...ok.proofs, 'project.gone': [proof] } };
+  assert.match(ruleProofProblems(rules, stray, env).join('\n'), /project\.gone, not a blocking rule/);
+});
+
+test('mutation: an allowance entry is refused without a reason, for a rule with a proof, or twice', () => {
+  const rules = [{ id: 'project.r', class: 'blocking' }];
+  const env = { exists: () => true, runs: () => true, text: () => 'mutation: x' };
+  const proof = { kind: 'fixture', file: 'tests/unit/a.test.mjs', title: 'mutation: x' };
+  const reason = 'owed: a fixture that feeds the scan a source with the forbidden construct';
+  const held = { allowance: [{ rule: 'project.r', reason }], proofs: {} };
+  assert.deepEqual(ruleProofProblems(rules, held, env), []);
+  // removing the entry of a rule that has no proof is refused
+  assert.match(ruleProofProblems(rules, { allowance: [], proofs: {} }, env).join('\n'),
+    /project\.r: a blocking rule names no mutation or fixture test/);
+  assert.match(ruleProofProblems(rules,
+    { allowance: [{ rule: 'project.r', reason: 'x' }], proofs: {} }, env).join('\n'),
+  /states no reason/);
+  assert.match(ruleProofProblems(rules, { allowance: [{ rule: 'project.r', reason }],
+    proofs: { 'project.r': [proof] } }, env).join('\n'), /still in the allowance/);
+  assert.match(ruleProofProblems(rules, { allowance: [{ rule: 'project.r', reason },
+    { rule: 'project.r', reason }], proofs: {} }, env).join('\n'), /twice/);
+  assert.match(ruleProofProblems(rules, { allowance: [{ rule: 'project.ghost', reason }],
+    proofs: { 'project.r': [proof] } }, env).join('\n'), /project\.ghost, not a blocking rule/);
+});
+
+test('mutation: an allowance that gains an entry, or takes one back, is refused', () => {
+  assert.deepEqual(allowanceGrowth([['a'], ['a', 'b'], ['a', 'b', 'c']]), []);
+  assert.deepEqual(allowanceGrowth([['a', 'b'], ['a', 'b']]), []);
+  assert.deepEqual(allowanceGrowth([['a', 'z'], ['a', 'b']]), ['z (version 0)']);
+  assert.deepEqual(allowanceGrowth([['a'], ['b'], ['a', 'b']]), ['a (version 0)']);
+  assert.deepEqual(allowanceGrowth([['a']]), []);
+});
+
+test('the allowance only shrinks against the history of its file', (t) => {
+  const git = (...args) => spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
+  if (git('rev-parse', '--verify', '-q', 'HEAD').status !== 0) return t.skip('no git here');
+  const log = git('log', '--first-parent', '--format=%H', '--', PROOF_REL);
+  if (log.status !== 0) return t.skip('no git history of the allowance here');
+  const past = log.stdout.split('\n').filter(Boolean).map((sha) => {
+    const shown = git('show', `${sha}:${PROOF_REL}`);
+    return shown.status === 0 ? allowanceIds(JSON.parse(shown.stdout)) : null;
+  }).filter(Boolean);
+  if (!past.length) return t.skip('the allowance is not committed yet');
+  assert.deepEqual(allowanceGrowth([allowanceIds(proofRecord()), ...past]), [],
+    `${PROOF_REL} may hold no entry that an earlier commit did not`);
 });
