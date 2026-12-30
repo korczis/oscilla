@@ -336,6 +336,13 @@
       "summary": "Mezerník i Přehrát ve stavovém řádku se řídí jednou tabulkou cílů přehrávání pro každé místo: v Sekvenceru spouští a zastavuje sekvenci, ve Studiu transport, v Synthu ho připraví a v Měření spustí hlavní akci, kde nic nehraje, tlačítko zmizí, a Zastavit utiší vše, co zní; Sonda má od tabletu výš ikonu v navigační liště, takže údaj stavového řádku si drží šířku; držený Enter na XY padu přežije jen klik, který opravdu změní místo, jedno stisknutí Enter na odkazu aktuálního místa funguje jako jeho klik a jen jeho automatické opakování se nepočítá; změna místa se čtečce obrazovky ohlásí jednou a jen tehdy, když se něco změnilo",
       "commit": "536e8b1",
       "datetime": "2026-12-14T21:00:49+01:00"
+    },
+    {
+      "release": "3.45",
+      "title": "Kruh rytmu v kartě Bicí a soubory MIDI tam i zpět",
+      "summary": "Karta Bicí v Synthu ukazuje smyčku bicích jako kruh kroků a pod ním jako mřížku: jsou to dva pohledy na tentýž klip a oba se dají upravovat; úder se přesune tažením, řada se dá rovnoměrně rozložit, otočit i vymazat a každá úprava je jeden krok zpět; tempo, swing a délka 1, 2 nebo 4 takty jsou v hlavičce klipu a změna tempa nebo délky za běhu pokračuje ze stejné doby; celá osa Studia, jeden klip i smyčka bicích se stáhnou jako soubor MIDI a soubory MIDI se do Studia zase načtou, bez připojení k internetu, a co soubor nepřenese, řekne oznámení",
+      "commit": "5e19002",
+      "datetime": "2026-12-30T08:23:46+01:00"
     }
   ]
 }
