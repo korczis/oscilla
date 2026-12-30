@@ -1,0 +1,17 @@
+# Written by scripts/release-record.mjs from what was published.
+# Evidence, not a plan: every digest and size below was read off the published bytes.
+schema: release/v1
+version: "3.45.0"
+tag: v3.45.0
+channel: stable
+commit: 92ae7337a9d11fa3cd2dae9dc9674dfb6e98108d
+published_at: "2026-12-30T20:24:45Z"
+notes_url: https://github.com/korczis/oscilla/releases/tag/v3.45.0
+required_targets:
+  - web
+artifacts:
+  - target: web
+    name: oscilla-v3.45.0.html
+    url: https://github.com/korczis/oscilla/releases/download/v3.45.0/oscilla-v3.45.0.html
+    sha256: 62c100334ea1f6b3e7fe08b059b93a988d75eeb865bef725f86cc1e64d3e2562
+    size: 3767017
