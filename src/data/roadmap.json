@@ -5,7 +5,7 @@
     {
       "id": "M011",
       "title": "Release engineering, provenance and product graph",
-      "done": 37,
+      "done": 39,
       "required": 74,
       "phase": "now"
     },
@@ -54,7 +54,7 @@
     {
       "id": "M054",
       "title": "The whole interface shows the current product",
-      "done": 33,
+      "done": 35,
       "required": 86,
       "phase": "now"
     },
@@ -229,7 +229,7 @@
     {
       "id": "M090",
       "title": "One instrument, one coherent state",
-      "done": 39,
+      "done": 41,
       "required": 72,
       "phase": "now"
     },
@@ -251,13 +251,13 @@
       "id": "M102",
       "title": "Instrument kinds, wave 2: readouts, jacks and cables, the transport, the step grid and locks, the XY pad, the channel strip and the track header",
       "done": 0,
-      "required": 5,
+      "required": 10,
       "phase": "next"
     },
     {
       "id": "M124",
       "title": "One instrument: places, a persistent instrument strip, an observed probe and a palette instead of thirteen workspaces",
-      "done": 9,
+      "done": 14,
       "required": 39,
       "phase": "now"
     },
